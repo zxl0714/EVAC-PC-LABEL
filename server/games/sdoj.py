@@ -1,8 +1,9 @@
 """SDOJ native score/replay adapter, using the shared bounded HTTP/SQLite store."""
 from dataclasses import dataclass
+import json
 import struct
 
-from .espgaluda2 import ApiError, Game, Store as NativeStore, MAX_REPLAY, serve
+from .espgaluda2 import ApiError, Game, Store as NativeStore, MAX_REPLAY, serve, submission_digest
 
 # Reviewed disc-base selector 82124018. Rows are characters; columns are
 # Shot/Laser/Expert. Xbox 360 mode uses Saya independently of its character arg.
@@ -84,7 +85,6 @@ def match_replay(data, properties):
 
 
 class Store(NativeStore):
-    rulesets = ('standard', 'eandis-v1')
     score_property = 0x20000004
     replay_format = REPLAY_FORMAT
     inspect_record = staticmethod(replay_info)
@@ -92,6 +92,16 @@ class Store(NativeStore):
 
     def __init__(self, database):
         super().__init__(database, SDOJ)
+        # Early self-hosted builds used a separate board. Keep score IDs and replay attachments.
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            old_scores = db.execute("SELECT id,nickname,view,score,columns_json,build FROM scores WHERE rules='eandis-v1'").fetchall()
+            for sid, name, view, score, props, build in old_scores:
+                digest = submission_digest(name, view, 'standard', score, json.loads(props), build)
+                db.execute("UPDATE scores SET rules='standard',digest=? WHERE id=?", (digest, sid))
+
+    def board(self, view, rules):
+        return super().board(view, 'standard' if rules == 'eandis-v1' else rules)
 
     def validate_properties(self, view, props, score):
         actual = {p['id']: p for p in props}

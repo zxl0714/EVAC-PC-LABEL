@@ -128,6 +128,12 @@ def match_replay(data, props):
         raise ApiError(409, 'replay_score_mismatch')
 
 
+def submission_digest(name, view, rules, score, props, build):
+    canonical = json.dumps([name, view, rules, str(score), props, build],
+                           ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
 class Store:
     rulesets = ('standard',)
     # Transport/storage is shared; native schemas remain title-specific.
@@ -202,9 +208,7 @@ class Store:
             raise ApiError(400, 'native_score_mismatch')
         self.validate_properties(view, props, score)
         build = text(body.get('build'), 96)
-        canonical = json.dumps([name, view, rules, str(score), props, build],
-                               ensure_ascii=False, sort_keys=True, separators=(',', ':'))
-        digest = hashlib.sha256(canonical.encode()).hexdigest()
+        digest = submission_digest(name, view, rules, score, props, build)
         sid = uuid.uuid4().hex
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')

@@ -132,19 +132,38 @@ class SdojCommunityServerTests(unittest.TestCase):
         self.assertEqual([row['nickname'] for row in self.store.leaderboard(23)['rows']], ['Player', 'Second'])
         self.assertEqual(self.store.estimate(23, 'standard', '101', 'Player')['rank'], 1)
 
-    def test_eandis_rules_keep_score_rank_and_replay_rows_independent(self):
+    def test_eandis_and_evac_share_personal_bests_ranks_and_replays(self):
         self.store.submit(submission(100, name='Another player'))
         eandis = submission(20000, token='2' * 32)
-        eandis.update(rules='eandis-v1', build='SDOJ-Recomp test')
+        eandis['build'] = 'SDOJ-Recomp test'
         score = self.store.submit(eandis)['id']
         attachment_id = self.store.attach_replay(attachment(score, recording(20000)))['id']
-        standard = self.store.leaderboard(23)
-        separate = self.store.leaderboard(23, 'eandis-v1')
-        self.assertEqual([(row['score'], row['replay_id']) for row in standard['rows']], [('100', None)])
-        self.assertEqual([(row['score'], row['replay_id']) for row in separate['rows']], [('20000', attachment_id)])
-        self.assertEqual(self.store.estimate(23, 'standard', '99', 'Player')['rank'], 2)
-        self.assertEqual(self.store.estimate(23, 'eandis-v1', '99', 'Player')['rank'], 1)
+        self.store.submit(submission(500, name='Player', token='3' * 32))
+        board = self.store.leaderboard(23)
+        self.assertEqual(board['total'], 2)
+        self.assertEqual([(row['score'], row['replay_id']) for row in board['rows']],
+                         [('20000', attachment_id), ('100', None)])
+        self.assertEqual(self.store.estimate(23, 'standard', '150', 'New player')['rank'], 2)
         self.assertEqual(base64.b64decode(self.store.replay(attachment_id)['data']), recording(20000))
+
+    def test_legacy_board_merges_without_changing_score_or_replay_ids(self):
+        class LegacyStore(Store):
+            rulesets = ('standard', 'eandis-v1')
+            board = G2Store.board
+
+        old = LegacyStore(self.path)
+        old.submit(submission(500, token='2' * 32))
+        body = dict(submission(), rules='eandis-v1')
+        sid = old.submit(body)['id']
+        rid = old.attach_replay(attachment(sid))['id']
+        for _ in range(2):
+            shared = Store(self.path)
+            self.assertEqual(shared.boards()['boards'], [dict(view=23, rules='standard', players=1)])
+            row = shared.leaderboard(23)['rows'][0]
+            self.assertEqual((row['id'], row['replay_id']), (sid, rid))
+            self.assertEqual(shared.leaderboard(23, 'eandis-v1'), shared.leaderboard(23))
+            for rules in ('standard', 'eandis-v1'):
+                self.assertEqual(shared.submit(dict(body, rules=rules)), dict(id=sid, duplicate=True))
 
     def test_loopback_http_uses_own_route_and_identity(self):
         server = Server(('127.0.0.1', 0), self.store)

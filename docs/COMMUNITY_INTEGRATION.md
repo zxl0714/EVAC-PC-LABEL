@@ -32,7 +32,7 @@ All endpoint paths below are relative to the game's URL. Use HTTPS from the game
 
 Send UTF-8 JSON in POST requests with `Content-Type: application/json` and `Content-Length`. Use JSON integers for board IDs and counts, decimal strings for scores and 64-bit identifiers, standard padded base64 for binary fields, and lowercase hexadecimal for SHA-256. Response examples show the fields to read. Clients can ignore additional keys.
 
-Each board and `rules` pair has its own rankings. Use `standard` for the original scoring, run eligibility and slowdown. Futari also has `training` for practice, `modified` for altered rules and `unknown` when the run's rules cannot be determined. Ketsui's original Custom mode uses `standard`. An existing Ketsui Custom partition on boards 60–62 can be read using its saved `custom-<64 lowercase hex digits>` key. Replays use the ruleset of the score they attach to.
+Each board and `rules` pair has its own rankings. Use the rules listed for your game. Futari uses `standard` for the original scoring, run eligibility and slowdown, `training` for practice, `modified` for altered rules and `unknown` when the run's rules cannot be determined. Ketsui's original Custom mode uses `standard`. An existing Ketsui Custom partition on boards 60–62 can be read using its saved `custom-<64 lowercase hex digits>` key. Replays use the ruleset of the score they attach to.
 
 | Operation | Xbox 360 games | PS4 games |
 | --- | --- | --- |
@@ -368,6 +368,8 @@ For `espgaluda2-native-v2`, send the original 104-byte network header and payloa
 For native reads, use type 2 for columns 1–6 (stage scores) and 15 (UTC FILETIME). Type 1 columns 7–14 are character, stage, area, extra, player number, continues, weapon and packed name. Use `score` for row rating and `0xFFFA` (type 1) for confirmed replay bytes or zero.
 
 ### DoDonPachi SaiDaiOuJou
+
+EVAC-PC-LABEL and SDOJ-Recomp use `standard` for eligible solo runs, including when their slowdown differs. Use the same `view` for the same mode and shot type in both ports. Scores under the same nickname share a personal best on that board.
 
 Each cell lists **Shot / Laser / Expert** `view` IDs. An em dash marks a combination without a hosted board.
 
