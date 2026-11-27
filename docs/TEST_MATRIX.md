@@ -451,6 +451,7 @@ v0.10.4 报告 `20261123-f6728af53d69416e` 在 RTX 3060 Laptop 上成功创建 2
 - eandis Windows 本地社区草稿 `56bb7546`。实际从启动器取得玩家名和本机 API 根地址，原版个人榜单读出两条记录，下载的 79,298 字节录像与服务器哈希一致。单人 Score Attack 的 960 分和 79,280 字节录像从原版界面提交到 `eandis-v1`，标准榜记录仍可读取。EVAC 播放 eandis 的 Arcade HD 录像后返回第 1 槽，eandis 播放 EVAC 的 Xbox 360 录像后返回第 7 槽。互播使用原生存档文件，验证这两份样本。服务回归 10 项及客户端探针通过。团队计分会进入 SDK 仍未实现的 Xbox Live 服务查询并触发断点。草稿、补丁和测试日志位于 `.local/v0103/`。
 - 本地社区草稿更新至 `e07a94ab`。Windows Release 通过。单人 Score Attack 实际进第一关，原版 Arcade HD 榜单显示本机服务写入的 34,567 分。Team Score Attack 走游戏的后备流程，团队榜单显示原有下载失败提示，确认后游戏可继续操作。探针覆盖离线分派、权限范围、成绩提交、录像往返和连接失败。补丁在上游 `cf0afe10` 的临时 Git 索引应用，得到与本地提交相同的树。证据见 `.local/v0103/eandis-community-review/`。
 - 11 月 28 日共享榜草稿 `372ae6d1` 对照 HTTP 接入文档的 39 个榜号、7 个成绩字段和完整提交示例。使用两种服务地址，在隔离服务内将 EVAC 样本的 5,000 分与 eandis 客户端的 12,345 分排在同榜，验证排名估算和双方格式的录像字节。服务端收分后模拟 503，客户端再次提交仍使用同一编号，数据库只保留一份。仅返回文档所列字段时读写均通过；正式服务器只读核验通过。记录见本机 `.local/v0105/eandis-check.json`。
+- 本地草稿 `3a731ca6` 在 Windows x64 和 WSL Ubuntu 24.04 x64 均构建 Release 并启动 TU1。两端用 libcurl 通过上述 39 榜、7 字段、两种地址、同榜提交、重复提交和录像往返检查，正式服仅做 HTTPS 读取。在原生 Linux 的游戏窗口中，从 F4 → SDOJ 修改三项设置，直接点击 Save to config 后重启，游戏进入离线模式，两个文本值也写入配置。双平台记录分别位于 `.local/v0105/eandis-check-windows.json` 和 `.local/v0105/eandis-check-linux.json`。
 
 ## v0.10.2 启动器与更新
 
