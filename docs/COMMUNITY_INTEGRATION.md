@@ -2,6 +2,8 @@
 
 EVAC-PC-LABEL hosts community rankings and replays for the nine games below. Choose your game, read a board, and submit an eligible run. To share its recording, attach the original network replay to the score returned by the server.
 
+The launcher's `[community]` section stores the shared API root (`https://xiaolu.life/cave/api/v1`) in `endpoint`. To make HTTP requests for one game, append `/games/{game-id}` to that root.
+
 ```text
 https://xiaolu.life/cave/api/v1/games/{game-id}
 ```
