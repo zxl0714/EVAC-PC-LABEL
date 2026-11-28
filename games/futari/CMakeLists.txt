@@ -92,6 +92,7 @@ if(CAVE_BUILD_GAME)
         compat/qos_startup.cpp compat/controller_selection.cpp diagnostics/futari_diagnostics.cpp
         diagnostics/storage_diagnostics.cpp community/community_guest_hooks.cpp
         audio/audio_diagnostics.cpp audio/audio_guest_trace.cpp audio/audio_guest_hooks.cpp audio/audio_wait_policy.cpp
+        audio/shot_matrix.cpp
         ${GENERATED_SOURCES})
     target_include_directories(futari PRIVATE "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/generated/futari/default"
         "${CAVE_GAME_METADATA_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/audio" "${CMAKE_CURRENT_SOURCE_DIR}/diagnostics")
@@ -105,6 +106,20 @@ if(CAVE_BUILD_GAME)
     add_dependencies(futari futari_crash_writer)
     rexglue_configure_target(futari GPU_PLUGINS xenos)
     include(overlays.cmake)
+    set(cue_fixture "${CMAKE_CURRENT_BINARY_DIR}/cue-mix-fixture.inc")
+    file(GLOB cue_sources "${CMAKE_SOURCE_DIR}/generated/futari/*/futari_recomp.1.cpp")
+    add_custom_command(OUTPUT "${cue_fixture}"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/futari/extract-cue-mix.py"
+            "${CMAKE_SOURCE_DIR}/generated/futari" "${cue_fixture}"
+        DEPENDS "${CMAKE_SOURCE_DIR}/tests/futari/extract-cue-mix.py" ${cue_sources}
+            "${CMAKE_SOURCE_DIR}/generated/futari/default/futari_recomp.0.cpp"
+            "${CMAKE_SOURCE_DIR}/generated/futari/default/futari_recomp.4.cpp" VERBATIM)
+    add_executable(futari_shot_matrix_tests "${CMAKE_SOURCE_DIR}/tests/futari/shot-matrix-test.cpp"
+        audio/shot_matrix.cpp "${cue_fixture}")
+    target_include_directories(futari_shot_matrix_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}"
+        "${CMAKE_SOURCE_DIR}/generated/futari/default")
+    target_link_libraries(futari_shot_matrix_tests PRIVATE rex::runtime)
+    add_test(NAME futari_audio_shot_matrix COMMAND futari_shot_matrix_tests)
     set(title_selector "${CMAKE_CURRENT_BINARY_DIR}/title-selector.cpp")
     add_custom_command(OUTPUT "${title_selector}"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/futari/extract-title-selector.py"

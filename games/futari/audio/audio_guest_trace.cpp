@@ -28,6 +28,9 @@ struct Event {
   std::array<uint8_t,5> command{};
 };
 constexpr size_t Capacity=16384;
+// kiniro_abnormal: sub_88090518 selects (0x885C0000 - 17720 + 160) + 24 * slot.
+constexpr uint32_t CueSlots = 0x885BBB68;
+constexpr uint32_t CueSlotSize = 24;
 std::array<Event,Capacity> ring;
 size_t put=0,get=0,count=0;
 std::mutex ring_mutex;
@@ -216,21 +219,21 @@ extern "C" __declspec(dllexport) void FutariAudioGuestEvent(uint32_t code,uint32
     if(consume_start.gate || consume_start.read==consume_start.write) return;
     if(code==31&&!consumer_logged&&e.read==e.a)return;
     if(code==32){++head_wait_calls;if(!consumer_logged&&e.t-last_wait_emit<100000)return;last_wait_emit=e.t;}
-    if(code==32&&a<8){e.b=a;e.c=b;e.slot_state=U32(0x885B7938+a*12);e.slot_descriptor=U32(0x885B7940+a*12);e.slot_cue=U32(0x885CBB68+a*24);}
+    if(code==32&&a<8){e.b=a;e.c=b;e.slot_state=U32(0x885B7938+a*12);e.slot_descriptor=U32(0x885B7940+a*12);e.slot_cue=U32(CueSlots+a*CueSlotSize);}
     Push(e);return;
   }
   if(code==40) {Snapshot(e);e.start=e.t;e.serial=++serial;e.parent=consumer_active?consume_start.serial:0;bank_start=e;Push(e);return;}
   if(code==41) {Snapshot(e);e.start=bank_start.start;e.serial=bank_start.serial;
     // r1 is live, valid guest stack at the bank-call return instruction.
     e.d=U32(b+0x50);e.b=bank_start.b;e.c=bank_start.c;e.parent=bank_start.parent;
-    if(c>=0x885CBB68 && c<0x885CBB68+8*24 && (c-0x885CBB68)%24==0) {
+    if(c>=CueSlots && c<CueSlots+8*CueSlotSize && (c-CueSlots)%CueSlotSize==0) {
       e.slot_cue=U32(c);e.slot_state=U32(c+4);
     }
     Push(e);return;
   }
   if(code==42||code==43) {Snapshot(e);e.start=bank_start.start;e.serial=bank_start.serial;e.parent=bank_start.parent;e.slot_descriptor=bank_start.b;
     if(code==43){e.a=bank_start.a;e.b=bank_start.b;
-      if(e.a<8){e.slot_cue=U32(0x885CBB68+e.a*24);e.slot_state=U32(0x885CBB6C+e.a*24);}
+      if(e.a<8){const auto slot=CueSlots+e.a*CueSlotSize;e.slot_cue=U32(slot);e.slot_state=U32(slot+4);}
     }
     Push(e);return;
   }

@@ -245,6 +245,7 @@ public:
     Vulkan::ImageHandle displayedImage, pausedPicture, menuPanel;
     unsigned displayedWidth{}, displayedHeight{};
     bool displayedSmooth{};
+    bool displayedWidescreen{};
     cave::DeadlineWait presentTimer;
     std::mutex presentMutex;
     std::condition_variable presentWake;
@@ -353,7 +354,7 @@ public:
             overlayQuads.reserve(96);
         }
     }
-    void DrawScene(Vulkan::CommandBuffer& command, const Vulkan::ImageHandle& image, bool smooth,
+    void DrawScene(Vulkan::CommandBuffer& command, const Vulkan::ImageHandle& image, bool smooth, bool widescreen,
                    unsigned width, unsigned height, bool updateGadgets) {
         auto& device=wsi.get_device();
         if(image) {
@@ -363,10 +364,8 @@ public:
             command.set_program(presentProgram);
             command.set_texture(0,0,image->get_view(),
                                  smooth?Vulkan::StockSampler::LinearClamp:Vulkan::StockSampler::NearestClamp);
-            unsigned targetWidth=width,targetHeight=width*3u/4u;
-            if(targetHeight>height){targetHeight=height;targetWidth=height*4u/3u;}
-            VkViewport viewport{float((width-targetWidth)/2u),float((height-targetHeight)/2u),
-                               float(targetWidth),float(targetHeight),0,1};
+            const auto fit = FitScanout(width, height, widescreen);
+            VkViewport viewport{float(fit.x),float(fit.y),float(fit.width),float(fit.height),0,1};
             float canvasX=0,canvasY=0,canvasWidth=float(width),canvasHeight=float(height);
             if(layout.canvasAspect>0) {
                 canvasWidth=std::min(float(width),float(height)*layout.canvasAspect);
@@ -561,7 +560,7 @@ void GsDisplay::CapturePausedPicture() {
     pass.clear_color[0].float32[3] = 1;
     command->begin_render_pass(pass);
     command->set_opaque_sprite_state();
-    impl->DrawScene(*command, impl->displayedImage, impl->displayedSmooth, width, height, false);
+    impl->DrawScene(*command, impl->displayedImage, impl->displayedSmooth, impl->displayedWidescreen, width, height, false);
     command->end_render_pass();
     command->image_barrier(*picture, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
         VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
@@ -734,7 +733,7 @@ bool GsDisplay::Present(const GsFrame& request,bool repeatCompletedImage) {
     pass.clear_attachments=1;pass.store_attachments=1;
     impl->Mark(Stage::BeginPass);
     command->begin_render_pass(pass);command->set_opaque_sprite_state();
-    impl->DrawScene(*command,source.image,smooth,destination.get_width(),destination.get_height(),true);
+    impl->DrawScene(*command,source.image,smooth,request.widescreen,destination.get_width(),destination.get_height(),true);
     impl->Mark(Stage::EndPass);
     command->end_render_pass();
     impl->Mark(Stage::Submit);
@@ -758,6 +757,7 @@ bool GsDisplay::Present(const GsFrame& request,bool repeatCompletedImage) {
     if(!EndWindowFrame(false))return false;
     impl->displayedImage = source.image;
     impl->displayedSmooth = smooth;
+    impl->displayedWidescreen = request.widescreen;
     impl->displayedWidth = destination.get_width();
     impl->displayedHeight = destination.get_height();
     const auto presentEnd=frame_trace::Stamp();

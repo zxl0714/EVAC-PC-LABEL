@@ -1,0 +1,12 @@
+# The sprite renderer rewrites one of 70 vertex/index buffer pairs, starting
+# at offset zero each time. A busy frame can wrap the pool before the GPU has
+# consumed the previous draw. Let both native locks wait for prior reads.
+[[midasm_hook]]
+address = 0x820E43E0
+name = "G2LockReusedSpriteBuffer"
+registers = ["r6"]
+
+[[midasm_hook]]
+address = 0x820E4408
+name = "G2LockReusedSpriteBuffer"
+registers = ["r6"]

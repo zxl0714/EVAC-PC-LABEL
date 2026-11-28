@@ -196,7 +196,7 @@ class SharedMemory {
   // Things below should be fully protected by global_critical_region.
   // ***************************************************************************
 
-  // Double-buffered valid-page flags for lockless checks in RequestRanges.
+  // Frame-end refresh swaps the bitmaps under the same lock as CPU invalidation.
   std::vector<uint64_t> valid_buffer_a_;
   std::vector<uint64_t> valid_buffer_b_;
   std::atomic<uint64_t*> active_valid_flags_{nullptr};

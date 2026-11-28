@@ -58,6 +58,18 @@ void RawRouting() {
     Require(frame.smode1==0x1234 && frame.syncv==0x5678 && frame.extbuf==0x9abc && frame.extdata==0xdef0 && frame.extwrite==1 && frame.field==1,
             "Raw frame omitted privileged timing/circuit/field state");
     Require(record->snapshots==0,"Normal presentation read back GPU VRAM");
+    Require(!frame.widescreen,"Unbound games should use a 4:3 monitor");
+    uint8_t monitorType = 1;
+    frontend.setWidescreenFlag(&monitorType);
+    frontend.queueVBlankFrame();
+    monitorType = 0;
+    frontend.queueVBlankFrame();
+    const auto wide = cave::ps2::FitScanout(1920,1080,record->frames[1].widescreen);
+    const auto normal = cave::ps2::FitScanout(1920,1080,record->frames[2].widescreen);
+    Require(wide.x==0 && wide.y==0 && wide.width==1920 && wide.height==1080,"16:9 field squeezed in a widescreen window");
+    Require(normal.x==240 && normal.y==0 && normal.width==1440 && normal.height==1080,"4:3 field lost its pillarbox");
+    const auto letterbox = cave::ps2::FitScanout(1280,960,true);
+    Require(letterbox.x==0 && letterbox.y==120 && letterbox.width==1280 && letterbox.height==720,"16:9 field cropped in a 4:3 window");
     frontend.writeRegister(0x59,0x2468);frontend.queueVBlankFrame();
     Require(record->frames.back().dispfb1==0x2468 && record->registers.size()==1,"SDK privileged pseudo-register entered drawing decoder or was lost");
     hardware.siglblid=0xaaaa0000bbbb0000ull;hardware.imr=0x100;

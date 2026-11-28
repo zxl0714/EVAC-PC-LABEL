@@ -1763,6 +1763,13 @@ uint32_t GS::afterPrivWrite(uint32_t offset,uint64_t value,uint64_t previous)
     return 0;
 }
 
+cave::ps2::GsFrame GS::snapshotScanout(uint64_t tick, unsigned field) const
+{
+    auto frame = cave::ps2::GsFrame::Snapshot(*m_privRegs, tick, field);
+    frame.widescreen = m_widescreenFlag && *m_widescreenFlag == 1;
+    return frame;
+}
+
 bool GS::queueVBlankFrame(uint64_t nextTick)
 {
     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
@@ -1772,7 +1779,7 @@ bool GS::queueVBlankFrame(uint64_t nextTick)
         // time the window owner happens to consume the command.
         const auto tick=nextTick?nextTick:m_privRegs->vsyncTick.load(std::memory_order_acquire);
         const auto field=nextTick?uint32_t(nextTick&1u):uint32_t((m_privRegs->csr.load(std::memory_order_acquire)>>13)&1u);
-        return m_commandBackend->TryFrame(cave::ps2::GsFrame::Snapshot(*m_privRegs,tick,field));
+        return m_commandBackend->TryFrame(snapshotScanout(tick,field));
     }
     return true;
 }

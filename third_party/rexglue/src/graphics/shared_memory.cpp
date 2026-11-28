@@ -130,6 +130,9 @@ void SharedMemory::SetSystemPageBlocksValidWithGpuDataWritten() {
     return;
   }
 
+  // CPU invalidation clears the active bitmap and marks its blocks dirty.
+  // Keep that operation on one side of the snapshot and bitmap swap.
+  auto global_lock = global_critical_region_.Acquire();
   uint64_t* staging = staging_valid_flags_.load(std::memory_order_acquire);
   if (!staging || !num_system_page_flags_) {
     gpu_written_data_dirty_.store(false, std::memory_order_relaxed);
@@ -443,7 +446,9 @@ bool SharedMemory::RequestRanges(const std::pair<uint32_t, uint32_t>* ranges, si
     }
   }
 
-  uint64_t* valid_flags = active_valid_flags_.load(std::memory_order_acquire);
+  // Guest writes can clear individual words while the GPU thread checks them.
+  auto validity_lock = global_critical_region_.Acquire();
+  const uint64_t* valid_flags = active_valid_flags_.load(std::memory_order_relaxed);
   if (valid_flags) {
     bool all_valid = true;
     for (const std::pair<uint32_t, uint32_t>& range : merged_ranges) {
@@ -496,58 +501,55 @@ bool SharedMemory::RequestRanges(const std::pair<uint32_t, uint32_t>* ranges, si
     }
     upload_ranges_.emplace_back(page_start, page_count);
   };
-  {
-    auto global_lock = global_critical_region_.Acquire();
-    valid_flags = active_valid_flags_.load(std::memory_order_relaxed);
-    for (const std::pair<uint32_t, uint32_t>& range : merged_ranges) {
-      uint32_t page_first = range.first >> page_size_log2_;
-      uint32_t page_last = (range.first + range.second - 1) >> page_size_log2_;
-      uint32_t block_first = page_first >> 6;
-      uint32_t block_last = page_last >> 6;
-      uint32_t range_start = UINT32_MAX;
-      for (uint32_t i = block_first; i <= block_last; ++i) {
-        uint64_t block_valid = valid_flags ? valid_flags[i] : 0;
-        // Consider pages in the block outside the requested range valid.
-        if (i == block_first) {
-          uint64_t block_before = (uint64_t(1) << (page_first & 63)) - 1;
-          block_valid |= block_before;
-        }
-        if (i == block_last && (page_last & 63) != 63) {
-          uint64_t block_inside = (uint64_t(1) << ((page_last & 63) + 1)) - 1;
-          block_valid |= ~block_inside;
-        }
-
-        while (true) {
-          uint32_t block_page;
-          if (range_start == UINT32_MAX) {
-            // Check if need to open a new range.
-            if (!rex::bit_scan_forward(~block_valid, &block_page)) {
-              break;
-            }
-            range_start = (i << 6) + block_page;
-          } else {
-            // Check if need to close the range.
-            // Ignore the valid pages before the beginning of the range.
-            uint64_t block_valid_from_start = block_valid;
-            if (i == (range_start >> 6)) {
-              block_valid_from_start &= ~((uint64_t(1) << (range_start & 63)) - 1);
-            }
-            if (!rex::bit_scan_forward(block_valid_from_start, &block_page)) {
-              break;
-            }
-            append_upload_range(range_start, (i << 6) + block_page - range_start);
-            // In the next iteration within this block, consider this range
-            // valid since it has been queued for upload.
-            block_valid |= (uint64_t(1) << block_page) - 1;
-            range_start = UINT32_MAX;
-          }
-        }
+  for (const std::pair<uint32_t, uint32_t>& range : merged_ranges) {
+    uint32_t page_first = range.first >> page_size_log2_;
+    uint32_t page_last = (range.first + range.second - 1) >> page_size_log2_;
+    uint32_t block_first = page_first >> 6;
+    uint32_t block_last = page_last >> 6;
+    uint32_t range_start = UINT32_MAX;
+    for (uint32_t i = block_first; i <= block_last; ++i) {
+      uint64_t block_valid = valid_flags ? valid_flags[i] : 0;
+      // Consider pages in the block outside the requested range valid.
+      if (i == block_first) {
+        uint64_t block_before = (uint64_t(1) << (page_first & 63)) - 1;
+        block_valid |= block_before;
       }
-      if (range_start != UINT32_MAX) {
-        append_upload_range(range_start, page_last + 1 - range_start);
+      if (i == block_last && (page_last & 63) != 63) {
+        uint64_t block_inside = (uint64_t(1) << ((page_last & 63) + 1)) - 1;
+        block_valid |= ~block_inside;
+      }
+
+      while (true) {
+        uint32_t block_page;
+        if (range_start == UINT32_MAX) {
+          // Check if need to open a new range.
+          if (!rex::bit_scan_forward(~block_valid, &block_page)) {
+            break;
+          }
+          range_start = (i << 6) + block_page;
+        } else {
+          // Check if need to close the range.
+          // Ignore the valid pages before the beginning of the range.
+          uint64_t block_valid_from_start = block_valid;
+          if (i == (range_start >> 6)) {
+            block_valid_from_start &= ~((uint64_t(1) << (range_start & 63)) - 1);
+          }
+          if (!rex::bit_scan_forward(block_valid_from_start, &block_page)) {
+            break;
+          }
+          append_upload_range(range_start, (i << 6) + block_page - range_start);
+          // In the next iteration within this block, consider this range
+          // valid since it has been queued for upload.
+          block_valid |= (uint64_t(1) << block_page) - 1;
+          range_start = UINT32_MAX;
+        }
       }
     }
+    if (range_start != UINT32_MAX) {
+      append_upload_range(range_start, page_last + 1 - range_start);
+    }
   }
+  validity_lock.unlock();
 
   COUNT_profile_set("gpu/shared_memory/request_ranges_count", uint32_t(count));
   COUNT_profile_set("gpu/shared_memory/request_ranges_merged_count",

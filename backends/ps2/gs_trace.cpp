@@ -76,7 +76,8 @@ public:
     void RecordFrame(const GsFrame& request) {
         if(stats.finished)return;
         Blob record;auto copy=request;for(auto* value:Fields(copy))U64(record,*value);U32(record,request.field);
-        if(request.fixedFieldDrawing)U32(record,1);
+        const uint32_t flags = (request.fixedFieldDrawing ? 1u : 0u) | (request.widescreen ? 2u : 0u);
+        if(flags)U32(record,flags);
         if(Record(Op::Frame,record)) {
             ++stats.frames;
             if(std::fflush(file.get()))throw std::runtime_error("Cannot flush GS field capture");
@@ -186,8 +187,10 @@ public:
                 for(auto* value:Fields(command.frame))*value=data.U64();command.frame.field=data.U32();
                 if(command.frame.field>1)throw std::runtime_error("Invalid GS trace field parity");
                 if(!data.bytes.empty()) {
-                    if(data.U32()!=1)throw std::runtime_error("Invalid GS trace scanout mode");
-                    command.frame.fixedFieldDrawing=true;
+                    const auto flags=data.U32();
+                    if(!flags || (flags & ~3u))throw std::runtime_error("Invalid GS trace scanout mode");
+                    command.frame.fixedFieldDrawing=(flags & 1u)!=0;
+                    command.frame.widescreen=(flags & 2u)!=0;
                 }
                 ++stats.frames;break;
             case Op::Fifo:

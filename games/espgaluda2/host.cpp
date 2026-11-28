@@ -4,6 +4,8 @@
 #include "community/g2_service.h"
 #include "latency/frame_delay.h"
 #include "performance/fence_wait.h"
+#include <rex/cvar.h>
+#include <stdexcept>
 
 class Espgaluda2App final : public cave::xbox360::CollectionApp {
 public:
@@ -13,6 +15,10 @@ public:
     }
 private:
     void OnGamePreSetup(rex::RuntimeConfig&) override {
+        // G2 draws into intermediate surfaces before sampling them. Skipping
+        // the first draw with a new shader leaves that surface incomplete.
+        if (!rex::cvar::SetFlagByName("async_shader_compilation", "false"))
+            throw std::runtime_error("Cannot configure ESPGaluda II shader compilation");
         espgaluda2::latency::Configure(run().settings.g2_frame_delay);
         espgaluda2::performance::StartFenceWait();
     }

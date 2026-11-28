@@ -1,4 +1,10 @@
-# audio-r2 read-only probes; ordinary builds compile these hooks as no-ops.
+# Inside SoundBank::Play, after Prepare succeeds and before Cue::Play.
+[[midasm_hook]]
+address = 0x820EEFA4
+name = "FutariApplyInitialShotMatrix"
+registers = ["context", "memory"]
+
+# audio-r2 read-only probes.
 
 [[midasm_hook]]
 address = 0x821CAF7C

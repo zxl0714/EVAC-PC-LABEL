@@ -12,7 +12,7 @@
 #include "runtime/gs/gs_backend.h"
 enum class GifPathId : uint8_t;
 struct GifTransferRange;
-namespace cave::ps2 { class GsCommandBackend; }
+namespace cave::ps2 { class GsCommandBackend; struct GsFrame; }
 
 struct GSDebugSnapshot
 {
@@ -111,6 +111,9 @@ public:
     void setRasterBackend(std::unique_ptr<GSRasterBackend> backend);
     void setCommandBackend(std::unique_ptr<cave::ps2::GsCommandBackend> backend);
     bool usesCommandBackend() const;
+    // An anamorphic title can bind its applied monitor setting in EE RAM.
+    void setWidescreenFlag(const uint8_t* flag) { m_widescreenFlag = flag; }
+    cave::ps2::GsFrame snapshotScanout(uint64_t tick, unsigned field) const;
     // Zero snapshots the current privileged tick/field (standalone probes).
     // A supplied next tick can be offered before committing the EE VBlank.
     bool queueVBlankFrame(uint64_t nextTick=0);
@@ -193,6 +196,7 @@ private:
     uint8_t *m_localMemoryStorage = nullptr;
     uint32_t m_localMemorySize = 0u;
     struct GSRegisters *m_privRegs = nullptr;
+    const uint8_t* m_widescreenFlag = nullptr;
     mutable std::recursive_mutex m_stateMutex;
     mutable std::mutex m_backendLifetimeMutex;
     mutable std::mutex m_presentationMutex;

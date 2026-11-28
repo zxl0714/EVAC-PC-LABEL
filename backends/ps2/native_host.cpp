@@ -329,7 +329,7 @@ void NativeHost::OfferReadyFrame(PS2Runtime& runtime,uint64_t display2Buffer,uns
     if(impl->options.vsync || !impl->options.capture.empty())return;
     const auto deadline=clock.nextVBlankDeadline();
     if(tick==impl->lastOffered || deadline-std::chrono::steady_clock::now()<1ms)return;
-    auto frame=GsFrame::Snapshot(runtime.memory().gs(),tick,unsigned(tick&1));
+    auto frame=runtime.gs().snapshotScanout(tick,unsigned(tick&1));
     frame.dispfb2=display2Buffer;
     frame.presentAfter=deadline-std::chrono::microseconds(leadUs);
     if(impl->queue->TryFrame(frame))impl->lastOffered=tick;

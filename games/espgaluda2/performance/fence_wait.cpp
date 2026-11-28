@@ -37,6 +37,12 @@ void StopFenceWait() {
 }
 }
 
+// NOOVERWRITE would make the native lock check only the last GPU write.
+// These two locks overwrite the buffer a previous draw may still be reading.
+void G2LockReusedSpriteBuffer(PPCRegister& flags) {
+    flags.u32 &= ~0x1000u;
+}
+
 // Before the original 82173B78 poll-helper call. Do not skip that helper's
 // watchdog/error handling, the surrounding comparisons, or any guest stores.
 void G2WaitGpuFence(PPCContext& ctx, std::uint8_t*) {

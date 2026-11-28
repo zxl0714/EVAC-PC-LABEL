@@ -3,6 +3,19 @@
 #include <chrono>
 
 namespace cave::ps2 {
+struct ScanoutViewport { unsigned x, y, width, height; };
+
+constexpr ScanoutViewport FitScanout(unsigned width, unsigned height, bool widescreen) {
+    const unsigned aspectWidth = widescreen ? 16u : 4u;
+    const unsigned aspectHeight = widescreen ? 9u : 3u;
+    unsigned w = width, h = width * aspectHeight / aspectWidth;
+    if (h > height) {
+        h = height;
+        w = height * aspectWidth / aspectHeight;
+    }
+    return {(width - w) / 2, (height - h) / 2, w, h};
+}
+
 // Complete privileged scanout state for one GS field. Snapshot on the EE
 // producer; never sample live guest state later from the window owner.
 struct GsFrame {
@@ -14,6 +27,7 @@ struct GsFrame {
     uint32_t field=0;
     // Older diagnostic traces can request raw single-field output.
     bool fixedFieldDrawing=false;
+    bool widescreen=false;
     std::chrono::steady_clock::time_point presentAfter{};
     bool Prepared() const {return presentAfter!=std::chrono::steady_clock::time_point{};}
     bool operator==(const GsFrame&) const = default;
