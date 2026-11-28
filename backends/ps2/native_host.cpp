@@ -238,6 +238,7 @@ void NativeHost::Initialize(const char* title) {
 bool NativeHost::Alive() {return impl->display && impl->display->Alive();}
 bool NativeHost::ParkAtMenu() {return impl->parkAtMenu && impl->parkAtMenu();}
 void NativeHost::SetGameStateExtension(GameStateExtension* extension) { impl->gameState=extension; }
+void NativeHost::SetScanoutMapper(ScanoutMapper mapper) { impl->display->SetScanoutMapper(mapper); }
 void NativeHost::LoadSlot(PS2Runtime& runtime,const StateSlots& slots,unsigned slot) {
     auto saved=slots.ReadProgram(slot,impl->options.statePrograms);
     const auto& io=PS2Runtime::getIoPaths();

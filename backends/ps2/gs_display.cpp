@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -270,14 +271,15 @@ public:
         lastPresent = end;
     }
     int64_t tracedGpuWait=0;
-    Vulkan::Program* presentProgram=nullptr;
-    Vulkan::Program* overlayProgram=nullptr;
+    Vulkan::Program* rotatedProgram=nullptr;
+    Vulkan::Program* unrotatedProgram=nullptr;
     uint64_t pendingFrame=0;
     unsigned tracedGameGeneration{};
     void Mark(Stage stage) const {gs_crash::Mark(stage,frames);}
     uint64_t lastFeedback=0;
     pixel_trace::Capture pixels;
     const GsPresentation presentation;
+    ScanoutMapper mapScanout{};
     std::shared_ptr<GsOverlay> overlay;
     std::vector<Vulkan::ImageHandle> overlayImages;
     std::vector<GsOverlay::Quad> overlayQuads;
@@ -360,12 +362,8 @@ public:
         if(image) {
             Mark(Stage::BindProgram);
             const auto& layout=presentation;
-            if(!presentProgram)presentProgram=CreateGsPresentProgram(device,layout.quarterTurns!=0);
-            command.set_program(presentProgram);
-            command.set_texture(0,0,image->get_view(),
-                                 smooth?Vulkan::StockSampler::LinearClamp:Vulkan::StockSampler::NearestClamp);
             const auto fit = FitScanout(width, height, widescreen);
-            VkViewport viewport{float(fit.x),float(fit.y),float(fit.width),float(fit.height),0,1};
+            GsViewport viewport{float(fit.x),float(fit.y),float(fit.width),float(fit.height),layout.quarterTurns};
             float canvasX=0,canvasY=0,canvasWidth=float(width),canvasHeight=float(height);
             if(layout.canvasAspect>0) {
                 canvasWidth=std::min(float(width),float(height)*layout.canvasAspect);
@@ -373,12 +371,22 @@ public:
                 canvasX=(float(width)-canvasWidth)*0.5f;
                 canvasY=(float(height)-canvasHeight)*0.5f;
                 viewport={canvasX+layout.x*canvasWidth,canvasY+layout.y*canvasHeight,
-                          layout.width*canvasWidth,layout.height*canvasHeight,0,1};
-                command.set_scissor({{int32_t(canvasX),int32_t(canvasY)},{uint32_t(canvasWidth),uint32_t(canvasHeight)}});
+                          layout.width*canvasWidth,layout.height*canvasHeight,layout.quarterTurns};
+                const auto left=std::clamp(int32_t(std::round(viewport.x)),int32_t(canvasX),int32_t(canvasX+canvasWidth));
+                const auto top=std::clamp(int32_t(std::round(viewport.y)),int32_t(canvasY),int32_t(canvasY+canvasHeight));
+                const auto right=std::clamp(int32_t(std::round(viewport.x+viewport.width)),left,int32_t(canvasX+canvasWidth));
+                const auto bottom=std::clamp(int32_t(std::round(viewport.y+viewport.height)),top,int32_t(canvasY+canvasHeight));
+                command.set_scissor({{left,top},{uint32_t(right-left),uint32_t(bottom-top)}});
             }
-            command.set_viewport(viewport);
+            if (mapScanout) viewport=mapScanout(viewport,image->get_width(),image->get_height());
+            auto& program=viewport.quarterTurns ? rotatedProgram : unrotatedProgram;
+            if (!program) program=CreateGsPresentProgram(device,viewport.quarterTurns!=0);
+            command.set_program(program);
+            command.set_texture(0,0,image->get_view(),
+                                smooth?Vulkan::StockSampler::LinearClamp:Vulkan::StockSampler::NearestClamp);
+            command.set_viewport({viewport.x,viewport.y,viewport.width,viewport.height,0,1});
             Mark(Stage::Draw);
-            command.draw(3,1,layout.quarterTurns*3);
+            command.draw(3,1,viewport.quarterTurns*3);
             if(overlay && width>=height) {
                 Mark(Stage::BeginOverlay);
                 auto& quads=overlayQuads;
@@ -386,9 +394,9 @@ public:
                     quads.clear();
                     overlay->quads(quads);
                 }
-                if(layout.quarterTurns && !quads.empty()) {
-                    if(!overlayProgram)overlayProgram=CreateGsPresentProgram(device,false);
-                    command.set_program(overlayProgram);
+                if(viewport.quarterTurns && !quads.empty()) {
+                    if(!unrotatedProgram)unrotatedProgram=CreateGsPresentProgram(device,false);
+                    command.set_program(unrotatedProgram);
                 }
                 command.set_transparent_sprite_state();
                 for(const auto& quad:quads) {
@@ -454,6 +462,7 @@ bool GsDisplay::Focused() const {
 }
 void GsDisplay::SetKeyHandler(std::function<void(unsigned,bool)> handler){impl->window.keyHandler=std::move(handler);}
 void GsDisplay::ToggleFullscreen(){impl->window.ToggleFullscreen();}
+void GsDisplay::SetScanoutMapper(ScanoutMapper mapper) { impl->mapScanout=mapper; }
 void GsDisplay::ResetForProgram() {
     impl->lastPresent=0;
     WaitPreviousFrame();
@@ -650,7 +659,7 @@ void GsDisplay::PresentMenu() {
     command->set_opaque_sprite_state();
     const auto draw = [&](const Vulkan::ImageHandle& texture,float fitWidth,float fitHeight,unsigned turns) {
         if (!texture) return;
-        auto& program = turns ? impl->presentProgram : impl->overlayProgram;
+        auto& program = turns ? impl->rotatedProgram : impl->unrotatedProgram;
         if (!program) program=CreateGsPresentProgram(device,turns!=0);
         command->set_program(program);
         const float width = float((turns&1u) ? texture->get_height() : texture->get_width());

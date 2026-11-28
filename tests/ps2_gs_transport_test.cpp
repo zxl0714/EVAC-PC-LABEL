@@ -1,15 +1,46 @@
 #include "runtime/gs/gs_frontend.h"
 #include "gs_command_backend.h"
 #include "ready_scanout.h"
+#include "../games/daioujou-ps2/screen.h"
 #include "runtime/ps2_memory.h"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
 
 namespace {
 void Require(bool good,const char* text){if(!good)throw std::runtime_error(text);}
+void DaiOuJouPlayfield() {
+    namespace screen = cave::daioujou_ps2::screen;
+    using cave::ps2::GsViewport;
+    const auto near=[](float a,float b){return std::abs(a-b)<0.001f;};
+    for (unsigned w : {366u,512u,427u,640u}) {
+        const bool rotated=w==427 || w==640, wide=w==512 || w==640;
+        const unsigned h=rotated?224:448;
+        const auto field=screen::Field(w,h);
+        const GsViewport tv{wide?0.0f:240.0f,0,wide?1920.0f:1440.0f,1080,0};
+        const auto full=screen::Standalone(tv,w,h);
+        Require(near((full.width*field.width/w)/full.height,rotated?4.0f/3:3.0f/4),
+                "DaiOuJou arcade geometry changed with the monitor setting");
+        Require(full.width<=tv.width+0.001f && full.height<=tv.height+0.001f,
+                "Standalone presentation clipped the original TV image");
+        for (unsigned turns=0;turns<4;++turns) {
+            const GsViewport target{319,29,831,577,turns}; // deliberately offset and nonuniform
+            const auto mapped=screen::Hosted(target,w,h);
+            const bool vertical=mapped.quarterTurns&1u;
+            const auto start=mapped.quarterTurns>=2 ? w-field.x-field.width : field.x;
+            const float span=vertical?mapped.height:mapped.width;
+            Require((mapped.quarterTurns+field.turns)%4==turns &&
+                    near((vertical?mapped.y:mapped.x)+span*start/w,vertical?target.y:target.x) &&
+                    near(span*field.width/w,vertical?target.height:target.width) &&
+                    near(vertical?mapped.x:mapped.y,vertical?target.x:target.y) &&
+                    near(vertical?mapped.width:mapped.height,vertical?target.width:target.height),
+                    "Hosted arcade field missed the PS4 rectangle or orientation");
+        }
+    }
+}
 class Recorder final : public cave::ps2::GsCommandBackend {
 public:
     size_t initialized{},resets{},snapshots{},writes{};
@@ -128,4 +159,4 @@ void ReadyDisplayHandoff() {
     Require(ConfirmReadyFrame(ready,actual,0x1400,true,true)==ReadyResult::Correct,
             "A display mode or geometry change must use the game's new descriptor");
 }
-int main(){try{RawRouting();ArbiterPaths();ReadyDisplayHandoff();std::cout<<"GS raw routing, producer frame, ready display handoff and arbitration: PASS\n";return 0;}catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}
+int main(){try{RawRouting();ArbiterPaths();ReadyDisplayHandoff();DaiOuJouPlayfield();std::cout<<"GS raw routing, producer frame, ready display handoff, playfield geometry and arbitration: PASS\n";return 0;}catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}

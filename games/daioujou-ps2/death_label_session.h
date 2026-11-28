@@ -124,7 +124,7 @@ private:
     static constexpr uint32_t MenuPage = GuestGp - 0x5920;
     static constexpr uint32_t InitOptionsEntry = 0x238160, MapDisplay = GuestGp - 0x5d88;
     static constexpr uint32_t ApplyMonitorEntry = 0x1b5c50, EffectiveMonitorMode = GuestGp - 0x6530;
-    static constexpr uint32_t MonitorFlip = GuestGp - 0x5d20, YokoModeTable = GuestGp - 0x655c;
+    static constexpr uint32_t MonitorFlip = GuestGp - 0x5d20, TateModeTable = GuestGp - 0x6558;
     static constexpr uint32_t ConsumeInputEntry = 0x16b450, ConsumeInputReturn = 0x1afd98;
     static constexpr uint32_t PlayerOnePad = 0x61ad3c, ArcadeInput = 0x290818;
     static constexpr uint32_t RootMenuEntry = 0x1b57d0, RootMenuReturn = 0x1b570c;
@@ -173,11 +173,11 @@ private:
 
     static void ApplyHostedMonitor(uint8_t* memory, R5900Context* ctx, PS2Runtime* runtime) {
         active_->applyMonitor_(memory,ctx,runtime);
-        // PS4 positions and rotates an upright PS2 scanout. Override only the
-        // derived display state, after the guest has applied the card options.
-        // Its saved monitor and lever selections remain available to standalone PS2.
-        const int32_t yoko = static_cast<int8_t>(memory[YokoModeTable]);
-        std::memcpy(memory + EffectiveMonitorMode, &yoko, sizeof yoko);
+        // Native TATE supplies the sharp arcade image before the game's YOKO
+        // resampling. The compositor turns it into the PS4 orientation. Only
+        // the applied drawing mode changes, leaving the player's card intact.
+        const int32_t tate = static_cast<int8_t>(memory[TateModeTable]);
+        std::memcpy(memory + EffectiveMonitorMode, &tate, sizeof tate);
         memory[MonitorFlip] = 0;
     }
 

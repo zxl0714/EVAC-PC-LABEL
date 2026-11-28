@@ -3,6 +3,7 @@
 #include "death_label_session.h"
 #include "input_timing.h"
 #include "programs.h"
+#include "screen.h"
 #include <functional>
 #include <iostream>
 #include <optional>
@@ -27,11 +28,15 @@ inline DiscProgramResult RunDiscProgram(const PS2Runtime::IoPaths& paths, cave::
     if (configure) configure(runtime);
     if (!runtime.initialize() || !runtime.loadELF(paths.elfPath.string()))
         throw std::runtime_error("Cannot load DaiOuJou PS2 program: " + name);
-    if (!hosted) {
+    if (hosted) {
+        host.SetScanoutMapper(screen::Hosted);
+    } else if (name == "boot.elf" || name == "death.elf") {
         // SYSTEM OPTION / MONITOR TYPE after the game applies it (SLPS-25233).
         auto* ram = runtime.memory().getRDRAM();
-        if (name == "boot.elf") runtime.gs().setWidescreenFlag(ram + 0x28e2dc);
-        if (name == "death.elf") runtime.gs().setWidescreenFlag(ram + 0x2908b4);
+        runtime.gs().setWidescreenFlag(ram + (name == "boot.elf" ? 0x28e2dc : 0x2908b4));
+        host.SetScanoutMapper(screen::Standalone);
+    } else {
+        host.SetScanoutMapper(nullptr);
     }
     if (inputTiming) BindInputTiming(runtime,name);
     std::optional<DeathLabelGadgetFeed::Binding> gadgetBinding;

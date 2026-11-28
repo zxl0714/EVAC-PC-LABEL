@@ -757,6 +757,7 @@ int main(int argc,char** argv) {
     if(deathLabelSession) {
       configured.elfPath=data/"death.elf";
       configured.elfDirectory=data;
+        hostOptions.presentation=cave::daioujou_ps2::screen::Ps4Canvas({});
     } else {
       static constexpr std::string_view discPrograms[]{"boot.elf","death.elf","gallery.elf"};
       hostOptions.statePrograms=discPrograms;

@@ -1,4 +1,5 @@
 #pragma once
+#include "gs_viewport.h"
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -24,12 +25,6 @@ public:
     // Decode and validate before changing the machine. The returned action
     // installs the decoded values after the machine restore succeeds.
     virtual std::function<void()> PrepareLoad(std::span<const uint8_t>) = 0;
-};
-struct GsPresentation {
-    // Normalized destination of the full GS scanout in an aspect-fitted canvas.
-    float canvasAspect{};
-    float x{}, y{}, width{}, height{};
-    unsigned quarterTurns{};
 };
 struct GsOverlay {
     struct Image { unsigned width{},height{}; std::vector<std::uint8_t> pixels; };
@@ -81,6 +76,7 @@ public:
     bool Alive();
     bool ParkAtMenu();
     void SetGameStateExtension(GameStateExtension* extension);
+    void SetScanoutMapper(ScanoutMapper mapper);
     void CapturePausedPicture();
     std::vector<uint8_t> SavePausedState(PS2Runtime& runtime);
     void LoadPausedState(PS2Runtime& runtime, std::span<const uint8_t> state);

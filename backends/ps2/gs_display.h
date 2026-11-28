@@ -1,12 +1,12 @@
 #pragma once
 #include "gs_device.h"
 #include "gs_scanout.h"
+#include "gs_viewport.h"
 #include <memory>
 #include <string>
 #include <stdexcept>
 
 namespace cave::ps2 {
-struct GsPresentation;
 struct GsOverlay;
 class GsWindowClosed : public std::runtime_error {
 public: GsWindowClosed():std::runtime_error("PS2 graphics window closed"){}
@@ -27,6 +27,7 @@ public:
     void SetKeyHandler(std::function<void(unsigned,bool)> handler);
     void ToggleFullscreen();
     void ResetForProgram();
+    void SetScanoutMapper(ScanoutMapper mapper);
     void ReleaseBorrowedSurface();
     void RestoreBorrowedSurface();
     // Gate commands for the next game frame, rather than waiting only after
