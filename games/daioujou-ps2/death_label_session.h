@@ -104,6 +104,9 @@ public:
             completed_=completed;
             awaitingSelect_=awaiting;
             entryTick_=entry;
+            // Older states can restore a YOKO display circuit alongside the
+            // hosted TATE drawing mode. Let the game program both together.
+            runtime_.memory().getRDRAM()[DisplayModeChanged] = 1;
             if (firstVisibleField_) firstVisibleField_->store(visible,std::memory_order_release);
             if (feed_) feed_->RestoreHistory(history);
         };
@@ -124,6 +127,7 @@ private:
     static constexpr uint32_t MenuPage = GuestGp - 0x5920;
     static constexpr uint32_t InitOptionsEntry = 0x238160, MapDisplay = GuestGp - 0x5d88;
     static constexpr uint32_t ApplyMonitorEntry = 0x1b5c50, EffectiveMonitorMode = GuestGp - 0x6530;
+    static constexpr uint32_t DisplayModeChanged = GuestGp - 0x5a88;
     static constexpr uint32_t MonitorFlip = GuestGp - 0x5d20, TateModeTable = GuestGp - 0x6558;
     static constexpr uint32_t ConsumeInputEntry = 0x16b450, ConsumeInputReturn = 0x1afd98;
     static constexpr uint32_t PlayerOnePad = 0x61ad3c, ArcadeInput = 0x290818;
@@ -290,6 +294,9 @@ private:
                 // The scene switches once the root menu has faded out. Let
                 // the selection draw reach the GS display page before showing it.
                 if (session.directStart_ && menu == 0 && memory[Scene] == FighterSelectScene) {
+                    // With no saved options the retail menu skips applying a
+                    // monitor change and leaves its startup GS layout active.
+                    memory[DisplayModeChanged] = 1;
                     session.firstVisibleField_->store(tick+2,std::memory_order_release);
                     session.awaitingSelect_ = false;
                     std::cerr<<"[ps2-death-label-entry] fighter_select_field="<<tick+2<<'\n';

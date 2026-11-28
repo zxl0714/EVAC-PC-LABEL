@@ -932,9 +932,159 @@ struct Work {
   bool starting{},copying{},external{};
   size_t selected{};
 };
-class App {
+class RunningGame {
  public:
-  explicit App(Options settings):options(std::move(settings)),rows(LauncherCatalogue().size()) {
+  explicit RunningGame(fs::path directory):root(std::move(directory)){}
+  void ResetGameExit() {
+    game_exit_window=nullptr;
+    if(menu_controller)menu_controller->ResetGameExit();
+  }
+  HWND FocusedGameExitWindow() const {
+    if(!game_exit_shortcuts || !child)return nullptr;
+    const auto foreground=GetForegroundWindow();
+    return IsGameWindow(foreground,child->pid())?foreground:nullptr;
+  }
+  void RequestGameExit(HWND game,cave::launcher::reports::CloseShortcut source) {
+    if(PostMessageW(game,WM_CLOSE,0,0)) {
+      if(close_shortcut==cave::launcher::reports::CloseShortcut::None)close_shortcut=source;
+      if(external_session && active_game=="sdoj")eandis_exit_requested=true;
+      Log(root,"game-shortcut-close game="+active_game+" input="+cave::launcher::reports::ShortcutName(source)+" pid="+std::to_string(child->pid()));
+    }
+    else Log(root,"Cannot close game window (Windows error "+std::to_string(GetLastError())+")");
+    ResetGameExit();
+  }
+  void SetGameExitKeyboard(bool enabled) {
+    if(game_exit_keyboard==enabled)return;
+    const RAWINPUTDEVICE device{HID_USAGE_PAGE_GENERIC,HID_USAGE_GENERIC_KEYBOARD,
+                                DWORD(enabled?RIDEV_INPUTSINK:RIDEV_REMOVE),enabled?hwnd:nullptr};
+    if(RegisterRawInputDevices(&device,1,sizeof(device)))game_exit_keyboard=enabled;
+    else Log(root,"Cannot change game exit keyboard registration (Windows error "+std::to_string(GetLastError())+")");
+  }
+  void GameExitKey(std::uint16_t key,bool released) {
+    if(!game_exit_shortcuts || !key)return;
+    const auto& keys=game_exit_shortcuts->keyboard;
+    const auto bound=std::ranges::find(keys,cave::launcher::ExitVirtualKey(key));
+    if(bound==keys.end())return;
+    const auto pressed=[&]{return exit_keys_down[0] && (!keys[1] || exit_keys_down[1]);};
+    const bool was_down=pressed();
+    exit_keys_down[bound-keys.begin()]=!released;
+    if(!was_down && pressed()) {
+      if(const auto game=FocusedGameExitWindow())RequestGameExit(game,cave::launcher::reports::CloseShortcut::Keyboard);
+    }
+  }
+  void RawGameExitInput(HRAWINPUT handle) {
+    if(!game_exit_keyboard || !game_exit_shortcuts)return;
+    RAWINPUT input{};
+    UINT size=sizeof(input);
+    if(GetRawInputData(handle,RID_INPUT,&input,&size,sizeof(RAWINPUTHEADER))!=UINT(-1) && input.header.dwType==RIM_TYPEKEYBOARD)
+      GameExitKey(input.data.keyboard.VKey,(input.data.keyboard.Flags&RI_KEY_BREAK)!=0);
+  }
+  void GameExitTick() {
+    if(!menu_controller || !game_exit_shortcuts ||
+        (game_exit_shortcuts->buttons.empty() && game_exit_shortcuts->controller_bindings.empty()))return;
+    const auto game=FocusedGameExitWindow();
+    if(game!=game_exit_window) {
+      ResetGameExit();
+      game_exit_window=game;
+    }
+    if(game && menu_controller->PollGameExit(*game_exit_shortcuts))RequestGameExit(game,cave::launcher::reports::CloseShortcut::Controller);
+  }
+  void FinishEandisExit(ULONGLONG now) {
+    if(!eandis_exit_requested || eandis_exit_finished || !child || !external_session || active_game!="sdoj")return;
+    const auto writes=child->WriteOperations();
+    if(!writes || !AllProcessWindowsClosed(child->pid())) {
+      eandis_quiet_since=0;
+      return;
+    }
+    if(!eandis_quiet_since || eandis_writes!=*writes) {
+      eandis_quiet_since=now;
+      eandis_writes=*writes;
+      return;
+    }
+    if(now-eandis_quiet_since>=10000 && child->Terminate(ERROR_CANCELLED)) {
+      eandis_exit_finished=true;
+      Log(root,"eandis-exit-cleanup pid="+std::to_string(child->pid())+" windows=0 quiet_ms="+std::to_string(now-eandis_quiet_since));
+    }
+  }
+  void StartExitMonitor(std::optional<GameExitShortcuts> bindings) {
+    game_exit_shortcuts=std::move(bindings);
+    if(!game_exit_shortcuts)return;
+    ResetGameExit();
+    const auto& keys=game_exit_shortcuts->keyboard;
+    std::ranges::transform(keys,exit_keys_down.begin(),KeyHeld);
+    SetGameExitKeyboard(keys[0]!=0);
+  }
+  void WaitDirect(GameExitShortcuts bindings) {
+    if(!bindings.keyboard[0] && bindings.buttons.empty() && bindings.controller_bindings.empty()) {
+      child->Wait();
+      return;
+    }
+    WNDCLASSW wc{};
+    wc.lpfnWndProc=DirectInputWindow;
+    wc.hInstance=GetModuleHandleW(nullptr);
+    wc.lpszClassName=L"EVACPCLabel.DirectGameInput";
+    if(RegisterClassW(&wc) || GetLastError()==ERROR_CLASS_ALREADY_EXISTS)
+      hwnd=CreateWindowExW(0,wc.lpszClassName,nullptr,0,0,0,0,0,HWND_MESSAGE,nullptr,wc.hInstance,this);
+    if(!hwnd) {
+      Log(root,"Game exit shortcuts unavailable (Windows error "+std::to_string(GetLastError())+")");
+      child->Wait();
+      return;
+    }
+    const auto destroy=[](HWND w){DestroyWindow(w);};
+    const std::unique_ptr<std::remove_pointer_t<HWND>,decltype(destroy)> window(hwnd,destroy);
+    if(!bindings.buttons.empty() || !bindings.controller_bindings.empty()) {
+      try {menu_controller=std::make_unique<cave::launcher::MenuController>(root);}
+      catch(const std::exception& e){Log(root,e.what());}
+    }
+    StartExitMonitor(std::move(bindings));
+    const std::unique_ptr<void,decltype(&CloseHandle)> process(OpenProcess(SYNCHRONIZE,FALSE,child->pid()),CloseHandle);
+    const HANDLE waitHandle=process.get();
+    for(;;) {
+      const DWORD timeout=menu_controller?kMenuPollInterval:(eandis_exit_requested || !waitHandle)?250:INFINITE;
+      const auto wait=MsgWaitForMultipleObjectsEx(waitHandle?1:0,&waitHandle,timeout,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+      if(waitHandle?wait==WAIT_OBJECT_0:child->ExitCode().has_value())break;
+      if(wait==WAIT_FAILED) {
+        Log(root,"Game input wait failed (Windows error "+std::to_string(GetLastError())+")");
+        child->Wait();
+        break;
+      }
+      MSG message{};
+      while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE))DispatchMessageW(&message);
+      GameExitTick();
+      if(eandis_exit_requested && !eandis_exit_finished)FinishEandisExit(GetTickCount64());
+    }
+    SetGameExitKeyboard(false);
+  }
+  static LRESULT CALLBACK DirectInputWindow(HWND window,UINT msg,WPARAM first,LPARAM second) {
+    if(msg==WM_NCCREATE) {
+      const auto data=reinterpret_cast<CREATESTRUCTW*>(second)->lpCreateParams;
+      SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(data));
+    }
+    if(msg==WM_INPUT) {
+      auto* running=reinterpret_cast<RunningGame*>(GetWindowLongPtrW(window,GWLP_USERDATA));
+      if(running)running->RawGameExitInput(reinterpret_cast<HRAWINPUT>(second));
+    }
+    return DefWindowProcW(window,msg,first,second);
+  }
+  HWND hwnd{};
+  std::unique_ptr<cave::launcher::MenuController> menu_controller;
+  std::optional<GameExitShortcuts> game_exit_shortcuts;
+  HWND game_exit_window{};
+  cave::launcher::reports::CloseShortcut close_shortcut{};
+  bool eandis_exit_requested{},eandis_exit_finished{};
+  ULONGLONG eandis_quiet_since{},eandis_writes{};
+  bool game_exit_keyboard{};
+  std::array<bool,2> exit_keys_down{};
+  std::optional<ChildProcess> child;
+  std::optional<GameSession> external_session;
+  std::string active_game;
+ private:
+  fs::path root;
+};
+
+class App : public RunningGame {
+ public:
+  explicit App(Options settings):RunningGame(settings.root),options(std::move(settings)),rows(LauncherCatalogue().size()) {
     const auto ini=Ini::Load(EnsureConfig(options.root));for(size_t i=0;i<rows.size();++i) rows[i].inspection.game=LauncherCatalogue()[i].id;
     sdoj_external=cave::launcher::ReadSdojRecomp(ini);
     selected=cave::launcher::InitialSelection(ini,options.selection);
@@ -1445,60 +1595,6 @@ class App {
       Log(options.root,"launcher-controller: "+std::string(error.what()));
     }
   }
-  void ResetGameExit() {
-    game_exit_window=nullptr;
-    if(menu_controller)menu_controller->ResetGameExit();
-  }
-  HWND FocusedGameExitWindow() const {
-    if(!game_exit_shortcuts || !child)return nullptr;
-    const auto foreground=GetForegroundWindow();
-    return IsGameWindow(foreground,child->pid())?foreground:nullptr;
-  }
-  void RequestGameExit(HWND game,cave::launcher::reports::CloseShortcut source) {
-    if(PostMessageW(game,WM_CLOSE,0,0)) {
-      if(close_shortcut==cave::launcher::reports::CloseShortcut::None)close_shortcut=source;
-      if(external_session && active_game=="sdoj")eandis_exit_requested=true;
-      Log(options.root,"game-shortcut-close game="+active_game+" input="+cave::launcher::reports::ShortcutName(source)+" pid="+std::to_string(child->pid()));
-    }
-    else Log(options.root,"Cannot close game window (Windows error "+std::to_string(GetLastError())+")");
-    ResetGameExit();
-  }
-  void SetGameExitKeyboard(bool enabled) {
-    if(game_exit_keyboard==enabled)return;
-    const RAWINPUTDEVICE device{HID_USAGE_PAGE_GENERIC,HID_USAGE_GENERIC_KEYBOARD,
-                                DWORD(enabled?RIDEV_INPUTSINK:RIDEV_REMOVE),enabled?hwnd:nullptr};
-    if(RegisterRawInputDevices(&device,1,sizeof(device)))game_exit_keyboard=enabled;
-    else Log(options.root,"Cannot change game exit keyboard registration (Windows error "+std::to_string(GetLastError())+")");
-  }
-  void GameExitKey(std::uint16_t key,bool released) {
-    if(!game_exit_shortcuts || !key)return;
-    const auto& keys=game_exit_shortcuts->keyboard;
-    const auto bound=std::ranges::find(keys,cave::launcher::ExitVirtualKey(key));
-    if(bound==keys.end())return;
-    const auto pressed=[&]{return exit_keys_down[0] && (!keys[1] || exit_keys_down[1]);};
-    const bool was_down=pressed();
-    exit_keys_down[bound-keys.begin()]=!released;
-    if(!was_down && pressed()) {
-      if(const auto game=FocusedGameExitWindow())RequestGameExit(game,cave::launcher::reports::CloseShortcut::Keyboard);
-    }
-  }
-  void RawGameExitInput(HRAWINPUT handle) {
-    if(!game_exit_keyboard || !game_exit_shortcuts)return;
-    RAWINPUT input{};
-    UINT size=sizeof(input);
-    if(GetRawInputData(handle,RID_INPUT,&input,&size,sizeof(RAWINPUTHEADER))!=UINT(-1) && input.header.dwType==RIM_TYPEKEYBOARD)
-      GameExitKey(input.data.keyboard.VKey,(input.data.keyboard.Flags&RI_KEY_BREAK)!=0);
-  }
-  void GameExitTick() {
-    if(!menu_controller || !game_exit_shortcuts ||
-        (game_exit_shortcuts->buttons.empty() && game_exit_shortcuts->controller_bindings.empty()))return;
-    const auto game=FocusedGameExitWindow();
-    if(game!=game_exit_window) {
-      ResetGameExit();
-      game_exit_window=game;
-    }
-    if(game && menu_controller->PollGameExit(*game_exit_shortcuts))RequestGameExit(game,cave::launcher::reports::CloseShortcut::Controller);
-  }
   void MenuControllerTick() {
     if(child) {GameExitTick();return;}
     for(auto& key:exit_keys_awaiting_release)if(key && !KeyHeld(key))key=0;
@@ -1649,13 +1745,7 @@ class App {
         if(work->external)external_session.emplace(options.root);
         if(work->arcade_fullscreen)cave::launcher::SetArcadeFullscreen(*work->launch,*work->arcade_fullscreen);
         child.emplace(StartGame(*work->launch,work->external?work->launch->executable.parent_path():fs::path{}));
-        game_exit_shortcuts=std::move(work->game_exit_shortcuts);
-        if(game_exit_shortcuts) {
-          ResetGameExit();
-          const auto& keys=game_exit_shortcuts->keyboard;
-          std::ranges::transform(keys,exit_keys_down.begin(),KeyHeld);
-          SetGameExitKeyboard(keys[0]!=0);
-        }
+        StartExitMonitor(std::move(work->game_exit_shortcuts));
         game_focus_pending=BigPicture();
         if(game_focus_pending && GetForegroundWindow()==hwnd)AllowSetForegroundWindow(child->pid());
         active_game=work->launch->game;
@@ -1712,23 +1802,6 @@ class App {
       // Leave the launcher behind the game so Windows can return focus when the game closes.
       if(const auto game=VisibleGameWindow(child->pid());game)
         game_focus_pending=GetForegroundWindow()==hwnd && !SetForegroundWindow(game);
-    }
-  }
-  void FinishEandisExit(ULONGLONG now) {
-    if(!eandis_exit_requested || eandis_exit_finished || !child || !external_session || active_game!="sdoj")return;
-    const auto writes=child->WriteOperations();
-    if(!writes || !AllProcessWindowsClosed(child->pid())) {
-      eandis_quiet_since=0;
-      return;
-    }
-    if(!eandis_quiet_since || eandis_writes!=*writes) {
-      eandis_quiet_since=now;
-      eandis_writes=*writes;
-      return;
-    }
-    if(now-eandis_quiet_since>=10000 && child->Terminate(ERROR_CANCELLED)) {
-      eandis_exit_finished=true;
-      Log(options.root,"eandis-exit-cleanup pid="+std::to_string(child->pid())+" windows=0 quiet_ms="+std::to_string(now-eandis_quiet_since));
     }
   }
   void Choose(bool copy=false,bool disc_file=false) {
@@ -2267,20 +2340,11 @@ class App {
     return DefWindowProcW(window,message,first,second);
   }
   Options options;
-  HWND hwnd{};
   std::optional<WINDOWPLACEMENT> desktop_window;
   cave::launcher::BigPictureMode big_picture_mode{};
   LONG_PTR desktop_style{};
   bool game_focus_pending{};
-  std::unique_ptr<cave::launcher::MenuController> menu_controller;
   std::array<Binding,16> menu_keys=ResolveSharedSettings(Ini{}).keyboard;
-  std::optional<GameExitShortcuts> game_exit_shortcuts;
-  HWND game_exit_window{};
-  cave::launcher::reports::CloseShortcut close_shortcut{};
-  bool eandis_exit_requested{},eandis_exit_finished{};
-  ULONGLONG eandis_quiet_since{},eandis_writes{};
-  bool game_exit_keyboard{};
-  std::array<bool,2> exit_keys_down{};
   ExitKeys exit_keys_awaiting_release{};
   bool menu_open{};
   size_t menu_selection{};
@@ -2314,9 +2378,6 @@ class App {
   ComPtr<ID2D1DCRenderTarget> surface;
   std::shared_ptr<Work> work;
   std::thread worker;
-  std::optional<ChildProcess> child;
-  std::optional<GameSession> external_session;
-  std::string active_game;
   update::State update_state;
   std::function<update::Result()> update_fetch=update::Fetch;
   decltype(&cave::launcher::reports::Show) show_reports=cave::launcher::reports::Show;
@@ -2402,12 +2463,16 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
       if(arcade)spec=cave::launcher::PrepareArcadeRecomp(*arcade,options.root,ini,options.profile,options.data);
       else if(eandis)spec=cave::launcher::PrepareSdojRecomp(options.root,ini,options.data,GetDpiForSystem());
       else spec=PrepareLaunch(FindGame(options.game),options.root,ini,options.profile,options.data);
-      std::optional<GameSession> session;
-      if(arcade || eandis)session.emplace(options.root);
+      RunningGame running(options.root);
+      running.active_game=spec.game;
+      if(arcade || eandis)running.external_session.emplace(options.root);
       if(arcade)cave::launcher::SetArcadeFullscreen(spec,ResolveSharedSettings(ini).fullscreen);
-      auto child=StartGame(spec,session?spec.executable.parent_path():fs::path{});
-      child.Wait();const auto code=child.ExitCode().value_or(1);
-      if(!session)cave::launcher::reports::RecordProcessExit(options.root,spec.game,child.pid(),child.CreationTime(),code);
+      auto shortcuts=ReadGameExitShortcuts(ini,options.root,spec.game);
+      running.child.emplace(StartGame(spec,running.external_session?spec.executable.parent_path():fs::path{}));
+      running.WaitDirect(std::move(shortcuts));
+      const auto& child=*running.child;
+      const auto code=child.ExitCode().value_or(1);
+      if(!running.external_session)cave::launcher::reports::RecordProcessExit(options.root,spec.game,child.pid(),child.CreationTime(),code,running.close_shortcut);
       return int(code);
     }
     cave::launcher::LauncherInstance instance_guard(options.root);

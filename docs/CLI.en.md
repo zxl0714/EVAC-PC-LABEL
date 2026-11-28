@@ -10,7 +10,7 @@ Once your game data is ready, run the following in PowerShell from the collectio
 & '.\EVAC PC LABEL.exe' --game futari
 ```
 
-Change the game ID to launch another title. Games use the same data and saves as when launched from the app.
+Change the game ID to launch another title. Games use the same data and saves as when launched from the app. The **Exit game** shortcut set in Controls also works with `--game`. Closing the game returns control to the calling script.
 
 In Command Prompt (CMD), use this form.
 

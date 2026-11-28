@@ -25,16 +25,18 @@ constexpr ArcadeField Field(unsigned width, unsigned height) {
     return {};
 }
 
-// Fit the complete original TV image (including any optional map) while
-// giving the arcade field its physical 3:4 aspect, or 4:3 when turned.
+// Fit the arcade image first. The two monitor modes have different amounts
+// of blanking on either side; those samples must not move or shrink the game.
+// Drawing the full scanout still displays the original map in the side margin.
 inline ps2::GsViewport Standalone(ps2::GsViewport tv, unsigned width, unsigned height) {
     const auto field = Field(width,height);
     if (!field.width) return tv;
     const float aspect = field.turns ? 4.0f/3 : 3.0f/4;
-    const float pixelAspect = aspect * field.height / field.width;
-    const float scale = std::min(tv.width / (width * pixelAspect),tv.height / height);
-    const float w = width * pixelAspect * scale, h = height * scale;
-    return {tv.x + (tv.width-w)/2,tv.y + (tv.height-h)/2,w,h,0};
+    const float gameWidth = std::min(tv.width,tv.height * aspect);
+    const float gameHeight = gameWidth / aspect;
+    const float sampleWidth = gameWidth / field.width;
+    return {tv.x + (tv.width-gameWidth)/2 - field.x*sampleWidth,
+            tv.y + (tv.height-gameHeight)/2,width*sampleWidth,gameHeight,0};
 }
 
 // PS4 supplies the destination of just the arcade field, including the

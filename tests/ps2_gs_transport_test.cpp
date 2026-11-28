@@ -24,8 +24,10 @@ void DaiOuJouPlayfield() {
         const auto full=screen::Standalone(tv,w,h);
         Require(near((full.width*field.width/w)/full.height,rotated?4.0f/3:3.0f/4),
                 "DaiOuJou arcade geometry changed with the monitor setting");
-        Require(full.width<=tv.width+0.001f && full.height<=tv.height+0.001f,
-                "Standalone presentation clipped the original TV image");
+        const float occupiedWidth=full.width*field.width/w;
+        Require(near(full.x+full.width*field.x/w+occupiedWidth/2,960) &&
+                near(full.y+full.height/2,540) && near(full.height,1080),
+                "Standalone monitor borders shifted or shrank the arcade field");
         for (unsigned turns=0;turns<4;++turns) {
             const GsViewport target{319,29,831,577,turns}; // deliberately offset and nonuniform
             const auto mapped=screen::Hosted(target,w,h);

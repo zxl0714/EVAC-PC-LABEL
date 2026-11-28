@@ -21,6 +21,14 @@ static bool update_dialog_failure{};
 static HWND WINAPI FixtureGetForeground(){return update_foreground?update_foreground:GetForegroundWindow();}
 static BOOL WINAPI FixtureVisible(HWND window){return window==update_foreground?TRUE:IsWindowVisible(window);}
 static SHORT WINAPI FixtureKeyState(int key){return key==held_exit_key?SHRT_MIN:0;}
+static RAWINPUT direct_game_key{};
+static UINT WINAPI FixtureRawInput(HRAWINPUT handle,UINT command,LPVOID data,PUINT size,UINT header) {
+  if(handle==reinterpret_cast<HRAWINPUT>(&direct_game_key) && command==RID_INPUT && data && *size>=sizeof(RAWINPUT)) {
+    std::memcpy(data,&direct_game_key,sizeof(RAWINPUT));
+    return sizeof(RAWINPUT);
+  }
+  return GetRawInputData(handle,command,data,size,header);
+}
 struct PaintRequest { HWND window; RECT area; bool whole; BOOL erase; };
 static std::vector<PaintRequest> paint_requests;
 static BOOL WINAPI FixtureInvalidate(HWND window,const RECT* area,BOOL erase) {
@@ -61,8 +69,10 @@ static int WINAPI FixtureDialog(HWND,LPCWSTR,LPCWSTR,UINT) {
 #define GetForegroundWindow FixtureGetForeground
 #define IsWindowVisible FixtureVisible
 #define GetAsyncKeyState FixtureKeyState
+#define GetRawInputData FixtureRawInput
 #include "../../launcher/main.cpp"
 #include "launcher/input_devices.h"
+#undef GetRawInputData
 #undef GetAsyncKeyState
 #undef IsWindowVisible
 #undef GetForegroundWindow
@@ -991,6 +1001,46 @@ void GameExitChecks() {
   Require(app.menu_open,"A new Esc press was ignored after returning");
   update_foreground=nullptr;
 }
+int DirectGameHost() {
+  const auto title=L"EVAC direct game fixture "+std::to_wstring(GetCurrentProcessId());
+  const auto window=CreateWindowExW(0,L"STATIC",title.c_str(),WS_POPUP|WS_VISIBLE,
+      -30000,-30000,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+  Require(window!=nullptr,"Create direct game window");
+  const auto deadline=GetTickCount64()+6500;
+  while(IsWindow(window) && GetTickCount64()<deadline) {
+    MSG message{};
+    while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE))DispatchMessageW(&message);
+    Sleep(10);
+  }
+  return IsWindow(window)?1:37;
+}
+void DirectGameExitChecks() {
+  Fixture fixture;
+  RunningGame game(fixture.root);
+  wchar_t executable[32768]{};
+  Require(GetModuleFileNameW(nullptr,executable,std::size(executable))!=0,"Locate direct game fixture");
+  LaunchSpec spec{};spec.paths.root=fixture.root;spec.executable=executable;spec.arguments={L"--direct-game"};
+  game.child.emplace(StartGame(spec));game.active_game="futari";
+  const auto title=L"EVAC direct game fixture "+std::to_wstring(game.child->pid());
+  for(unsigned i=0;i<400 && !update_foreground;++i){update_foreground=FindWindowW(L"STATIC",title.c_str());if(!update_foreground)Sleep(10);}
+  Require(update_foreground!=nullptr,"Find direct game window");
+  direct_game_key.header.dwType=RIM_TYPEKEYBOARD;
+  direct_game_key.data.keyboard.VKey=VK_ESCAPE;
+  std::thread key([]{
+    for(unsigned i=0;i<400;++i) {
+      const auto input=FindWindowExW(HWND_MESSAGE,nullptr,L"EVACPCLabel.DirectGameInput",nullptr);
+      if(input) {
+        PostMessageW(input,WM_INPUT,RIM_INPUTSINK,reinterpret_cast<LPARAM>(&direct_game_key));
+        return;
+      }
+      Sleep(10);
+    }
+  });
+  GameExitShortcuts shortcuts{};shortcuts.keyboard[0]=VK_ESCAPE;
+  game.WaitDirect(std::move(shortcuts));key.join();update_foreground=nullptr;
+  Require(game.close_shortcut==cave::launcher::reports::CloseShortcut::Keyboard && game.child->ExitCode()==37,
+          "Direct launch must handle a configured Esc and preserve the game's exit code");
+}
 // Model a third-party game that destroys its last window but stalls during shutdown.
 void LingeringGameHost() {
   const auto title=L"EVAC lingering game fixture "+std::to_wstring(GetCurrentProcessId());
@@ -1254,6 +1304,7 @@ void MainChecks() {
   InputBindingChecks();
   BigPictureBindingChecks();
   ExternalExitCleanupChecks();
+  DirectGameExitChecks();
   DisplayDropdownChecks();
   GameLibraryChecks();
   GameExitChecks();
@@ -1548,6 +1599,7 @@ int wmain(int count,wchar_t** arguments) {
     else if(count==2 && std::wstring_view(arguments[1])==L"--window-size-checks")WindowSizeChecks();
     else if(count==3 && std::wstring_view(arguments[1])==L"--big-picture-sdl-checks")MenuControllerChecks(arguments[2]);
     else if(count==2 && std::wstring_view(arguments[1])==L"--lingering-game")LingeringGameHost();
+    else if(count==2 && std::wstring_view(arguments[1])==L"--direct-game")return DirectGameHost();
     else if(count==1)MainChecks();
     else throw std::runtime_error("Unexpected launcher test arguments");
     std::cout<<checks<<" launcher integration checks passed.\n";
