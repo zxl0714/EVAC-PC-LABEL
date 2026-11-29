@@ -27,6 +27,7 @@
 #include <windowsx.h>
 #include <d2d1.h>
 #include <dwrite.h>
+#include <dwmapi.h>
 #include <wincodec.h>
 #include <shobjidl.h>
 #include <shellapi.h>
@@ -2488,10 +2489,21 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
     const auto window=CreateWindowExW(0,kWindowClass,kWindowTitle,WS_OVERLAPPEDWINDOW|WS_VSCROLL|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,
         rectangle.right-rectangle.left,rectangle.bottom-rectangle.top,nullptr,nullptr,instance,&app);
     if(!window)throw std::runtime_error("Cannot create launcher window");
-    instance_guard.Publish(window);
     FitInitialWindow(window,app.saved_window_size,app.layout.game_count);
     if(app.options.big_picture)app.SetBigPicture(true);
-    ShowWindow(window,app.BigPicture()?SW_SHOWNORMAL:show);UpdateWindow(window);
+    // Compose the grid and its native controls together before the first reveal.
+    BOOL cloak=TRUE;
+    const bool cloaked=SUCCEEDED(DwmSetWindowAttribute(window,DWMWA_CLOAK,&cloak,sizeof(cloak)));
+    ShowWindow(window,app.BigPicture()?SW_SHOWNORMAL:show);
+    if(IsWindowVisible(window) && !IsIconic(window)) {
+      RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_ALLCHILDREN);
+      GdiFlush();
+    }
+    if(cloaked) {
+      cloak=FALSE;
+      Check(DwmSetWindowAttribute(window,DWMWA_CLOAK,&cloak,sizeof(cloak)),"Reveal launcher window");
+    }
+    instance_guard.Publish(window);
     MSG message{};while(GetMessageW(&message,nullptr,0,0)>0){if(app.Input(message))continue;TranslateMessage(&message);DispatchMessageW(&message);}
     return 0;
   }catch(const std::exception& error){

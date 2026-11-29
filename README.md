@@ -16,7 +16,7 @@ EVAC PC LABEL is an open-source project that ports classic shooters to PC with a
 </p>
 
 <p align="center">
-  <a href="docs/images/launcher.png"><img src="docs/images/launcher.png" width="640" alt="EVAC PC LABEL v0.10.3 launcher showing thirteen games in a cover grid"></a>
+  <a href="docs/images/launcher.png"><img src="docs/images/launcher.png" width="640" alt="EVAC PC LABEL v0.10.8 launcher showing fifteen games in a cover grid"></a>
 </p>
 
 ## Latency and performance

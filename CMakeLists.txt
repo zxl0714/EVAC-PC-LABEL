@@ -69,7 +69,7 @@ if(CAVE_BUILD_LAUNCHER)
   add_executable(cave_launcher WIN32 launcher/main.cpp launcher/input_settings.cpp "${CMAKE_BINARY_DIR}/include/artwork.rc" "${CMAKE_BINARY_DIR}/include/artwork.h")
   set_target_properties(cave_launcher PROPERTIES OUTPUT_NAME "EVAC PC LABEL")
   target_include_directories(cave_launcher PRIVATE "${CMAKE_BINARY_DIR}/include" "${CMAKE_SOURCE_DIR}/third_party/rexglue/thirdparty/sdl3/include")
-  target_link_libraries(cave_launcher PRIVATE cave_update cave_arcade_data d2d1 dwrite windowscodecs ole32 shell32 comctl32)
+  target_link_libraries(cave_launcher PRIVATE cave_update cave_arcade_data d2d1 dwrite dwmapi windowscodecs ole32 shell32 comctl32)
   target_link_options(cave_launcher PRIVATE "LINKER:/MANIFEST:EMBED" "LINKER:/MANIFESTINPUT:${CMAKE_SOURCE_DIR}/common/windows.manifest")
   add_test(NAME launcher_preview COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_SOURCE_DIR}/tests/launcher_preview_test.py" "$<TARGET_FILE:cave_launcher>")
