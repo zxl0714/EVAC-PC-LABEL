@@ -2,7 +2,14 @@
 #include "garegga_english_data.h"
 #include "common/ini.h"
 
+#ifdef _WIN32
 #include <Windows.h>
+#else
+#include <cairo.h>
+#include <glib.h>
+#include <cmath>
+#include <memory>
+#endif
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -16,6 +23,7 @@ void Require(bool ok, const char* detail) {
     if (!ok) throw std::runtime_error(detail);
 }
 
+#ifdef _WIN32
 class CaptionCanvas {
 public:
     explicit CaptionCanvas(const GareggaCaption& caption) {
@@ -114,6 +122,58 @@ private:
     HBITMAP bitmap_{};
     void* pixels_{};
 };
+
+#else
+class CaptionCanvas {
+public:
+    explicit CaptionCanvas(const GareggaCaption& caption)
+        : surface_(cairo_image_surface_create(CAIRO_FORMAT_ARGB32,caption.width,caption.height),cairo_surface_destroy),
+          context_(cairo_create(surface_.get()),cairo_destroy) {
+        Require(cairo_status(context_.get())==CAIRO_STATUS_SUCCESS,"Cannot allocate the Garegga caption bitmap");
+    }
+    std::span<const std::uint8_t> Draw(const GareggaCaption& caption) const {
+        std::vector<std::string> lines(1);
+        for (const auto c:caption.text) {
+            if (c==L'\n') {lines.emplace_back();continue;}
+            char utf8[6];
+            const auto count=g_unichar_to_utf8(c,utf8);
+            lines.back().append(utf8,count);
+        }
+        auto* cr=context_.get();
+        cairo_select_font_face(cr,"Liberation Sans",CAIRO_FONT_SLANT_NORMAL,CAIRO_FONT_WEIGHT_BOLD);
+        cairo_set_source_rgb(cr,1,1,1);
+        const int rows=static_cast<int>(lines.size());
+        const int width=static_cast<int>(caption.width),height=static_cast<int>(caption.height);
+        for (int size=height*5/(4*rows);size>=6;--size) {
+            cairo_set_font_size(cr,size);
+            std::vector<cairo_text_extents_t> ink(lines.size());
+            double ascent=0,descent=0;
+            bool fits=true;
+            for (std::size_t i=0;i<lines.size();++i) {
+                cairo_text_extents(cr,lines[i].c_str(),&ink[i]);
+                fits &= std::ceil(ink[i].width)<=width-2;
+                ascent=std::max(ascent,-ink[i].y_bearing);
+                descent=std::max(descent,ink[i].y_bearing+ink[i].height);
+            }
+            const auto step=std::ceil(ascent+descent)+3;
+            const auto total=step*rows-3;
+            if (!fits || total>height-1) continue;
+            for (std::size_t i=0;i<lines.size();++i) {
+                const auto left=caption.centered?(width-ink[i].width)/2:0;
+                cairo_move_to(cr,std::floor(left-ink[i].x_bearing),std::floor(ascent+(height-total)/2+i*step));
+                cairo_show_text(cr,lines[i].c_str());
+            }
+            Require(cairo_status(cr)==CAIRO_STATUS_SUCCESS,"Cannot render Garegga English caption");
+            cairo_surface_flush(surface_.get());
+            return {cairo_image_surface_get_data(surface_.get()),caption.width*caption.height*4};
+        }
+        throw std::runtime_error("Garegga English caption does not fit its original sprite");
+    }
+private:
+    std::unique_ptr<cairo_surface_t,decltype(&cairo_surface_destroy)> surface_;
+    std::unique_ptr<cairo_t,decltype(&cairo_destroy)> context_;
+};
+#endif
 
 // RGBA8_SW and A8L8_SW use 8x8 Morton-ordered tiles. Caption sprites are white ink
 // over a transparent background. Their original animation and anchors stay intact.

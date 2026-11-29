@@ -6,6 +6,9 @@
 #include "ps2_runtime.h"
 #include "runtime/ee_scheduler.h"
 #include "state_menu_input.h"
+#ifndef _WIN32
+#include <pango/pangocairo.h>
+#endif
 #include <chrono>
 #include <ctime>
 #include <future>
@@ -20,14 +23,24 @@ std::wstring Digits(unsigned n) { return (n<10?L"0":L"")+std::to_wstring(n); }
 
 std::wstring SlotDetails(const std::optional<std::filesystem::file_time_type>& fileTime) {
     if (!fileTime) return L"NO DATA";
+#ifdef _WIN32
     const auto time=std::chrono::system_clock::to_time_t(std::chrono::clock_cast<std::chrono::system_clock>(*fileTime));
+#else
+    const auto time=std::chrono::system_clock::to_time_t(std::chrono::file_clock::to_sys(*fileTime));
+#endif
     std::tm local{};
     wchar_t stamp[32]{};
-    if (localtime_s(&local,&time) || !std::wcsftime(stamp,std::size(stamp),L"%Y-%m-%d  %H:%M:%S",&local))
+#ifdef _WIN32
+    if (localtime_s(&local,&time)) return L"Saved";
+#else
+    if (!localtime_r(&time,&local)) return L"Saved";
+#endif
+    if (!std::wcsftime(stamp,std::size(stamp),L"%Y-%m-%d  %H:%M:%S",&local))
         return L"Saved";
     return stamp;
 }
 
+#ifdef _WIN32
 // Draw only when the selection changes. Windows' font rasterizer also works
 // on SteamOS through Wine and needs no additional font files in the package.
 class Panel {
@@ -66,8 +79,51 @@ public:
         SetTextColor(dc,color); TextOutW(dc,x,y,value.data(),int(value.size()));
         SelectObject(dc,old); DeleteObject(font);
     }
+    void Flush() { GdiFlush(); }
+#else
+constexpr uint32_t RGB(unsigned r, unsigned g, unsigned b) { return (r<<16)|(g<<8)|b; }
+class Panel {
+    std::unique_ptr<cairo_surface_t,decltype(&cairo_surface_destroy)> surface{nullptr,cairo_surface_destroy};
+    std::unique_ptr<cairo_t,decltype(&cairo_destroy)> canvas{nullptr,cairo_destroy};
+    uint32_t* pixels{};
+    void Color(uint32_t rgb) {
+        cairo_set_source_rgb(canvas.get(),((rgb>>16)&255)/255.0,((rgb>>8)&255)/255.0,(rgb&255)/255.0);
+    }
+public:
+    static constexpr int Width=624, Height=504;
+    Panel() {
+        surface.reset(cairo_image_surface_create(CAIRO_FORMAT_ARGB32,Width,Height));
+        canvas.reset(cairo_create(surface.get()));
+        if (cairo_status(canvas.get())!=CAIRO_STATUS_SUCCESS) throw std::runtime_error("Cannot create PS2 save state menu surface");
+        pixels=reinterpret_cast<uint32_t*>(cairo_image_surface_get_data(surface.get()));
+        Box(0,0,Width,Height,RGB(20,29,31));
+    }
+    void Box(int x,int y,int w,int h,uint32_t color) {
+        Color(color);
+        cairo_rectangle(canvas.get(),x,y,w,h);
+        cairo_fill(canvas.get());
+    }
+    void Text(std::wstring_view value,int x,int y,int height,uint32_t color,bool bold=false) {
+        const std::vector<gunichar> chars(value.begin(),value.end());
+        std::unique_ptr<gchar,decltype(&g_free)> utf8(
+            g_ucs4_to_utf8(chars.data(),chars.size(),nullptr,nullptr,nullptr),g_free);
+        if (!utf8) return;
+        std::unique_ptr<PangoLayout,decltype(&g_object_unref)> layout(pango_cairo_create_layout(canvas.get()),g_object_unref);
+        std::unique_ptr<PangoFontDescription,decltype(&pango_font_description_free)> font(
+            pango_font_description_new(),pango_font_description_free);
+        pango_font_description_set_family(font.get(),"Sans");
+        pango_font_description_set_absolute_size(font.get(),height*PANGO_SCALE);
+        pango_font_description_set_weight(font.get(),bold?PANGO_WEIGHT_SEMIBOLD:PANGO_WEIGHT_NORMAL);
+        pango_layout_set_font_description(layout.get(),font.get());
+        pango_layout_set_text(layout.get(),utf8.get(),-1);
+        Color(color);
+        cairo_move_to(canvas.get(),x,y);
+        pango_cairo_show_layout(canvas.get(),layout.get());
+    }
+    void Flush() { cairo_surface_flush(surface.get()); }
+#endif
     void Upload(GsDisplay& display,bool countdown=false) {
-        GdiFlush();
+        Flush();
         for (int y=0; y<Height; ++y) for (int x=0; x<Width; ++x) {
             auto& p=pixels[y*Width+x];
             const bool visible=countdown ? ((x-312)*(x-312)+(y-252)*(y-252)<=52*52) : (y>=86 && y<416);

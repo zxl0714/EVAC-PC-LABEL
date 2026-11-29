@@ -1,3 +1,4 @@
+#include "../../../backends/xbox360/platform/module_symbols.h"
 #include "render_trace_policy.h"
 #include "input_trace_policy.h"
 #include <rex/ppc.h>
@@ -51,7 +52,7 @@ std::span<const std::uint8_t> Read(std::uint32_t address, std::uint32_t size) {
 }
 
 // Read-only timing. A last-copy age is NOT lineage of the published buffer.
-extern "C" __declspec(dllexport) void SdojRenderEvent(
+extern "C" CAVE_MODULE_EXPORT void SdojRenderEvent(
     std::uint32_t module, std::uint32_t phase, std::uint32_t argument) {
     if (!REXCVAR_GET(sdoj_render_trace) || !CoreInputBlock(module) || phase > 4) return;
     auto& wait = waits[module - 1];

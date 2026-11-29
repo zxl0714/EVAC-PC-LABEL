@@ -51,7 +51,11 @@ public:
         :target(std::move(consumer)),maxBytes(bytes),maxFrames(frames) {
         if(!target || bytes<VramBytes+32 || bytes>MaxGsTraceBytes || !frames)
             throw std::invalid_argument("Invalid GS capture target or limit");
+#ifdef _WIN32
         file.reset(_wfopen(path.c_str(),L"wbx"));
+#else
+        file.reset(std::fopen(path.c_str(),"wbx"));
+#endif
         if(!file)throw std::runtime_error("Cannot create a new GS trace file");
         Blob header(Magic.begin(),Magic.end());U32(header,1);U32(header,0);Write(header);
     }

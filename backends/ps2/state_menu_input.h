@@ -26,7 +26,11 @@ class StateMenuInput {
     unsigned keyEdges{};
     unsigned KeyboardShortcut() const {
         const auto key=[&](unsigned k) {
-            return k && k<keyboard.size() && (keyboardEvents?keyboard[k]:(GetAsyncKeyState(k)&0x8000)!=0);
+            if (!k || k>=keyboard.size()) return false;
+#ifdef _WIN32
+            if (!keyboardEvents) return (GetAsyncKeyState(k)&0x8000)!=0;
+#endif
+            return keyboard[k];
         };
         return key(keys[0]) && (!keys[1] || key(keys[1]))?Toggle:0;
     }

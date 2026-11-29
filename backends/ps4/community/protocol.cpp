@@ -1,10 +1,17 @@
 #include "protocol.h"
 #include "common/nickname.h"
 #include "../config/ini_sections.h"
+#ifdef _WIN32
 #include <windows.h>
 #include <winhttp.h>
 #include <wincrypt.h>
 #include <bcrypt.h>
+#else
+#include <glib.h>
+#include <sys/random.h>
+#include <cerrno>
+#include <memory>
+#endif
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -18,10 +25,17 @@ namespace {
 void Require(bool okay, const char* error) { if (!okay) { throw std::runtime_error(error); } }
 std::wstring Wide(std::string_view text) {
     Require(!text.empty() && text.size() <= 16384, "Invalid UTF-8 extent");
+#ifdef _WIN32
     const auto size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), nullptr, 0);
     Require(size > 0, "Invalid UTF-8");
     std::wstring result(static_cast<std::size_t>(size), L'\0');
     Require(MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), result.data(), size) == size, "Invalid UTF-8");
+#else
+    Require(g_utf8_validate(text.data(), text.size(), nullptr), "Invalid UTF-8");
+    std::wstring result;
+    for (auto p = text.data(); p < text.data() + text.size(); p = g_utf8_next_char(p))
+        result.push_back(static_cast<wchar_t>(g_utf8_get_char(p)));
+#endif
     return result;
 }
 std::string_view Trim(std::string_view text) {
@@ -30,13 +44,21 @@ std::string_view Trim(std::string_view text) {
     return text.substr(first, text.find_last_not_of(" \t\r") - first + 1);
 }
 std::array<std::byte, 32> Digest(std::string_view text) {
+    std::array<std::byte, 32> result{};
+#ifdef _WIN32
     BCRYPT_ALG_HANDLE algorithm{};
     Require(BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) >= 0, "SHA-256 provider unavailable");
     struct Close { BCRYPT_ALG_HANDLE value; ~Close() { BCryptCloseAlgorithmProvider(value, 0); } } close{algorithm};
-    std::array<std::byte, 32> result{};
     Require(text.size() <= 0xffffffffu && BCryptHash(algorithm, nullptr, 0,
         reinterpret_cast<PUCHAR>(const_cast<char*>(text.data())), static_cast<ULONG>(text.size()),
         reinterpret_cast<PUCHAR>(result.data()), static_cast<ULONG>(result.size())) >= 0, "SHA-256 failed");
+#else
+    std::unique_ptr<GChecksum, decltype(&g_checksum_free)> hash(g_checksum_new(G_CHECKSUM_SHA256), g_checksum_free);
+    Require(bool(hash), "SHA-256 provider unavailable");
+    if (!text.empty()) g_checksum_update(hash.get(), reinterpret_cast<const guchar*>(text.data()), text.size());
+    gsize size = result.size();
+    g_checksum_get_digest(hash.get(), reinterpret_cast<guint8*>(result.data()), &size);
+#endif
     return result;
 }
 std::string Hex(std::span<const std::byte> data) {
@@ -80,6 +102,7 @@ bool SupportsContentTitle(std::string_view game, std::string_view title_id) {
 Endpoint ParseEndpoint(std::string_view url,std::string_view game) {
     (void)ProtocolFor(game);
     Require(url.size() <= 1024 && url.find_first_of("\r\n\t\\") == url.npos && url.find('\0') == url.npos, "Invalid community endpoint");
+#ifdef _WIN32
     const auto wide = Wide(url);
     URL_COMPONENTS parts{};
     parts.dwStructSize = sizeof(parts);
@@ -91,6 +114,25 @@ Endpoint ParseEndpoint(std::string_view url,std::string_view game) {
                     std::wstring(parts.lpszUrlPath, parts.dwUrlPathLength), parts.nPort,
                     parts.nScheme == INTERNET_SCHEME_HTTPS};
     Require(result.secure || (parts.nScheme == INTERNET_SCHEME_HTTP && result.host == L"127.0.0.1"), "Community requires HTTPS except literal loopback");
+#else
+    Require(url.find_first_of("?# ") == url.npos, "Invalid community endpoint");
+    const auto delimiter = url.find("://");
+    const auto pathStart = delimiter == url.npos ? url.npos : url.find('/', delimiter + 3);
+    Require(pathStart != url.npos, "Invalid community endpoint");
+    std::unique_ptr<GUri, decltype(&g_uri_unref)> uri(
+        g_uri_parse(std::string(url).c_str(), G_URI_FLAGS_ENCODED, nullptr), g_uri_unref);
+    Require(uri && !g_uri_get_userinfo(uri.get()), "Invalid community endpoint");
+    const char* host = g_uri_get_host(uri.get());
+    Require(host && *host && std::strlen(host) <= 253, "Invalid community endpoint");
+    const bool secure = g_ascii_strcasecmp(g_uri_get_scheme(uri.get()), "https") == 0;
+    const auto authority = url.substr(delimiter + 3, pathStart - delimiter - 3);
+    Require(secure || (g_ascii_strcasecmp(g_uri_get_scheme(uri.get()), "http") == 0 &&
+            authority.substr(0, authority.find(':')) == "127.0.0.1"), "Community requires HTTPS except literal loopback");
+    const int port = g_uri_get_port(uri.get());
+    Require(port != 0, "Invalid community endpoint");
+    Endpoint result{Wide(host), Wide(url.substr(pathStart)),
+                    static_cast<uint16_t>(port < 0 ? (secure ? 443 : 80) : port), secure};
+#endif
     const auto expected=std::wstring(L"/cave/api/v1/games/")+Wide(game);
     const bool legacy=game=="ketsui" && (result.path==L"/ketsui/api/v1" || result.path==L"/ketsui/api/v1/");
     if (result.path==expected+L"/" || (legacy && result.path.ends_with(L"/"))) result.path.pop_back();
@@ -164,6 +206,7 @@ Json ParseJson(std::string_view text, std::size_t limit) {
 std::string Base64(std::span<const std::byte> data) {
     if (data.empty()) { return {}; }
     Require(data.size() <= kBodyLimit, "Base64 source exceeds limit");
+#ifdef _WIN32
     DWORD size{};
     Require(CryptBinaryToStringA(reinterpret_cast<const BYTE*>(data.data()), static_cast<DWORD>(data.size()),
         CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, nullptr, &size), "Base64 encoding failed");
@@ -172,16 +215,30 @@ std::string Base64(std::span<const std::byte> data) {
         CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, result.data(), &size), "Base64 encoding failed");
     result.resize(size && result[size - 1] == '\0' ? size - 1 : size);
     return result;
+#else
+    std::unique_ptr<gchar, decltype(&g_free)> encoded(
+        g_base64_encode(reinterpret_cast<const guchar*>(data.data()), data.size()), g_free);
+    return std::string(encoded.get());
+#endif
 }
 std::vector<std::byte> Unbase64(std::string_view text, std::size_t limit) {
     Require(limit <= kBodyLimit && text.size() <= ((limit + 2) / 3) * 4, "Base64 extent exceeds limit");
     if (text.empty()) { return {}; }
+#ifdef _WIN32
     DWORD size{};
     Require(CryptStringToBinaryA(text.data(), static_cast<DWORD>(text.size()), CRYPT_STRING_BASE64,
                                  nullptr, &size, nullptr, nullptr) && size <= limit, "Invalid Base64");
     std::vector<std::byte> result(size);
     Require(CryptStringToBinaryA(text.data(), static_cast<DWORD>(text.size()), CRYPT_STRING_BASE64,
         reinterpret_cast<BYTE*>(result.data()), &size, nullptr, nullptr), "Invalid Base64");
+#else
+    gsize size{};
+    std::unique_ptr<guchar, decltype(&g_free)> decoded(
+        g_base64_decode(std::string(text).c_str(), &size), g_free);
+    Require(size <= limit, "Invalid Base64");
+    std::vector<std::byte> result(size);
+    if (size) std::memcpy(result.data(), decoded.get(), size);
+#endif
     Require(Base64(result) == text, "Noncanonical Base64");
     return result;
 }
@@ -207,7 +264,17 @@ std::uint64_t Decimal(std::string_view text, std::uint64_t maximum) {
 }
 std::string NewId() {
     std::array<std::byte, 16> bytes{};
+#ifdef _WIN32
     Require(BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(bytes.data()), static_cast<ULONG>(bytes.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG) >= 0, "Community random source unavailable");
+#else
+    size_t offset = 0;
+    while (offset < bytes.size()) {
+        const auto count = getrandom(bytes.data() + offset, bytes.size() - offset, 0);
+        if (count < 0 && errno == EINTR) continue;
+        Require(count > 0, "Community random source unavailable");
+        offset += static_cast<size_t>(count);
+    }
+#endif
     return Hex(bytes);
 }
 std::string ShortOnlineId(std::string_view name) {

@@ -1,3 +1,5 @@
+#include "../../../backends/xbox360/platform/module_symbols.h"
+#include <rex/thread.h>
 #include "handoff.h"
 #include "low_handoff.h"
 #include "native_prefix.h"
@@ -9,7 +11,6 @@
 #include <rex/memory.h>
 #include <rex/logging.h>
 #include <rex/input/guest_input_frame.h>
-#include <windows.h>
 #include <array>
 #include <cstring>
 #include <mutex>
@@ -72,16 +73,14 @@ std::uint64_t low_boundaries{}, low_completed{}, low_publications{}, low_drainin
 std::uint64_t low_intermediate_yields{};
 std::uint64_t metrics_selected{},metrics_changed{},metrics_held{},low_metrics_skips{};
 std::uint64_t low_unparsed_skips{},low_resyncs{},metrics_finalized{},metrics_native_changes{};
-DWORD logic_thread{};
+uint32_t logic_thread{};
 thread_local bool input_only{}, early_driver{};
 NativePrefixResult prefix_result;
 std::uint64_t Now() {
     return std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }
-template<class Function> Function HostFunction(const char* name) {
-    return reinterpret_cast<Function>(GetProcAddress(GetModuleHandleW(nullptr), name));
-}
+using cave::xbox360::HostFunction;
 bool Trace() {
     static const auto enabled = HostFunction<bool (*)()>("SdojFrameDelayTrace");
     return enabled && enabled();
@@ -139,12 +138,12 @@ void Summary(const char* phase) {
             handoff.generation(),low_unparsed_skips,low_resyncs,metrics_finalized,metrics_native_changes);
 }
 }
-extern "C" __declspec(dllexport) void ReXModule_OnLoad() {
+extern "C" CAVE_MODULE_EXPORT void ReXModule_OnLoad() {
     native_tick_timeouts=0;
     const auto tick_enabled=HostFunction<bool (*)()>("SdojNativeTickWaitEnabled");
     native_tick_wait.Start(tick_enabled && tick_enabled());
     using GetPolicy = unsigned (*)();
-    const auto getter = reinterpret_cast<GetPolicy>(GetProcAddress(GetModuleHandleW(nullptr), "SdojFrameDelayPolicy"));
+    const auto getter = cave::xbox360::HostFunction<GetPolicy>("SdojFrameDelayPolicy");
     std::lock_guard lock(gate);
     policy = getter ? getter() : 3;
     const auto wanted = HostFunction<GetPolicy>("SdojFrameDelayRequested");
@@ -163,14 +162,14 @@ extern "C" __declspec(dllexport) void ReXModule_OnLoad() {
     // actual guest load too; their static bridge constructors are insufficient.
     using Sink = void (*)(std::uint32_t, std::uint32_t, std::uint32_t);
     for (const auto* name : {"SdojCoreInputEvent", "SdojRenderEvent", "SdojLatencyEvent"})
-        if (const auto sink = reinterpret_cast<Sink>(GetProcAddress(GetModuleHandleW(nullptr), name))) sink(Module, 0, 0);
+        if (const auto sink = cave::xbox360::HostFunction<Sink>(name)) sink(Module, 0, 0);
 }
-extern "C" __declspec(dllexport) void ReXModule_OnUnload() {
+extern "C" CAVE_MODULE_EXPORT void ReXModule_OnUnload() {
     native_tick_wait.Stop();
     std::lock_guard lock(gate);
     handoff.Retire(); low.Retire(); completion_changed.notify_all(); Summary("unload");
 }
-extern "C" __declspec(dllexport) void SdojFrameDelayStop() {
+extern "C" CAVE_MODULE_EXPORT void SdojFrameDelayStop() {
     native_tick_wait.Stop();
     std::lock_guard lock(gate);
     handoff.Retire(); low.Retire(); completion_changed.notify_all(); Summary("stop");
@@ -183,7 +182,7 @@ void SdojDelayLogic(PPCContext& ctx, std::uint8_t* base) {
     SdojCoreArrangeCopy(ctx.r25);
 #endif
     if (policy == 3) return;
-    std::lock_guard lock(gate); logic_thread=GetCurrentThreadId(); handoff.Logic(Snapshot(base));
+    std::lock_guard lock(gate); logic_thread=rex::thread::current_thread_system_id(); handoff.Logic(Snapshot(base));
 }
 void SdojDelayCommands(PPCContext& ctx, std::uint8_t* base) {
 #if SDOJ_MODULE_ID == 1
@@ -203,7 +202,7 @@ void SdojDelayPark(PPCContext& ctx, std::uint8_t* base) {
         std::lock_guard lock(gate);
         // Only the known native resource retry loop on the actual logic worker.
         // It has captured its wake baseline but has not finished this frame.
-        if (GetCurrentThreadId()==logic_thread &&
+        if (rex::thread::current_thread_system_id()==logic_thread &&
             handoff.ParkIntermediate(Snapshot(base),ctx.r29.u32,ctx.r30.u32)) {
             if (++low_intermediate_yields<=64)
                 REXLOG_INFO("SDOJ_FRAME_DELAY module={} phase=resource_yield caller={:08X} logic={} baseline={} depth={} action=resume_native_ticks",Module,caller,handoff.logic(),ctx.r29.u32,ctx.r30.u32);
@@ -463,7 +462,7 @@ void SdojWaitNativeTick(PPCContext& ctx, std::uint8_t* base) {
 }
 void SdojNativeTickInterrupted(PPCContext&, std::uint8_t*) { native_tick_wait.Notify(); }
 
-extern "C" __declspec(dllexport) void SdojFrameDelayAdvance(PPCContext& ctx, std::uint8_t* base) {
+extern "C" CAVE_MODULE_EXPORT void SdojFrameDelayAdvance(PPCContext& ctx, std::uint8_t* base) {
     if (policy != 1) return;
     static const auto current_policy=HostFunction<unsigned (*)()>("SdojFrameDelayPolicy");
     std::optional<Request> request;

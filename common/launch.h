@@ -10,7 +10,7 @@ struct LaunchSpec {
   std::string game;
   GamePaths paths;
   fs::path executable,configuration;
-  std::vector<std::wstring> arguments;
+  std::vector<fs::path::string_type> arguments;
   std::string verification;
   std::string controller_mapping_hint;
 };

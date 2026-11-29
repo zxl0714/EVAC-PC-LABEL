@@ -14,7 +14,11 @@ void Reject(const std::string& text, const std::string& expected = {}) {
     }
     throw std::runtime_error("Invalid configuration was accepted");
 }
+#ifdef _WIN32
 int wmain(int argc, wchar_t** argv) {
+#else
+int main(int argc, char** argv) {
+#endif
     try {
         Require(argc==2,"Usage: settings_test <default.ini>");
         auto defaults = ParseSettings("");

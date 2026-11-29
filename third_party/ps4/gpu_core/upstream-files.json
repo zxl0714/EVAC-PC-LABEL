@@ -1009,8 +1009,8 @@
     },
     {
       "path": "src/video_core/page_manager.cpp",
-      "sha256": "8167bce3c480a7c63f12e057f1afaad4cf855504880d5be12d8d934ff9157b26",
-      "description": "Delegate backing memory, protected access and synchronous GPU-thread dispatch to the configured host memory backend, without the emulator application or kernel."
+      "sha256": "0b24919dac91f7da3489f9989658bf725df0808f1cbad416b96145ee8ec1be78",
+      "description": "Delegate backing memory, protected access and synchronous GPU-thread dispatch to the configured host memory backend, without the emulator application or kernel. On Linux, use that host backend for page tracking when it is configured."
     },
     {
       "path": "src/video_core/texture_cache/tile_manager.h",

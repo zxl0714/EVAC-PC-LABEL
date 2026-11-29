@@ -1,7 +1,11 @@
 #include "native_profile.h"
 #include "native_memory.h"
 #include "native_diagnostics.h"
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <gio/gio.h>
+#endif
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
@@ -38,9 +42,20 @@ int KT_SYSV ReceiveEvent(void* output) {
 }
 int KT_SYSV PowerTick() {
     // One-shot idle reset only: no persistent power policy or global setting.
+#ifdef _WIN32
     if (!SetThreadExecutionState(ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)) {
         UnsupportedApi("native_power_tick_failed", GetLastError(), __builtin_return_address(0));
     }
+#else
+    // Notify the active desktop of activity without holding an idle inhibitor.
+    // Headless sessions may have neither a session bus nor a screensaver.
+    if (auto* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr)) {
+        g_dbus_connection_call(bus, "org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver",
+                               "org.freedesktop.ScreenSaver", "SimulateUserActivity", nullptr, nullptr,
+                               G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, nullptr, nullptr, nullptr);
+        g_object_unref(bus);
+    }
+#endif
     static std::atomic_flag traced = ATOMIC_FLAG_INIT;
     if (!traced.test_and_set()) { TraceNativeApi("sceSystemServicePowerTick", 0, __builtin_return_address(0)); }
     return 0;

@@ -1,5 +1,5 @@
 #include "client.h"
-#include <windows.h>
+#include "../diagnostics/timing_trace.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -225,7 +225,7 @@ bool ClientReplayEnvelopeSmoke(const std::filesystem::path& config_path, const s
             Await(client.DownloadReplayEnvelope(entry, payload.size(), "wrong")).error == Error::Protocol,
             "Invalid replay identity or expectation reached transport");
     client.Stop();
-    std::printf("{\"event\":\"community_replay_envelope_smoke\",\"passed\":true,\"caller_thread_id\":%lu,\"authored_data_only\":true,\"native_playback_validated\":false}\n", static_cast<unsigned long>(GetCurrentThreadId()));
+    std::printf("{\"event\":\"community_replay_envelope_smoke\",\"passed\":true,\"caller_thread_id\":%lu,\"authored_data_only\":true,\"native_playback_validated\":false}\n", static_cast<unsigned long>(kt::diagnostics::HostThreadId()));
     return true;
 }
 bool ClientCancelSmoke(const std::filesystem::path& config_path, const std::filesystem::path& directory) {

@@ -4,6 +4,9 @@
 
 namespace cave {
 struct IniEdit { std::string section, key, value; bool erase{}; };
+#ifdef __linux__
+void PublishIniFile(const fs::path& path,std::optional<std::string_view> before,std::string_view text);
+#endif
 // Preserve all other text, including BOM, comments, case and line endings.
 std::string EditIni(std::string_view before, std::span<const IniEdit> changes);
 // A missing expected value means the destination must not exist yet.

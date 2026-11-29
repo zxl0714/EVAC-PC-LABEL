@@ -2,11 +2,18 @@
 #include "native_diagnostics.h"
 #include "native_content.h"
 #include "native_memory.h"
-#include "media/mf_reader.h"
+#include "media/reader.h"
 #include "media/playback_session.h"
+#include "sync/wait_signal.h"
+#include "memory/host_read.h"
+#include <cinttypes>
+#ifdef _WIN32
 #include <windows.h>
 #include <mfapi.h>
 #include <mfobjects.h>
+#else
+#include <unistd.h>
+#endif
 #include <array>
 #include <algorithm>
 #include <condition_variable>
@@ -26,6 +33,18 @@
 
 namespace {
 using Handle = std::uint64_t;
+unsigned long MediaThreadId() {
+#ifdef _WIN32
+    return GetCurrentThreadId();
+#else
+    return static_cast<unsigned long>(gettid());
+#endif
+}
+#ifdef _WIN32
+constexpr const char* kMediaProvider = "windows_media_foundation";
+#else
+constexpr const char* kMediaProvider = "ffmpeg";
+#endif
 using Allocate = void* (KT_SYSV*)(void*, unsigned, unsigned);
 using Release = void (KT_SYSV*)(void*, void*);
 using Event = void (KT_SYSV*)(void*, unsigned, int, void*);
@@ -58,14 +77,14 @@ public:
         changed_.wait(lock, [&] { return ready_; });
     }
     ~MediaRuntime() { Stop(); }
-    HRESULT Status() const { return result_; }
+    long Status() const { return result_; }
     template<class Function> auto Invoke(Function function) {
         using Result = decltype(function());
         auto command = std::make_shared<std::packaged_task<Result()>>(std::move(function));
         auto result = command->get_future();
         {
             std::lock_guard lock(gate_);
-            if (stopping_ || !ready_ || FAILED(result_)) { throw std::runtime_error("Media worker is unavailable"); }
+            if (stopping_ || !ready_ || result_ < 0) { throw std::runtime_error("Media worker is unavailable"); }
             commands_.emplace_back([command] { (*command)(); });
         }
         changed_.notify_all();
@@ -78,6 +97,7 @@ public:
     }
 private:
     void Run() noexcept {
+#ifdef _WIN32
         const auto com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         auto result = com;
         bool started{};
@@ -85,6 +105,9 @@ private:
         IMFAttributes* attributes{};
         if (SUCCEEDED(result)) { result = MFCreateAttributes(&attributes, 1); }
         if (attributes) { attributes->Release(); }
+#else
+        const long result = 0;  // FFmpeg codecs initialize when a source is opened.
+#endif
         {
             std::unique_lock lock(gate_);
             result_ = result; ready_ = true; changed_.notify_all();
@@ -95,18 +118,20 @@ private:
                 lock.unlock(); command(); lock.lock();
             }
         }
+#ifdef _WIN32
         if (started) {
             const auto shutdown = MFShutdown();
             std::printf("{\"event\":\"native_media_shutdown\",\"hresult\":%ld}\n", static_cast<long>(shutdown));
         }
         if (SUCCEEDED(com)) { CoUninitialize(); }
+#endif
     }
     std::thread worker_;
     mutable std::mutex gate_;
     std::condition_variable changed_;
     std::deque<std::function<void()>> commands_;
     bool ready_{}, stopping_{};
-    HRESULT result_ = E_PENDING;
+    long result_ = -1;
 };
 
 struct Control {
@@ -127,17 +152,17 @@ struct Player {
     std::uint64_t duration{};
     kt::media::PlayState playback_state = kt::media::PlayState::Ready;
     bool control_busy{}, poll_busy{}, drained{}, looping{}, error_event{};
-    DWORD source_owner{}, control_owner{};
-    std::array<DWORD, 2> frame_owner{};
+    unsigned long source_owner{}, control_owner{};
+    std::array<unsigned long, 2> frame_owner{};
     std::uint64_t generation{};
     struct Buffer { void* pointer{}; unsigned capacity{}; };
     std::array<std::array<Buffer, 16>, 2> buffers{};
     std::array<unsigned, 2> buffer_cursor{};
     std::array<std::uint64_t, 2> delivered{};
     std::thread controller;
-    HANDLE controller_event{};
+    std::unique_ptr<kt::sync::WaitEvent> controller_event;
     std::atomic<bool> controller_quit{};
-    DWORD controller_id{};
+    unsigned long controller_id{};
     std::array<unsigned, 16> events{};
     unsigned event_head{}, event_count{};
 };
@@ -157,8 +182,7 @@ Registry& State() {
     return *state;
 }
 bool Read(const void* source, void* output, std::size_t bytes) {
-    SIZE_T read{};
-    return source && ReadProcessMemory(GetCurrentProcess(), source, output, bytes, &read) && read == bytes;
+    return source && kt::memory::ReadHostBytes(source, output, bytes) == bytes;
 }
 bool Writable(void* pointer, std::size_t bytes) {
     return pointer && NativeMemoryWritable(pointer, bytes);
@@ -181,13 +205,14 @@ struct Allocation {
 void QueueEvent(Player& player, unsigned event) {
     if (player.event_count == player.events.size()) { UnsupportedApi("native_avplayer_event_queue_bound", event, nullptr); }
     player.events[(player.event_head + player.event_count) % player.events.size()] = event; ++player.event_count;
-    if (player.controller_event) { SetEvent(player.controller_event); }
+    if (player.controller_event) { player.controller_event->Signal(); }
 }
 void Controller(const std::shared_ptr<Player>& player) {
     auto& state = State();
-    { std::lock_guard lock(state.gate); player->controller_id = GetCurrentThreadId(); }
+    { std::lock_guard lock(state.gate); player->controller_id = MediaThreadId(); }
     while (!player->controller_quit.load(std::memory_order_acquire)) {
-        if (WaitForSingleObject(player->controller_event, 10) == WAIT_FAILED) { UnsupportedApi("native_avplayer_controller_wait", GetLastError(), nullptr); }
+        bool signaled{};
+        if (const auto error = player->controller_event->Wait(10, signaled)) { UnsupportedApi("native_avplayer_controller_wait", error, nullptr); }
         unsigned event{}; bool poll{}; std::uint64_t generation{};
         {
             std::lock_guard lock(state.gate);
@@ -206,20 +231,20 @@ void Controller(const std::shared_ptr<Player>& player) {
                 if (!player->closing && generation == player->generation) {
                     if (transition == kt::media::PlayTransition::Ended) {
                         player->playback_state = kt::media::PlayState::Ended; player->drained = false; QueueEvent(*player, 1);
-                        std::printf("{\"event\":\"native_avplayer_natural_end\",\"handle\":%llu,\"video_frames\":%llu,\"audio_packets\":%llu}\n", player->handle, player->delivered[0], player->delivered[1]);
+                        std::printf("{\"event\":\"native_avplayer_natural_end\",\"handle\":%" PRIu64 ",\"video_frames\":%" PRIu64 ",\"audio_packets\":%" PRIu64 "}\n", player->handle, player->delivered[0], player->delivered[1]);
                     } else if (transition == kt::media::PlayTransition::Looped) {
                         ++player->generation; player->drained = false; QueueEvent(*player, 3);
-                        std::printf("{\"event\":\"native_avplayer_loop\",\"handle\":%llu,\"generation\":%llu}\n", player->handle, player->generation);
+                        std::printf("{\"event\":\"native_avplayer_loop\",\"handle\":%" PRIu64 ",\"generation\":%" PRIu64 "}\n", player->handle, player->generation);
                     }
                 }
             } catch (...) {
                 std::lock_guard lock(state.gate); player->playback_state = kt::media::PlayState::Failed; player->error_event = true; player->drained = false;
-                std::printf("{\"event\":\"native_avplayer_controller_failure\",\"handle\":%llu}\n", player->handle);
+                std::printf("{\"event\":\"native_avplayer_controller_failure\",\"handle\":%" PRIu64 "}\n", player->handle);
             }
             { std::lock_guard lock(state.gate); player->poll_busy = false; --player->operations; state.changed.notify_all(); }
         }
         if (event) {
-            std::printf("{\"event\":\"native_avplayer_event\",\"handle\":%llu,\"id\":%u,\"thread\":%lu}\n", player->handle, event, GetCurrentThreadId());
+            std::printf("{\"event\":\"native_avplayer_event\",\"handle\":%" PRIu64 ",\"id\":%u,\"thread\":%lu}\n", player->handle, event, MediaThreadId());
             try { if (player->options.event.callback) { player->options.event.callback(player->options.event.object, event, 0, nullptr); } }
             catch (...) { UnsupportedApi("native_avplayer_event_callback_exception", event, nullptr); }
             { std::lock_guard lock(state.gate); --player->operations; state.changed.notify_all(); }
@@ -228,12 +253,11 @@ void Controller(const std::shared_ptr<Player>& player) {
 }
 void EnsureController(const std::shared_ptr<Player>& player) {
     if (player->controller.joinable()) { return; }
-    player->controller_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (!player->controller_event) { throw std::runtime_error("Media controller event unavailable"); }
+    player->controller_event = std::make_unique<kt::sync::WaitEvent>(true);
     try { player->controller = std::thread([player] { Controller(player); }); }
-    catch (...) { CloseHandle(player->controller_event); player->controller_event = nullptr; throw; }
+    catch (...) { player->controller_event.reset(); throw; }
 }
-__declspec(noinline) Handle Initialize(const InitData* supplied, const void* caller) {
+[[gnu::noinline]] Handle Initialize(const InitData* supplied, const void* caller) {
     try {
         InitData options{};
         if (!Read(supplied, &options, sizeof(options)) || !Executable(options.memory.allocate) ||
@@ -259,7 +283,7 @@ __declspec(noinline) Handle Initialize(const InitData* supplied, const void* cal
         Pending pending;
         {
             std::lock_guard lock(state.gate);
-            if (!state.references || !state.media || FAILED(state.media->Status())) { return 0; }
+            if (!state.references || !state.media || state.media->Status() < 0) { return 0; }
             std::size_t index{};
             while (index < state.players.size() && (state.players[index] || state.reserved[index])) { ++index; }
             if (index == state.players.size() || state.next >= 0x415700000000ull) { return 0; }
@@ -276,13 +300,13 @@ __declspec(noinline) Handle Initialize(const InitData* supplied, const void* cal
             state.players[pending.index] = player;
             allocation.pointer = nullptr;
         }
-        std::printf("{\"event\":\"native_avplayer_init\",\"handle\":%llu,\"buffers\":%d,\"auto_start\":%s,\"source_count\":0,\"state\":\"idle\"}\n",
+        std::printf("{\"event\":\"native_avplayer_init\",\"handle\":%" PRIu64 ",\"buffers\":%d,\"auto_start\":%s,\"source_count\":0,\"state\":\"idle\"}\n",
             static_cast<unsigned long long>(player->handle), options.buffers, options.auto_start ? "true" : "false");
         return player->handle;
     } catch (...) { return 0; }
 }
 Handle KT_SYSV Init(const InitData* options) { return Initialize(options, __builtin_return_address(0)); }
-__declspec(noinline) int ClosePlayer(Handle handle) {
+[[gnu::noinline]] int ClosePlayer(Handle handle) {
     try {
         auto& state = State();
         std::shared_ptr<Player> player;
@@ -291,30 +315,30 @@ __declspec(noinline) int ClosePlayer(Handle handle) {
         while (index < state.players.size() && (!state.players[index] || state.players[index]->handle != handle)) { ++index; }
         if (index == state.players.size() || state.players[index]->closing) { return kInvalid; }
         player = state.players[index];
-        const auto self = GetCurrentThreadId();
+        const auto self = MediaThreadId();
         if (player->operations && (self == player->source_owner || self == player->control_owner || self == player->frame_owner[0] ||
             self == player->frame_owner[1] || self == player->controller_id)) { return kFailed; }
         player->closing = true; player->event_count = 0; player->controller_quit.store(true, std::memory_order_release);
-        if (player->controller_event) { SetEvent(player->controller_event); }
+        if (player->controller_event) { player->controller_event->Signal(); }
         state.changed.notify_all();
         state.changed.wait(lock, [&] { return !player->operations; });
         lock.unlock();
         if (player->controller.joinable()) { player->controller.join(); }
-        if (player->controller_event) { CloseHandle(player->controller_event); player->controller_event = nullptr; }
+        if (player->controller_event) { player->controller_event.reset(); }
         if (player->decoder) { state.media->Invoke([&] { player->decoder.reset(); }); }
         for (unsigned kind = 0; kind < 2; ++kind) { for (auto& buffer : player->buffers[kind]) {
             if (buffer.pointer) { (kind == 0 ? player->options.memory.release_texture : player->options.memory.release)(player->options.memory.object, buffer.pointer); buffer = {}; }
         } }
         player->options.memory.release(player->options.memory.object, player->control);
         { std::lock_guard finish(state.gate); state.players[index].reset(); }
-        std::printf("{\"event\":\"native_avplayer_close\",\"handle\":%llu,\"source_count\":%u}\n", handle, player->streams.empty() ? 0u : 1u);
+        std::printf("{\"event\":\"native_avplayer_close\",\"handle\":%" PRIu64 ",\"source_count\":%u}\n", handle, player->streams.empty() ? 0u : 1u);
         return 0;
     } catch (...) {
         UnsupportedApi("native_avplayer_close_failure", handle, nullptr);
     }
 }
 int KT_SYSV Close(Handle handle) { return ClosePlayer(handle); }
-__declspec(noinline) int EmptyStreamCount(Handle handle) {
+[[gnu::noinline]] int EmptyStreamCount(Handle handle) {
     auto& state = State();
     std::lock_guard lock(state.gate);
     for (const auto& player : state.players) {
@@ -323,7 +347,7 @@ __declspec(noinline) int EmptyStreamCount(Handle handle) {
     return kInvalid;
 }
 int KT_SYSV StreamCount(Handle handle) { return EmptyStreamCount(handle); }
-__declspec(noinline) bool Active(Handle handle) {
+[[gnu::noinline]] bool Active(Handle handle) {
     auto& state = State(); std::lock_guard lock(state.gate);
     for (const auto& player : state.players) { if (player && player->handle == handle && !player->closing) {
         return player->playback_state == kt::media::PlayState::Playing || player->playback_state == kt::media::PlayState::Paused;
@@ -350,7 +374,7 @@ struct SourceOperation {
 };
 enum class PlaybackAction { Start, Pause, Resume, Stop };
 int ChangePlayback(Handle handle, PlaybackAction action, const void* caller);
-__declspec(noinline) int LoadSource(Handle handle, const char* supplied, const void* caller) {
+[[gnu::noinline]] int LoadSource(Handle handle, const char* supplied, const void* caller) {
     try {
         std::string path;
         const auto address = reinterpret_cast<std::uintptr_t>(supplied);
@@ -370,7 +394,7 @@ __declspec(noinline) int LoadSource(Handle handle, const char* supplied, const v
             std::lock_guard lock(state.gate); player = FindLocked(state, handle);
             if (!player) { return kInvalid; }
             if (player->operations || !player->streams.empty()) { return kFailed; }
-            ++player->operations; player->source_owner = GetCurrentThreadId();
+            ++player->operations; player->source_owner = MediaThreadId();
         }
         SourceOperation operation{player};
         std::fputs("[media source] ", stderr); std::fwrite(path.data(), 1, path.size(), stderr); std::fputc('\n', stderr);
@@ -390,7 +414,7 @@ __declspec(noinline) int LoadSource(Handle handle, const char* supplied, const v
         {
             std::lock_guard lock(state.gate); player->streams = std::move(info.streams); player->duration = info.duration; operation.keep = true;
         }
-        std::printf("{\"event\":\"native_avplayer_source_ready\",\"handle\":%llu,\"streams\":%zu,\"duration_ms\":%llu,\"file_bytes\":%llu,\"provider\":\"media_foundation\"}\n",
+        std::printf("{\"event\":\"native_avplayer_source_ready\",\"handle\":%" PRIu64 ",\"streams\":%zu,\"duration_ms\":%" PRIu64 ",\"file_bytes\":%" PRIu64 ",\"provider\":\"media_foundation\"}\n",
             handle, player->streams.size(), player->duration / 10000, file->Size());
         // Guest callbacks run here, after the worker and registry locks have
         // been released. Ready may synchronously query/enable/start streams.
@@ -413,7 +437,7 @@ __declspec(noinline) int LoadSource(Handle handle, const char* supplied, const v
     }
 }
 int KT_SYSV AddSource(Handle handle, const char* path) { return LoadSource(handle, path, __builtin_return_address(0)); }
-__declspec(noinline) int StreamInfo(Handle handle, unsigned index, void* output) {
+[[gnu::noinline]] int StreamInfo(Handle handle, unsigned index, void* output) {
     auto& state = State();
     std::lock_guard lock(state.gate);
     const auto player = FindLocked(state, handle);
@@ -434,7 +458,7 @@ __declspec(noinline) int StreamInfo(Handle handle, unsigned index, void* output)
     std::memcpy(output, info.data(), info.size()); return 0;
 }
 int KT_SYSV GetStreamInfo(Handle handle, unsigned index, void* output) { return StreamInfo(handle, index, output); }
-__declspec(noinline) int SelectStream(Handle handle, unsigned index) {
+[[gnu::noinline]] int SelectStream(Handle handle, unsigned index) {
     try {
         auto& state = State(); std::shared_ptr<Player> player;
         { std::lock_guard lock(state.gate); player = FindLocked(state, handle);
@@ -454,13 +478,13 @@ struct ControlOperation {
     ControlOperation(const ControlOperation&) = delete;
     ~ControlOperation() { auto& state = State(); std::lock_guard lock(state.gate); player->control_busy = false; player->control_owner = 0; --player->operations; state.changed.notify_all(); }
 };
-__declspec(noinline) int ChangePlayback(Handle handle, PlaybackAction action, const void* caller) {
+[[gnu::noinline]] int ChangePlayback(Handle handle, PlaybackAction action, const void* caller) {
     std::shared_ptr<Player> player;
     std::optional<ControlOperation> operation;
     try {
         auto& state = State(); std::unique_lock lock(state.gate); player = FindLocked(state, handle);
         if (!player || player->streams.empty()) { return kFailed; }
-        const auto self = GetCurrentThreadId();
+        const auto self = MediaThreadId();
         if (self == player->frame_owner[0] || self == player->frame_owner[1]) { return kFailed; }
         while ((player->control_busy || player->poll_busy) && !player->closing) {
             if (self == player->control_owner) { return kFailed; }
@@ -495,18 +519,18 @@ __declspec(noinline) int ChangePlayback(Handle handle, PlaybackAction action, co
         if (action == PlaybackAction::Start || action == PlaybackAction::Resume) { QueueEvent(*player, 3); }
         else if (action == PlaybackAction::Pause) { QueueEvent(*player, 4); }
         else if (previous == kt::media::PlayState::Playing || previous == kt::media::PlayState::Paused) { QueueEvent(*player, 1); }
-        std::printf("{\"event\":\"native_avplayer_playback\",\"handle\":%llu,\"state\":%u,\"generation\":%llu}\n", handle, value, player->generation);
+        std::printf("{\"event\":\"native_avplayer_playback\",\"handle\":%" PRIu64 ",\"state\":%u,\"generation\":%" PRIu64 "}\n", handle, value, player->generation);
         lock.unlock(); return 0;
     } catch (...) {
-        if (player && operation) { auto& state = State(); std::lock_guard lock(state.gate); player->playback_state = kt::media::PlayState::Failed; player->drained = false; player->error_event = true; if (player->controller_event) { SetEvent(player->controller_event); } }
-        std::printf("{\"event\":\"native_avplayer_playback_failure\",\"handle\":%llu}\n", handle); return kFailed;
+        if (player && operation) { auto& state = State(); std::lock_guard lock(state.gate); player->playback_state = kt::media::PlayState::Failed; player->drained = false; player->error_event = true; if (player->controller_event) { player->controller_event->Signal(); } }
+        std::printf("{\"event\":\"native_avplayer_playback_failure\",\"handle\":%" PRIu64 "}\n", handle); return kFailed;
     }
 }
 int KT_SYSV Start(Handle handle) { return ChangePlayback(handle, PlaybackAction::Start, __builtin_return_address(0)); }
 int KT_SYSV Pause(Handle handle) { return ChangePlayback(handle, PlaybackAction::Pause, __builtin_return_address(0)); }
 int KT_SYSV Resume(Handle handle) { return ChangePlayback(handle, PlaybackAction::Resume, __builtin_return_address(0)); }
 int KT_SYSV Stop(Handle handle) { return ChangePlayback(handle, PlaybackAction::Stop, __builtin_return_address(0)); }
-__declspec(noinline) int Looping(Handle handle, bool looping) {
+[[gnu::noinline]] int Looping(Handle handle, bool looping) {
     try {
         auto& state = State(); std::shared_ptr<Player> player; bool source{};
         { std::unique_lock lock(state.gate); player = FindLocked(state, handle); if (!player) { return kInvalid; }
@@ -524,13 +548,13 @@ struct FrameOperation {
     std::shared_ptr<Player> player; unsigned kind{};
     FrameOperation(std::shared_ptr<Player> value, unsigned index) : player(std::move(value)), kind(index) {}
     FrameOperation(const FrameOperation&) = delete;
-    ~FrameOperation() { auto& state = State(); std::lock_guard lock(state.gate); player->frame_owner[kind] = 0; --player->operations; state.changed.notify_all(); if (player->drained && player->controller_event) { SetEvent(player->controller_event); } }
+    ~FrameOperation() { auto& state = State(); std::lock_guard lock(state.gate); player->frame_owner[kind] = 0; --player->operations; state.changed.notify_all(); if (player->drained && player->controller_event) { player->controller_event->Signal(); } }
 };
 struct GuestAllocation {
     void* object{}; Release release{}; void* pointer{};
     ~GuestAllocation() { if (pointer) { release(object, pointer); } }
 };
-__declspec(noinline) bool GetFrame(Handle handle, void* output, bool video, const void* caller) {
+[[gnu::noinline]] bool GetFrame(Handle handle, void* output, bool video, const void* caller) {
     std::shared_ptr<Player> player;
     std::optional<FrameOperation> operation;
     const unsigned kind = video ? 0 : 1;
@@ -540,11 +564,11 @@ __declspec(noinline) bool GetFrame(Handle handle, void* output, bool video, cons
         auto& state = State(); std::unique_lock lock(state.gate); player = FindLocked(state, handle);
         if (!player) { return false; }
         while ((player->control_busy || player->poll_busy) && !player->closing) {
-            if (player->control_owner == GetCurrentThreadId()) { return false; }
+            if (player->control_owner == MediaThreadId()) { return false; }
             state.changed.wait(lock);
         }
         if (player->closing || player->playback_state != kt::media::PlayState::Playing || player->frame_owner[kind]) { return false; }
-        player->frame_owner[kind] = GetCurrentThreadId(); ++player->operations;
+        player->frame_owner[kind] = MediaThreadId(); ++player->operations;
         const auto generation = player->generation;
         operation.emplace(player, kind);
         lock.unlock();
@@ -570,7 +594,7 @@ __declspec(noinline) bool GetFrame(Handle handle, void* output, bool video, cons
             const auto alignment = video ? 256u : 64u;
             GuestAllocation allocation{player->options.memory.object, release, allocate(player->options.memory.object, alignment, size)};
             if (!allocation.pointer || reinterpret_cast<std::uintptr_t>(allocation.pointer) % alignment || !Writable(allocation.pointer, size)) {
-                std::printf("{\"event\":\"native_avplayer_frame_allocation_failure\",\"handle\":%llu,\"video\":%s,\"bytes\":%u}\n", handle, video ? "true" : "false", size); return false;
+                std::printf("{\"event\":\"native_avplayer_frame_allocation_failure\",\"handle\":%" PRIu64 ",\"video\":%s,\"bytes\":%u}\n", handle, video ? "true" : "false", size); return false;
             }
             const auto base = reinterpret_cast<std::uintptr_t>(allocation.pointer);
             const auto overlaps = [&](void* pointer, unsigned bytes) { const auto other = reinterpret_cast<std::uintptr_t>(pointer); return pointer && base < other + bytes && other < base + size; };
@@ -607,21 +631,21 @@ __declspec(noinline) bool GetFrame(Handle handle, void* output, bool video, cons
         std::memcpy(output, info.data(), info_size);
         ++player->buffer_cursor[kind]; ++player->delivered[kind]; player->drained = committed.drained;
         if (player->delivered[kind] <= 32 || player->delivered[kind] % 120 == 0) {
-            std::printf("{\"event\":\"native_avplayer_frame\",\"handle\":%llu,\"kind\":\"%s\",\"timestamp_ms\":%llu,\"bytes\":%u,\"slot\":%u,\"count\":%llu,\"generation\":%llu}\n",
+            std::printf("{\"event\":\"native_avplayer_frame\",\"handle\":%" PRIu64 ",\"kind\":\"%s\",\"timestamp_ms\":%" PRIu64 ",\"bytes\":%u,\"slot\":%u,\"count\":%" PRIu64 ",\"generation\":%" PRIu64 "}\n",
                 handle, video ? "video" : "audio", timestamp, size, slot, player->delivered[kind], generation);
         }
         lock.unlock(); return true;
     } catch (const kt::media::Failure& error) {
-        std::printf("{\"event\":\"native_avplayer_frame_failure\",\"handle\":%llu,\"hresult\":%ld,\"operation\":\"%s\"}\n", handle, error.hresult, error.what());
-    } catch (...) { std::printf("{\"event\":\"native_avplayer_frame_failure\",\"handle\":%llu,\"reason\":\"host_failure\"}\n", handle); }
-    if (player) { auto& state = State(); std::lock_guard lock(state.gate); player->playback_state = kt::media::PlayState::Failed; player->drained = false; player->error_event = true; if (player->controller_event) { SetEvent(player->controller_event); } }
+        std::printf("{\"event\":\"native_avplayer_frame_failure\",\"handle\":%" PRIu64 ",\"hresult\":%ld,\"operation\":\"%s\"}\n", handle, error.hresult, error.what());
+    } catch (...) { std::printf("{\"event\":\"native_avplayer_frame_failure\",\"handle\":%" PRIu64 ",\"reason\":\"host_failure\"}\n", handle); }
+    if (player) { auto& state = State(); std::lock_guard lock(state.gate); player->playback_state = kt::media::PlayState::Failed; player->drained = false; player->error_event = true; if (player->controller_event) { player->controller_event->Signal(); } }
     return false;
 }
 bool KT_SYSV GetVideoDataEx(Handle handle, void* output) { return GetFrame(handle, output, true, __builtin_return_address(0)); }
 bool KT_SYSV GetAudioData(Handle handle, void* output) { return GetFrame(handle, output, false, __builtin_return_address(0)); }
 }
 
-__declspec(noinline) int AvPlayerModule(AvPlayerModuleAction action) {
+[[gnu::noinline]] int AvPlayerModule(AvPlayerModuleAction action) {
     try {
         auto& state = State();
         std::unique_lock lock(state.gate);
@@ -631,8 +655,8 @@ __declspec(noinline) int AvPlayerModule(AvPlayerModuleAction action) {
             if (!state.references) {
                 state.media = std::make_unique<MediaRuntime>();
                 const auto result = state.media->Status();
-                std::printf("{\"event\":\"native_media_startup\",\"hresult\":%ld,\"provider\":\"windows_media_foundation\"}\n", static_cast<long>(result));
-                if (FAILED(result)) { state.media.reset(); return kNotLoaded; }
+                std::printf("{\"event\":\"native_media_startup\",\"hresult\":%ld,\"provider\":\"%s\"}\n", static_cast<long>(result), kMediaProvider);
+                if (result < 0) { state.media.reset(); return kNotLoaded; }
             }
             ++state.references; return 0;
         }
@@ -726,7 +750,7 @@ bool AvPlayerMediaSelfTest(const std::filesystem::path& app, const std::filesyst
             const auto rms = audio_frames ? std::sqrt(square_sum / audio_frames) : 0;
             check("authored_tone_has_real_pcm_monotonic_pts_bounded_extent_and_eof", audio_end && audio_exact &&
                 audio_frames >= 35000 && audio_frames <= 38000 && rms > 2000 && rms < 4000);
-            std::printf("{\"event\":\"media_self_test_decode\",\"video_frames\":%u,\"audio_frames\":%llu,\"audio_rms\":%.2f,\"audio_first_pts\":%lld,\"audio_eof\":%s,\"max_channel_difference\":%u}\n",
+            std::printf("{\"event\":\"media_self_test_decode\",\"video_frames\":%u,\"audio_frames\":%" PRIu64 ",\"audio_rms\":%.2f,\"audio_first_pts\":%lld,\"audio_eof\":%s,\"max_channel_difference\":%u}\n",
                 video_frames, audio_frames, static_cast<double>(rms), first_audio_pts, audio_end ? "true" : "false", maximum_channel_difference);
             reader.Rewind();
             auto first = reader.Read(video.index);
@@ -739,7 +763,7 @@ bool AvPlayerMediaSelfTest(const std::filesystem::path& app, const std::filesyst
             try { kt::media::Reader malformed(std::shared_ptr<kt::content::ReadOnlyFile>(OpenNativeContentFile("/app0/not-media.mp4"))); }
             catch (const kt::media::Failure&) { broken = true; }
             check("malformed_media_is_rejected_not_reported_as_played", broken);
-            check("real_decoded_packets_follow_playback_clock_lifecycle_and_loop", kt::media::PlaybackSessionSelfTest(source));
+            check("real_decoded_packets_follow_playback_clock_lifecycle_and_loop", kt::media::PlaybackSessionSelfTest(source, audio_frames));
         });
     } catch (const kt::media::Failure& error) {
         std::printf("{\"event\":\"media_self_test_failure\",\"hresult\":%ld,\"operation\":\"%s\"}\n", error.hresult, error.what()); passed = false;

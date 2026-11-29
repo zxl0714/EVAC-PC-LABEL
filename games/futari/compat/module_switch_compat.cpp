@@ -2,7 +2,9 @@
 #include "common/catalogue.h"
 #include <rex/filesystem.h>
 #include "futari_diagnostics.h"
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <rex/runtime.h>
 #include <rex/system/function_dispatcher.h>
@@ -41,9 +43,15 @@ void FutariRegisterModuleAliases() {
     const std::string file = std::string(name) + ".xex";
     const std::string guest = std::string(kDeviceModuleRoot) + file;
     const auto folder = rex::filesystem::GetExecutableFolder().parent_path() / "games/futari";
-    const std::string library = cave::Utf8(folder / (std::string("futari_") + name + ".dll"));
+#ifdef _WIN32
+    constexpr auto extension=".dll";
+#else
+    constexpr auto extension=".so";
+#endif
+    const std::string library = cave::Utf8(folder / (std::string("futari_") + name + extension));
     kernel->RegisterRecompiledModule(file.c_str(), guest.c_str(), library.c_str());
   }
+#ifdef _WIN32
   wchar_t selftest[32]{};
   if (GetEnvironmentVariableW(L"FUTARI_DIAGNOSTICS_SELFTEST", selftest, 32) &&
       wcscmp(selftest, L"module") == 0) {
@@ -57,6 +65,7 @@ void FutariRegisterModuleAliases() {
                 uint32_t(ldr->image_base), uint32_t(ldr->full_image_size));
     RaiseException(0xE042F002, EXCEPTION_NONCONTINUABLE, 0, nullptr);
   }
+#endif
 }
 
 void FutariBeforeUnload(PPCRegister& handle) {

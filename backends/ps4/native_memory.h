@@ -43,7 +43,7 @@ private:
 };
 // Hold until a host/kernel write has actually completed. Pins every direct
 // mapping in the destination, and excludes all physical aliases from Track.
-// Non-direct buffers are validated with Windows permissions, not reprotected.
+// Non-direct buffers are validated with host permissions, not reprotected.
 NativeHostWrite BeginNativeHostWrite(void* address, std::uint64_t size);
 bool CopyToNativeMemory(void* destination, const void* owned_source, std::uint64_t size);
 

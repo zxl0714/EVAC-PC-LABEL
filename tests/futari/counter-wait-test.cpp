@@ -14,7 +14,11 @@ int main(){
         alignas(8) std::uint64_t word=0;
         std::atomic_ref<std::uint64_t> value(word);
         Require(!WaitCounter(&word,0,0),"Unchanged word times out");
+#ifdef _WIN32
         Require(GetLastError()==ERROR_TIMEOUT,"Timeout is reported");
+#else
+        Require(errno==ETIMEDOUT,"Timeout is reported");
+#endif
         value.store(1); NotifyCounter(&word);
         Require(WaitCounter(&word,0,0),"Notification before wait is not lost");
         Require(value.load()==1,"Wait never modifies native counter");

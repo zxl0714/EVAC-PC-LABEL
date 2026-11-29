@@ -1,7 +1,7 @@
 #include "keyboard_config.h"
 #include "../config/ini_sections.h"
 #include "../community/protocol.h"
-#include <windows.h>
+#include "common/virtual_key.h"
 #include <algorithm>
 #include <fstream>
 #include <iterator>
@@ -12,14 +12,15 @@
 
 namespace kt::input {
 namespace {
+namespace key = cave::key;
 constexpr std::size_t kMaximumBytes = 64 * 1024;
 struct Button { std::string_view name; std::uint32_t mask; unsigned key; };
 constexpr Button kButtons[] = {
-    {"up", 0x10, VK_UP}, {"right", 0x20, VK_RIGHT},
-    {"down", 0x40, VK_DOWN}, {"left", 0x80, VK_LEFT},
+    {"up", 0x10, key::Up}, {"right", 0x20, key::Right},
+    {"down", 0x40, key::Down}, {"left", 0x80, key::Left},
     {"cross", 0x4000, 'Z'}, {"circle", 0x2000, 'X'},
     {"square", 0x8000, 'C'}, {"triangle", 0x1000, 'V'},
-    {"options", 8, VK_RETURN}, {"touchpad", 0x100000, VK_BACK},
+    {"options", 8, key::Enter}, {"touchpad", 0x100000, key::Backspace},
     {"l1", 0x400, 'A'}, {"r1", 0x800, 'S'},
     {"l2", 0x100, 'Q'}, {"r2", 0x200, 'W'},
     {"l3", 2, 0}, {"r3", 4, 0},
@@ -45,24 +46,24 @@ unsigned Key(std::string_view name, std::size_t line) {
         if (c >= '0' && c <= '9') { return static_cast<unsigned>(c); }
     }
     constexpr std::pair<std::string_view, unsigned> named[] = {
-        {"up", VK_UP}, {"right", VK_RIGHT}, {"down", VK_DOWN}, {"left", VK_LEFT},
-        {"enter", VK_RETURN}, {"backspace", VK_BACK}, {"space", VK_SPACE},
-        {"tab", VK_TAB}, {"escape", VK_ESCAPE}, {"home", VK_HOME}, {"end", VK_END},
-        {"pageup", VK_PRIOR}, {"pagedown", VK_NEXT}, {"insert", VK_INSERT}, {"delete", VK_DELETE},
-        {"shift", VK_SHIFT}, {"ctrl", VK_CONTROL},
-        {"multiply", VK_MULTIPLY}, {"add", VK_ADD}, {"subtract", VK_SUBTRACT},
-        {"decimal", VK_DECIMAL}, {"divide", VK_DIVIDE},
+        {"up", key::Up}, {"right", key::Right}, {"down", key::Down}, {"left", key::Left},
+        {"enter", key::Enter}, {"backspace", key::Backspace}, {"space", key::Space},
+        {"tab", key::Tab}, {"escape", key::Escape}, {"home", key::Home}, {"end", key::End},
+        {"pageup", key::PageUp}, {"pagedown", key::PageDown}, {"insert", key::Insert}, {"delete", key::Delete},
+        {"shift", key::Shift}, {"ctrl", key::Control},
+        {"multiply", key::Multiply}, {"add", key::Add}, {"subtract", key::Subtract},
+        {"decimal", key::Decimal}, {"divide", key::Divide},
     };
     for (const auto& [candidate, key] : named) { if (name == candidate) { return key; } }
     if (name.size() == 7 && name.starts_with("numpad") && name.back() >= '0' && name.back() <= '9') {
-        return VK_NUMPAD0 + static_cast<unsigned>(name.back() - '0');
+        return key::Numpad0 + static_cast<unsigned>(name.back() - '0');
     }
     if (name.size() >= 2 && name.size() <= 3 && name.front() == 'f' && name[1] >= '1' && name[1] <= '9' &&
         (name.size() == 2 || (name[2] >= '0' && name[2] <= '9'))) {
         const auto number = static_cast<unsigned>(name[1] - '0') * (name.size() == 3 ? 10 : 1) +
             (name.size() == 3 ? static_cast<unsigned>(name[2] - '0') : 0);
         if (number == 10 || number == 11) { Error(line, "F10 and F11 are reserved for Windows/runtime shortcuts"); }
-        if (number >= 1 && number <= 24) { return VK_F1 + number - 1; }
+        if (number >= 1 && number <= 24) { return key::F1 + number - 1; }
     }
     Error(line, "unknown key '" + std::string(name) + "'");
 }

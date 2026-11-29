@@ -117,7 +117,7 @@ bool PlaybackSession::Drained() const {
     return state_ == PlayState::Playing;
 }
 
-bool PlaybackSessionSelfTest(std::shared_ptr<content::ReadOnlyFile> source) {
+bool PlaybackSessionSelfTest(std::shared_ptr<content::ReadOnlyFile> source, std::uint64_t decoded_audio_frames) {
     bool passed = true; unsigned cases{};
     const auto check = [&](const char* name, bool value) {
         ++cases; passed &= value;
@@ -150,7 +150,9 @@ bool PlaybackSessionSelfTest(std::shared_ptr<content::ReadOnlyFile> source) {
         audio_frames += audio.frame->bytes.size() / 4;
         if (!player.Commit(Kind::Audio, audio.token)) { passed = false; break; }
     }
-    check("audio_packets_are_consumed_as_real_pcm_not_silence", audio_frames == 37888);
+    // Codec providers differ on AAC priming. The session must deliver every
+    // PCM frame independently verified by the direct reader on this host.
+    check("session_delivers_all_decoded_audio_frames", audio_frames == decoded_audio_frames);
     check("decoded_eof_does_not_end_before_presentation_horizon", player.Poll() == PlayTransition::None && player.State() == PlayState::Playing);
     now += 5000000;
     check("natural_end_requires_real_eof_all_commits_and_clock", player.Poll() == PlayTransition::Ended && player.State() == PlayState::Ended && player.Poll() == PlayTransition::None);

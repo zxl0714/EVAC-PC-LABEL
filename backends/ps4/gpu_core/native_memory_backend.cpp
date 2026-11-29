@@ -1,5 +1,5 @@
 #include "native_memory_backend.h"
-#include <Windows.h>
+#include "../memory/host_pages.h"
 #include <algorithm>
 #include <stdexcept>
 
@@ -199,17 +199,15 @@ bool NativeMemoryCacheBackend::HandleAccess(std::uint64_t address,
     return false;
   }
   if (!NativeGpuMemoryFault(address, write)) {
-    // Another CPU's already queued fault may have removed the guard before
-    // this handler acquired the metadata lock. Resume only if Windows now
-    // actually allows this access; never consume a genuine RO/NA violation.
-    MEMORY_BASIC_INFORMATION current{};
-    if (!VirtualQuery(reinterpret_cast<void *>(address), &current,
-                      sizeof(current)) ||
-        current.State != MEM_COMMIT || (current.Protect & PAGE_GUARD)) {
+    // A queued fault can arrive after another CPU has removed the guard.
+    // Resume only if the actual shared mapping now grants the requested access.
+    kt::memory::host::Region current{};
+    if (!kt::memory::host::Query(address, current) || !kt::memory::host::Contains(current, address) ||
+        !current.shared) {
       return false;
     }
-    const auto rights = current.Protect & 0xff;
-    return rights == PAGE_READWRITE || (!write && rights == PAGE_READONLY);
+    return current.protection == kt::memory::host::ReadWrite ||
+           (!write && current.protection == kt::memory::host::ReadOnly);
   }
   if (write) {
     ++write_faults;

@@ -4,9 +4,9 @@
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
-#include <windows.h>
 #include <algorithm>
 #include <chrono>
+#include <cinttypes>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -14,6 +14,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 
 namespace kt::input {
@@ -50,11 +51,10 @@ std::uint8_t Axis(Sint16 value) { return static_cast<std::uint8_t>((int(value)+3
 std::uint8_t Trigger(Sint16 value) { return static_cast<std::uint8_t>((std::max)(0,int(value))*255/32767); }
 struct JoystickLock { JoystickLock() { SDL_LockJoysticks(); } ~JoystickLock() { SDL_UnlockJoysticks(); } };
 void LoadMappings() {
-    std::wstring filename(32768, L'\0');
-    const DWORD length=GetModuleFileNameW(nullptr,filename.data(),static_cast<DWORD>(filename.size()));
-    if (!length || length>=filename.size()) { throw std::runtime_error("Cannot resolve gamepad mapping location"); }
-    filename.resize(length);
-    const auto path=std::filesystem::path(filename).parent_path()/L"gamecontrollerdb.txt";
+    const char* directory = SDL_GetBasePath();
+    if (!directory) throw std::runtime_error("Cannot resolve gamepad mapping location");
+    const std::string_view utf8(directory);
+    const auto path = std::filesystem::path(std::u8string(utf8.begin(), utf8.end())) / "gamecontrollerdb.txt";
     if (!std::filesystem::exists(path)) { return; }
     if (std::filesystem::file_size(path)>1024*1024) { throw std::runtime_error("Gamepad mappings exceed 1 MiB"); }
     std::ifstream file(path,std::ios::binary);
@@ -267,8 +267,8 @@ int SdlGamepadMonitor(unsigned seconds) {
         }
         if (state.device!=previous.device || state.buttons!=previous.buttons || state.left_x!=previous.left_x ||
             state.left_y!=previous.left_y || state.right_x!=previous.right_x || state.right_y!=previous.right_y || state.l2!=previous.l2 || state.r2!=previous.r2 || raw_hat!=previous_hat) {
-            std::printf("{\"event\":\"native_sdl_gamepad_monitor\",\"elapsed_ms\":%llu,\"device\":%u,\"buttons\":%u,\"raw_hat\":%u,\"left\":[%u,%u],\"right\":[%u,%u],\"triggers\":[%u,%u]}\n",
-                SDL_GetTicks(),state.device,state.buttons,raw_hat,state.left_x,state.left_y,state.right_x,state.right_y,state.l2,state.r2);
+            std::printf("{\"event\":\"native_sdl_gamepad_monitor\",\"elapsed_ms\":%" PRIu64 ",\"device\":%u,\"buttons\":%u,\"raw_hat\":%u,\"left\":[%u,%u],\"right\":[%u,%u],\"triggers\":[%u,%u]}\n",
+                static_cast<std::uint64_t>(SDL_GetTicks()),state.device,state.buttons,raw_hat,state.left_x,state.left_y,state.right_x,state.right_y,state.l2,state.r2);
             ++changes; previous=state; previous_hat=raw_hat;
         }
         backend.Acknowledge(state);

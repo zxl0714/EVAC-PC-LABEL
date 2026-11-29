@@ -59,7 +59,7 @@ def main():
     parser.add_argument('--exe', type=Path, required=True)
     args = parser.parse_args()
     executable = args.exe.resolve(strict=True)
-    if not executable.is_file() or not executable.is_relative_to(ROOT / 'out'):
+    if not executable.is_file() or executable.name not in ('futari_host_tests', 'futari_host_tests.exe'):
         raise ValueError('Use the collection build test executable')
     with tempfile.TemporaryDirectory(prefix='cave-futari-native-') as temp:
         server = live.Server(('127.0.0.1', 0), TransferStore(Path(temp) / 'test.sqlite3'))

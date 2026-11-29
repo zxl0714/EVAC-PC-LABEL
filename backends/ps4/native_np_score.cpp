@@ -2,7 +2,8 @@
 #include "native_memory.h"
 #include "native_user.h"
 #include "native_community_rounds.h"
-#include <windows.h>
+#include "memory/host_read.h"
+#include "memory/test_page.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -50,8 +51,7 @@ static_assert(sizeof(Comment) == 64 && sizeof(GameInfo) == 200 && offsetof(Playe
 static_assert(sizeof(LegacyNpId)==36 && offsetof(Rank,score)+sizeof(std::int64_t)*2==kLegacyRankBytes);
 void Require(bool value) { if (!value) { throw std::runtime_error("Invalid native community response"); } }
 bool Read(const void* source, void* target, std::size_t bytes) {
-    SIZE_T copied{};
-    return source && ReadProcessMemory(GetCurrentProcess(), source, target, bytes, &copied) && copied == bytes;
+    return source && kt::memory::ReadHostBytes(source, target, bytes) == bytes;
 }
 bool Writable(const void* target, std::size_t bytes) { return target && NativeMemoryWritable(target, bytes); }
 bool BoardFor(std::string_view game,unsigned id) {
@@ -992,18 +992,19 @@ bool ScoreSelfTest() {
           "invalid_ranking_cannot_publish_player_card_names");
     (void)DeleteRequest(malformed);
     const auto protected_request = CreateRequest(context);
-    auto* protected_rank = static_cast<Rank*>(VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    kt::memory::test::Page test_page;
+    auto* protected_rank = static_cast<Rank*>(test_page.Get());
     Require(protected_rank != nullptr); protected_rank->score = 73;
     Require(range(protected_request, 0, 1, protected_rank, sizeof(Rank), nullptr, 0, nullptr, 0, 1, &date.value, &total.value, nullptr) == 0);
     transport->Complete(AuthoredPage());
-    DWORD previous{}; Require(VirtualProtect(protected_rank, 4096, PAGE_READONLY, &previous) != 0);
+    Require(test_page.Protect(kt::memory::host::ReadOnly));
     result.value = 73;
     check(Poll(protected_request, &result.value) == kArgument && result.value == 73 && protected_rank->score == 73 && total.value == 73,
           "poll_rechecks_destination_permissions_before_any_output");
-    Require(Abort(protected_request) == 0 && VirtualProtect(protected_rank, 4096, PAGE_READWRITE, &previous));
+    Require(Abort(protected_request) == 0 && test_page.Protect(kt::memory::host::ReadWrite));
     check(Poll(protected_request, &result.value) == 0 && result.value == kAbort && protected_rank->score == 73,
           "abort_discards_prepared_but_undelivered_outputs_after_failed_poll");
-    (void)DeleteRequest(protected_request); Require(VirtualFree(protected_rank, 0, MEM_RELEASE) != 0);
+    (void)DeleteRequest(protected_request); Require(test_page.Reset());
     const auto empty = CreateRequest(context);
     Require(range(empty, 0, 1, ranks.value.data(), sizeof(ranks.value), nullptr, 0, nullptr, 0, 2, nullptr, &total.value, nullptr) == 0);
     transport->Complete(AuthoredPage(Json::array()));
@@ -1166,7 +1167,8 @@ bool ScoreReplaySelfTest() {
     auto entry = AuthoredEntry(); entry["replay"] = Json{{"size", original.size()}, {"sha256", Sha256(original)}, {"format", kReplayFormat}};
     const auto page = [&] { return AuthoredPage(Json::array({entry})); };
     const auto list = [&] { return Range(listing, 0, 1, &rank.value, sizeof(rank.value), nullptr, 0, nullptr, 0, 1, nullptr, nullptr, nullptr); };
-    auto* buffer = static_cast<std::byte*>(VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    kt::memory::test::Page test_page;
+    auto* buffer = static_cast<std::byte*>(test_page.Get());
     Require(buffer != nullptr); std::fill(buffer, buffer + 4096, std::byte{0xa7});
     Require(list() == 0); transport->Complete(page());
     check(Poll(listing, reinterpret_cast<int*>(&rank.value)) == kArgument &&
@@ -1188,10 +1190,10 @@ bool ScoreReplaySelfTest() {
     transport->replies.at(waiting_fetch + 1).set_value(page()); Require(Poll(refreshed, &result.value) == 0);
     Reply downloaded; downloaded.status = 200; downloaded.bytes = original;
     transport->replies.at(waiting_fetch).set_value(std::move(downloaded)); transport->fulfilled += 2;
-    DWORD previous{}; Require(VirtualProtect(buffer, 4096, PAGE_READONLY, &previous)); result.value = 73;
+    Require(test_page.Protect(kt::memory::host::ReadOnly)); result.value = 73;
     check(Poll(transfer, &result.value) == kArgument && total.value == 73 && result.value == 73 && buffer[0] == std::byte{0xa7},
           "readonly_download_destination_prevents_total_result_and_cursor_commit");
-    Require(VirtualProtect(buffer, 4096, PAGE_READWRITE, &previous));
+    Require(test_page.Protect(kt::memory::host::ReadWrite));
     check(Poll(transfer, reinterpret_cast<int*>(&total.value)) == kArgument && total.value == 73 && buffer[0] == std::byte{0xa7},
           "overlapping_download_completion_result_does_not_advance_cursor");
     Require(Poll(transfer, &result.value) == 0 && result.value == 0);
@@ -1239,9 +1241,9 @@ bool ScoreReplaySelfTest() {
     const auto prepared = CreateRequest(context);
     Require(download(prepared, 0, account, &total.value, 17, buffer, nullptr) == 0);
     Reply before_abort; before_abort.status = 200; before_abort.bytes = original; transport->Complete(std::move(before_abort));
-    Require(VirtualProtect(buffer, 4096, PAGE_READONLY, &previous));
+    Require(test_page.Protect(kt::memory::host::ReadOnly));
     const auto failed_poll = Poll(prepared, &result.value);
-    Require(Abort(prepared) == 0 && VirtualProtect(buffer, 4096, PAGE_READWRITE, &previous));
+    Require(Abort(prepared) == 0 && test_page.Protect(kt::memory::host::ReadWrite));
     check(failed_poll == kArgument && Poll(prepared, &result.value) == 0 && result.value == kAbort && buffer[0] == std::byte{0xa7},
           "abort_discards_download_prepared_before_a_failed_memory_commit");
     Require(DeleteRequest(prepared) == 0);
@@ -1258,7 +1260,7 @@ bool ScoreReplaySelfTest() {
           download(missing, 0, account, &total.value, 17, nullptr, nullptr) == kArgument,
           "download_rejects_invalid_totals_capacity_account_and_buffer_before_queueing");
     Require(DeleteRequest(missing) == 0 && DeleteRequest(accepted) == 0 && DeleteRequest(transfer) == 0 &&
-            DeleteRequest(refreshed) == 0 && DeleteContext(context) == 0 && VirtualFree(buffer, 0, MEM_RELEASE));
+            DeleteRequest(refreshed) == 0 && DeleteContext(context) == 0 && test_page.Reset());
     std::printf("{\"event\":\"np_replay_self_test\",\"passed\":%s,\"cases\":%u,\"authored_data_only\":true,\"native_playback_validated\":false}\n", okay ? "true" : "false", cases);
     return okay;
 }

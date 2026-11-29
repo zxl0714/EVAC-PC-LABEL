@@ -53,6 +53,9 @@ struct NativeVideoLabelReference { std::uint64_t address{}; std::shared_ptr<void
 NativeVideoLabelReference AcquireNativeVideoBufferLabel(int handle, unsigned index);
 
 std::uint64_t ResolveVideoImport(std::string_view identifier, std::string_view library, std::string_view module);
+#ifndef _WIN32
+void CloseNativeVideoSessionWindow();
+#endif
 bool VideoSelfTest();
 struct NativeDisplaySettings {
     std::wstring title = L"Ketsui PC - development preview | Alt+Enter / F11: fullscreen";

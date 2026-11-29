@@ -3,9 +3,14 @@
 #include "backends/ps4/content/resource_prepare.h"
 #include "common/death_label_gadgets.h"
 
+#ifdef _WIN32
 #include <Windows.h>
 #include <wincodec.h>
 #include <wrl/client.h>
+#else
+#include <gdk-pixbuf/gdk-pixbuf.h>
+#include <memory>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -14,11 +19,16 @@
 
 namespace cave::ps4 {
 namespace {
+#ifdef _WIN32
 using Microsoft::WRL::ComPtr;
+#endif
 constexpr std::string_view gadgetBaseHash = "829d61051eea451a90a8998689e16b2a7c0c2a85d4530fd0dda93b6eaacbc258";
 constexpr std::string_view gadgetUpdateHash = "f522e1c2f11e290efbff3492c3b68e7928c9dedc5b3848989cc2851a73625bce";
 constexpr std::size_t GadgetTextureOffset(bool update) { return update ? 0x9e860 : 0x92fc0; }
 
+struct BadgeRegion { unsigned x, y, width, height; };
+
+#ifdef _WIN32
 void Check(HRESULT result) {
     if (FAILED(result)) throw std::runtime_error("Cannot decode PS4 menu artwork");
 }
@@ -35,29 +45,60 @@ private:
     HRESULT result_;
 };
 
-struct BadgeRegion { unsigned x, y, width, height; };
+class BadgeDecoder {
+public:
+    std::vector<std::uint8_t> Decode(std::span<const std::uint8_t> png,const BadgeRegion& region);
+    ComApartment apartment;
+    ComPtr<IWICImagingFactory> factory;
+    BadgeDecoder() {
+        Check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(factory.GetAddressOf())));
+    }
+};
 
-std::vector<std::uint8_t> DecodeBadge(IWICImagingFactory& factory, std::span<const std::uint8_t> png,
+std::vector<std::uint8_t> BadgeDecoder::Decode(std::span<const std::uint8_t> png,
                                       const BadgeRegion& badge) {
     std::vector<BYTE> source(png.begin(), png.end());
     ComPtr<IWICStream> stream;
-    Check(factory.CreateStream(stream.GetAddressOf()));
+    Check(factory->CreateStream(stream.GetAddressOf()));
     Check(stream->InitializeFromMemory(source.data(), static_cast<DWORD>(source.size())));
     ComPtr<IWICBitmapDecoder> decoder;
-    Check(factory.CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, decoder.GetAddressOf()));
+    Check(factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, decoder.GetAddressOf()));
     ComPtr<IWICBitmapFrameDecode> frame;
     Check(decoder->GetFrame(0, frame.GetAddressOf()));
     unsigned width{}, height{};
     Check(frame->GetSize(&width, &height));
     if (width != badge.width || height != badge.height) throw std::runtime_error("Unexpected PS4 menu artwork dimensions");
     ComPtr<IWICFormatConverter> converter;
-    Check(factory.CreateFormatConverter(converter.GetAddressOf()));
+    Check(factory->CreateFormatConverter(converter.GetAddressOf()));
     Check(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone,
         nullptr, 0, WICBitmapPaletteTypeCustom));
     std::vector<std::uint8_t> rgba(width * height * 4);
     Check(converter->CopyPixels(nullptr, width * 4, static_cast<UINT>(rgba.size()), rgba.data()));
     return rgba;
 }
+
+#else
+using Pixbuf=std::unique_ptr<GdkPixbuf,decltype(&g_object_unref)>;
+class BadgeDecoder {
+public:
+    std::vector<std::uint8_t> Decode(std::span<const std::uint8_t> png,const BadgeRegion& region) {
+        std::unique_ptr<GInputStream,decltype(&g_object_unref)> stream(
+            g_memory_input_stream_new_from_data(png.data(),png.size(),nullptr),g_object_unref);
+        Pixbuf image(gdk_pixbuf_new_from_stream(stream.get(),nullptr,nullptr),g_object_unref);
+        if (!image || gdk_pixbuf_get_width(image.get())!=static_cast<int>(region.width) ||
+            gdk_pixbuf_get_height(image.get())!=static_cast<int>(region.height))
+            throw std::runtime_error("Invalid PS4 menu artwork");
+        if (!gdk_pixbuf_get_has_alpha(image.get()))
+            image.reset(gdk_pixbuf_add_alpha(image.get(),FALSE,0,0,0));
+        if (!image) throw std::bad_alloc();
+        std::vector<std::uint8_t> rgba(region.width*region.height*4);
+        const auto* pixels=gdk_pixbuf_read_pixels(image.get());
+        for (unsigned y=0;y<region.height;++y)
+            std::copy_n(pixels+y*gdk_pixbuf_get_rowstride(image.get()),region.width*4,rgba.begin()+y*region.width*4);
+        return rgba;
+    }
+};
+#endif
 
 // PS4 UI atlases store pixels as 8x8 Morton-ordered tiles.
 std::size_t AtlasPixel(unsigned x, unsigned y, unsigned tiles_per_row = 512) {
@@ -69,9 +110,9 @@ std::size_t AtlasPixel(unsigned x, unsigned y, unsigned tiles_per_row = 512) {
     return ((y / 8 * tiles_per_row + x / 8) * 64 + inside) * 4;
 }
 
-void PaintBadge(std::span<std::uint8_t> atlas, IWICImagingFactory& factory,
+void PaintBadge(std::span<std::uint8_t> atlas, BadgeDecoder& decoder,
                 std::span<const std::uint8_t> png, BadgeRegion badge) {
-    const auto rgba = DecodeBadge(factory, png, badge);
+    const auto rgba = decoder.Decode(png, badge);
     using Pixel = std::array<int, 4>;
     std::vector<Pixel> original(badge.width * badge.height);
     const auto stock = [&](unsigned x, unsigned y) -> Pixel& { return original[y * badge.width + x]; };
@@ -126,9 +167,9 @@ void PaintBadge(std::span<std::uint8_t> atlas, IWICImagingFactory& factory,
     }
 }
 
-void PaintKetsuiBadge(std::span<std::uint8_t> atlas, IWICImagingFactory& factory,
+void PaintKetsuiBadge(std::span<std::uint8_t> atlas, BadgeDecoder& decoder,
                       std::span<const std::uint8_t> png, BadgeRegion region, bool card) {
-    const auto caption = DecodeBadge(factory, png, region);
+    const auto caption = decoder.Decode(png, region);
     const auto pixel_at = [&](unsigned x, unsigned y) {
         return atlas.data() + AtlasPixel(region.x + x, region.y + y);
     };
@@ -163,10 +204,8 @@ void PaintKetsuiBadge(std::span<std::uint8_t> atlas, IWICImagingFactory& factory
 
 std::vector<std::uint8_t> BuildDaioujouDeathLabelArtwork() {
     constexpr unsigned width = 296, height = 104, atlas_width = 512, atlas_height = 128;
-    ComApartment apartment;
-    ComPtr<IWICImagingFactory> factory;
-    Check(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.GetAddressOf())));
-    const auto rgba = DecodeBadge(*factory.Get(), artwork::kDaioujouDeathLabel, {0, 0, width, height});
+    BadgeDecoder decoder;
+    const auto rgba = decoder.Decode(artwork::kDaioujouDeathLabel, {0, 0, width, height});
     // Native red cards use a one-pixel frame and four-pixel color accent.
     constexpr std::array<std::uint8_t, 4> frame{155, 141, 137, 255};
     constexpr std::array<std::uint8_t, 4> accent{210, 56, 56, 255};
@@ -223,11 +262,9 @@ void ApplyDaioujouArrangeArtwork(std::span<std::uint8_t> motion, bool update) {
     auto atlas = motion.subspan(update ? 0x51a00 : 0x50ce0, atlas_bytes);
     const BadgeRegion medium = update ? BadgeRegion{3905, 885, 184, 40} : BadgeRegion{2698, 1534, 184, 40};
     const BadgeRegion large = update ? BadgeRegion{2807, 485, 264, 56} : BadgeRegion{1731, 467, 264, 56};
-    ComApartment apartment;
-    ComPtr<IWICImagingFactory> factory;
-    Check(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.GetAddressOf())));
-    PaintBadge(atlas, *factory.Get(), artwork::kArrangeMedium, medium);
-    PaintBadge(atlas, *factory.Get(), artwork::kArrangeLarge, large);
+    BadgeDecoder decoder;
+    PaintBadge(atlas, decoder, artwork::kArrangeMedium, medium);
+    PaintBadge(atlas, decoder, artwork::kArrangeLarge, large);
 }
 
 void ApplyKetsuiArrangeArtwork(std::span<std::uint8_t> motion) {
@@ -243,11 +280,9 @@ void ApplyKetsuiArrangeArtwork(std::span<std::uint8_t> motion) {
     if (layout == layouts.end()) throw std::runtime_error("Ketsui common UI differs from the verified atlas");
     auto atlas = motion.subspan(layout->offset, 4096u * 2048u * 4u);
 
-    ComApartment apartment;
-    ComPtr<IWICImagingFactory> factory;
-    Check(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.GetAddressOf())));
-    PaintKetsuiBadge(atlas, *factory.Get(), artwork::kKetsuiArrange331x58, layout->large, false);
-    PaintKetsuiBadge(atlas, *factory.Get(), artwork::kKetsuiArrange188x44, layout->compact, false);
+    BadgeDecoder decoder;
+    PaintKetsuiBadge(atlas, decoder, artwork::kKetsuiArrange331x58, layout->large, false);
+    PaintKetsuiBadge(atlas, decoder, artwork::kKetsuiArrange188x44, layout->compact, false);
 }
 
 void ApplyKetsuiArrangeCardArtwork(std::span<std::uint8_t> motion) {
@@ -260,22 +295,20 @@ void ApplyKetsuiArrangeCardArtwork(std::span<std::uint8_t> motion) {
     const auto layout = std::ranges::find(layouts, PreparationHash(motion), &Layout::hash);
     if (layout == layouts.end()) throw std::runtime_error("Ketsui Direct Menu differs from the verified atlas");
 
-    ComApartment apartment;
-    ComPtr<IWICImagingFactory> factory;
-    Check(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.GetAddressOf())));
+    BadgeDecoder decoder;
     auto atlas = motion.subspan(layout->offset, 4096u * 4096u * 4u);
     // Mode 5 keeps its badge position, but the icon is renumbered in 01.03.
-    PaintKetsuiBadge(atlas, *factory.Get(), artwork::kKetsuiArrange171x18, layout->badge, true);
+    PaintKetsuiBadge(atlas, decoder, artwork::kKetsuiArrange171x18, layout->badge, true);
 }
 
 void ApplyDaioujouArrangeGadgetArtwork(std::span<std::uint8_t> motion, bool update) {
     if (PreparationHash(motion) != (update ? gadgetUpdateHash : gadgetBaseHash))
         throw std::runtime_error("DaiOuJou music gadget differs from the verified atlas");
 
-    ComApartment apartment;
-    ComPtr<IWICImagingFactory> factory;
-    Check(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.GetAddressOf())));
-    auto caption = DecodeBadge(*factory.Get(), artwork::kArrangeLarge, {0, 0, 264, 56});
+    BadgeDecoder decoder;
+    auto caption = decoder.Decode(artwork::kArrangeLarge, {0, 0, 264, 56});
+#ifdef _WIN32
+    const auto& factory=decoder.factory;
     ComPtr<IWICBitmap> bitmap;
     Check(factory->CreateBitmapFromMemory(264, 56, GUID_WICPixelFormat32bppRGBA, 264 * 4,
         static_cast<UINT>(caption.size()), caption.data(), bitmap.GetAddressOf()));
@@ -289,6 +322,18 @@ void ApplyDaioujouArrangeGadgetArtwork(std::span<std::uint8_t> motion, bool upda
     Check(scaler->Initialize(clip.Get(), 82, 17, WICBitmapInterpolationModeFant));
     std::array<BYTE, 82 * 17 * 4> label{};
     Check(scaler->CopyPixels(nullptr, 82 * 4, static_cast<UINT>(label.size()), label.data()));
+
+#else
+    Pixbuf bitmap(gdk_pixbuf_new_from_data(caption.data(),GDK_COLORSPACE_RGB,TRUE,8,264,56,264*4,nullptr,nullptr),g_object_unref);
+    if (!bitmap) throw std::bad_alloc();
+    Pixbuf crop(gdk_pixbuf_new_subpixbuf(bitmap.get(),98,4,116,24),g_object_unref);
+    if (!crop) throw std::bad_alloc();
+    Pixbuf scaled(gdk_pixbuf_scale_simple(crop.get(),82,17,GDK_INTERP_HYPER),g_object_unref);
+    if (!scaled) throw std::runtime_error("Cannot scale PS4 menu artwork");
+    std::array<std::uint8_t,82*17*4> label{};
+    for (unsigned y=0;y<17;++y)
+        std::copy_n(gdk_pixbuf_read_pixels(scaled.get())+y*gdk_pixbuf_get_rowstride(scaled.get()),82*4,label.begin()+y*82*4);
+#endif
 
     auto atlas = motion.subspan(GadgetTextureOffset(update), 4096u * 4096u * 4u);
     const unsigned left = update ? 3137 : 2592, top = update ? 2642 : 2212;
@@ -462,12 +507,10 @@ void ApplyKetsuiArrangeGadgetArtwork(std::span<std::uint8_t> motion) {
     if (layout == layouts.end())
         throw std::runtime_error("Ketsui music gadget differs from the verified atlas");
 
-    ComApartment apartment;
-    ComPtr<IWICImagingFactory> factory;
-    Check(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.GetAddressOf())));
+    BadgeDecoder decoder;
     auto atlas = motion.subspan(layout->offset, layout->width * layout->height * 4u);
     const auto region = layout->badge;
-    const auto label = DecodeBadge(*factory.Get(), artwork::kKetsuiArrange160x13, region);
+    const auto label = decoder.Decode(artwork::kKetsuiArrange160x13, region);
     for (unsigned y = 0; y < region.height; ++y) {
         for (unsigned x = 0; x < region.width; ++x) {
             auto* pixel = atlas.data() + AtlasPixel(region.x + x, region.y + y, layout->width / 8);

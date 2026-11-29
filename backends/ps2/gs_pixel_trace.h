@@ -6,7 +6,7 @@
 #include "device.hpp"
 #include "command_buffer.hpp"
 #include <cstdlib>
-#include <cwchar>
+#include <cstdio>
 #include <vector>
 
 namespace cave::ps2::pixel_trace {
@@ -33,23 +33,27 @@ class Capture {
 public:
     Capture() {
         if(!input_trace::Enabled())return;
+#ifdef _WIN32
         const auto* path=_wgetenv(L"EVAC_PS2_PIXEL_TRACE");
+#else
+        const auto* path=std::getenv("EVAC_PS2_PIXEL_TRACE");
+#endif
         if(!path || !*path)return;
-        const auto* region=_wgetenv(L"EVAC_PS2_PIXEL_REGION");
-        wchar_t extra{};
-        if(!region || std::swscanf(region,L"%u,%u,%u,%u,%u%c",&x,&y,&width,&height,&capacity,&extra)!=5 ||
+        const auto* region=std::getenv("EVAC_PS2_PIXEL_REGION");
+        char extra{};
+        if(!region || std::sscanf(region,"%u,%u,%u,%u,%u%c",&x,&y,&width,&height,&capacity,&extra)!=5 ||
            (bool(width)!=bool(height)) || (!width && (x || y)) ||
            width>2048 || height>2048 || !capacity || capacity>2048 ||
            uint64_t(width)*height*capacity>32u*1024u*1024u)
             throw std::runtime_error("Invalid PS2 diagnostic pixel region");
         prefix=std::filesystem::absolute(path);
-        if(const auto* start=_wgetenv(L"EVAC_PS2_PIXEL_START_FIELD");start && *start) {
-            wchar_t* end{};
-            firstField=std::wcstoull(start,&end,10);
-            if(*end || !firstField || *start==L'-')
+        if(const auto* start=std::getenv("EVAC_PS2_PIXEL_START_FIELD");start && *start) {
+            char* end{};
+            firstField=std::strtoull(start,&end,10);
+            if(*end || !firstField || *start=='-')
                 throw std::runtime_error("Invalid PS2 diagnostic pixel start field");
         }
-        if(std::filesystem::exists(prefix.wstring()+L".bin") || std::filesystem::exists(prefix.wstring()+L".csv"))
+        if(std::filesystem::exists(std::filesystem::path(prefix).concat(".bin")) || std::filesystem::exists(std::filesystem::path(prefix).concat(".csv")))
             throw std::runtime_error("PS2 pixel output already exists");
         stride=size_t(width)*height*4u;
         rows.reserve(capacity);armed.store(false,std::memory_order_relaxed);
@@ -100,7 +104,7 @@ public:
         if(prefix.empty() || saved)return;
         if(!rows.empty() && rows.back().field>submittedField)
             throw std::runtime_error("PS2 pixel trace contains an unsubmitted frame");
-        const auto binary=prefix.wstring()+L".bin",metadata=prefix.wstring()+L".csv";
+        const auto binary=std::filesystem::path(prefix).concat(".bin"),metadata=std::filesystem::path(prefix).concat(".csv");
         if(std::filesystem::exists(binary) || std::filesystem::exists(metadata))
             throw std::runtime_error("PS2 pixel output already exists");
         std::ofstream bytes(std::filesystem::path(binary),std::ios::binary);

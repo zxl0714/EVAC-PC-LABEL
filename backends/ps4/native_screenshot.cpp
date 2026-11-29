@@ -1,9 +1,18 @@
 #include "native_screenshot.h"
 #include "native_diagnostics.h"
 
+#ifdef _WIN32
 #include <windows.h>
 #include <wincodec.h>
 #include <wrl/client.h>
+#else
+#include <png.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <cerrno>
+#include <climits>
+#include <string>
+#endif
 
 #include <array>
 #include <atomic>
@@ -13,7 +22,9 @@
 #define KT_SYSV __attribute__((sysv_abi))
 
 namespace {
+#ifdef _WIN32
 using Microsoft::WRL::ComPtr;
+#endif
 constexpr int kNotLoaded = static_cast<int>(0x805a1001u);
 constexpr int kBusy = static_cast<int>(0x80020010u);
 constexpr int kMemory = static_cast<int>(0x8002000cu);
@@ -36,6 +47,10 @@ int KT_SYSV Disable() {
 }
 int KT_SYSV IsDisabled() { std::lock_guard lock(gate); return !references || !enabled; }
 
+struct CaptureScope {
+    ~CaptureScope() { std::lock_guard lock(gate); --active_captures; }
+};
+#ifdef _WIN32
 struct PngError { HRESULT code; };
 void Check(HRESULT code) { if (FAILED(code)) { throw PngError{code}; } }
 struct ComScope {
@@ -43,9 +58,7 @@ struct ComScope {
     ComScope() { if (status != RPC_E_CHANGED_MODE) { Check(status); } }
     ~ComScope() { if (SUCCEEDED(status)) { CoUninitialize(); } }
 };
-struct CaptureScope {
-    ~CaptureScope() { std::lock_guard lock(gate); --active_captures; }
-};
+
 
 void WriteNewFile(const std::filesystem::path& target, const unsigned char* bytes, DWORD size) {
     static std::atomic<unsigned> serial{};
@@ -107,6 +120,34 @@ void EncodePng(const std::filesystem::path& target, unsigned width, unsigned hei
     catch (...) { GlobalUnlock(memory); throw; }
     GlobalUnlock(memory);
 }
+#else
+struct PngError { int code; };
+void EncodePng(const std::filesystem::path& target, unsigned width, unsigned height,
+               unsigned stride, std::span<const std::uint8_t> bgra) {
+    if (stride > INT_MAX) throw PngError{EINVAL};
+    std::string temporary = target.string() + ".partial-XXXXXX";
+    const int fd = mkostemp(temporary.data(), O_CLOEXEC);
+    if (fd < 0) throw PngError{errno};
+    struct Temporary {
+        const std::string& path;
+        ~Temporary() { unlink(path.c_str()); }
+    } cleanup{temporary};
+    auto* file = fdopen(fd, "wb");
+    if (!file) { const int error = errno; close(fd); throw PngError{error}; }
+    png_image image{};
+    image.version = PNG_IMAGE_VERSION;
+    image.width = width;
+    image.height = height;
+    image.format = PNG_FORMAT_BGRA;
+    int error = 0;
+    if (!png_image_write_to_stdio(&image, file, 0, bgra.data(), static_cast<int>(stride), nullptr)) error = EIO;
+    png_image_free(&image);
+    if (!error && (fflush(file) != 0 || fsync(fd) != 0)) error = errno;
+    if (fclose(file) != 0 && !error) error = errno;
+    if (!error && renameat2(AT_FDCWD, temporary.c_str(), AT_FDCWD, target.c_str(), RENAME_NOREPLACE) != 0) error = errno;
+    if (error) throw PngError{error};
+}
+#endif
 } // namespace
 
 int ScreenshotModule(CaptureModuleAction action) {
@@ -158,7 +199,11 @@ CaptureResult ExportScreenshot(const std::filesystem::path& target, unsigned wid
         std::printf("{\"event\":\"native_screenshot_saved\",\"width\":%u,\"height\":%u}\n", width, height);
         return CaptureResult::Saved;
     } catch (const PngError& error) {
+#ifdef _WIN32
         std::printf("{\"event\":\"native_screenshot_error\",\"hresult\":\"0x%lx\"}\n", static_cast<unsigned long>(error.code));
+#else
+        std::fprintf(stderr, "{\"event\":\"native_screenshot_error\",\"errno\":%d}\n", error.code);
+#endif
     } catch (...) {
         std::puts("{\"event\":\"native_screenshot_error\",\"reason\":\"host_exception\"}");
     }

@@ -7,7 +7,15 @@
 #include "gpu_core/native_memory_backend.h"
 #include "runtime_api.h"
 #include "native_async_log.h"
+#include "memory/host_read.h"
+#include <cinttypes>
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <dlfcn.h>
+#include <SDL3/SDL_video.h>
+#include "memory/write_tracker.h"
+#endif
 #include <cstdio>
 #include <map>
 #include <stdexcept>
@@ -21,7 +29,7 @@ void Check(bool ok, const RuntimeError& error) {
 }
 }
 struct NativeResidentGpu::Impl {
-    HMODULE library{};
+    std::shared_ptr<void> library;
     RuntimeApi api{};
     RuntimeRegisterLayout register_layout{};
     GpuWorker worker;
@@ -31,9 +39,7 @@ struct NativeResidentGpu::Impl {
     NativeCacheHooks Hooks() {
         return {
             .read_program = [](auto address, void* output, auto bytes) {
-                SIZE_T copied{};
-                if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(address), output,
-                    static_cast<SIZE_T>(bytes), &copied) || copied != bytes) {
+                if (kt::memory::ReadHostBytes(reinterpret_cast<const void*>(address), output, bytes) != bytes) {
                     throw std::runtime_error("Shader code is not readable native memory");
                 }
             },
@@ -73,17 +79,24 @@ struct NativeResidentGpu::Impl {
     explicit Impl(const std::filesystem::path& path, bool validation, const std::filesystem::path& pipeline_cache) {
         if (kt::diagnostics::TimingTraceEnabled()) {
             worker.SetObserver([](const GpuWorker::Timing& t) noexcept {
-                NativeLogf("{\"event\":\"native_gpu_worker_handoff\",\"began_clock_us\":%llu,\"enqueued_clock_us\":%llu,\"started_clock_us\":%llu,\"finished_clock_us\":%llu,\"clock_us\":%llu,\"worker_cpu_100ns\":%llu,\"caller_thread\":%u,\"worker_thread\":%u,\"queue_depth\":%u}\n",
+                NativeLogf("{\"event\":\"native_gpu_worker_handoff\",\"began_clock_us\":%" PRIu64 ",\"enqueued_clock_us\":%" PRIu64 ",\"started_clock_us\":%" PRIu64 ",\"finished_clock_us\":%" PRIu64 ",\"clock_us\":%" PRIu64 ",\"worker_cpu_100ns\":%" PRIu64 ",\"caller_thread\":%u,\"worker_thread\":%u,\"queue_depth\":%u}\n",
                     t.began,t.enqueued,t.started,t.finished,t.resumed,t.cpu_100ns,t.caller,t.worker,t.depth);
             });
         }
         if (!path.is_absolute() || !std::filesystem::is_regular_file(path)) {
-            throw std::runtime_error("Resident GPU DLL must be an existing absolute file path");
+            throw std::runtime_error("Resident GPU library must be an existing absolute file path");
         }
-        library = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
-        if (!library) { throw std::runtime_error("Cannot load resident GPU DLL"); }
+#ifdef _WIN32
+        library = {LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32),
+                   [](void* handle) { if (handle) FreeLibrary(static_cast<HMODULE>(handle)); }};
+        if (!library) throw std::runtime_error("Cannot load resident GPU library");
+        const auto get = reinterpret_cast<GetRuntimeApi>(GetProcAddress(static_cast<HMODULE>(library.get()), "KetsuiGpuRuntimeGetApi"));
+#else
+        library = {dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL), [](void* handle) { if (handle) dlclose(handle); }};
+        if (!library) throw std::runtime_error(dlerror());
+        const auto get = reinterpret_cast<GetRuntimeApi>(dlsym(library.get(), "KetsuiGpuRuntimeGetApi"));
+#endif
         try {
-            const auto get = reinterpret_cast<GetRuntimeApi>(GetProcAddress(library, "KetsuiGpuRuntimeGetApi"));
             if (!get || !get(RuntimeApiVersion, sizeof(api), &api)) { throw std::runtime_error("Resident GPU SDK version mismatch"); }
             register_layout = api.layout();
             if (register_layout.num_indices >= register_layout.bank_words || register_layout.num_instances >= register_layout.bank_words ||
@@ -94,6 +107,10 @@ struct NativeResidentGpu::Impl {
             const HostSettings settings{.validation_core = validation, .validation_sync = validation,
                 .neo = GetNativeProfile().neo,
                 .log_directory = path.parent_path(), .presentation_support = true,
+#ifndef _WIN32
+                .wayland = SDL_GetCurrentVideoDriver() && std::string_view(SDL_GetCurrentVideoDriver()) == "wayland",
+                .set_cache_fault_handler = kt::memory::WriteTracker::SetResidentFaultHandler,
+#endif
                 .vsync = GetNativeDisplaySettings().vsync,
                 .reflex = GetNativeDisplaySettings().reflex,
                 .amd_anti_lag = GetNativeDisplaySettings().amd_anti_lag,
@@ -108,7 +125,6 @@ struct NativeResidentGpu::Impl {
             if (context) {
                 worker.Sync([&] { RuntimeError error; Check(api.destroy(context, &error), error); context = nullptr; });
             }
-            FreeLibrary(library); library = nullptr;
             throw;
         }
     }
@@ -120,7 +136,6 @@ struct NativeResidentGpu::Impl {
             std::fprintf(stderr, "Resident GPU teardown failed: %s\n", error.what());
             std::terminate();
         }
-        FreeLibrary(library);
     }
 };
 NativeResidentGpu::NativeResidentGpu(const std::filesystem::path& path, bool validation, const std::filesystem::path& pipeline_cache) {
@@ -142,7 +157,7 @@ void NativeResidentGpu::PaceInput() {
 void NativeResidentGpu::Drain() {
     const auto began = kt::diagnostics::TimingTraceEnabled() ? kt::diagnostics::MonotonicMicroseconds() : 0;
     Run([&] { RuntimeError error; Check(impl->api.drain(impl->context, &error), error); });
-    if (began) NativeLogf("{\"event\":\"native_gpu_drain\",\"began_clock_us\":%llu,\"clock_us\":%llu,\"thread\":%lu}\n",began,kt::diagnostics::MonotonicMicroseconds(),GetCurrentThreadId());
+    if (began) NativeLogf("{\"event\":\"native_gpu_drain\",\"began_clock_us\":%" PRIu64 ",\"clock_us\":%" PRIu64 ",\"thread\":%u}\n",began,kt::diagnostics::MonotonicMicroseconds(),kt::diagnostics::HostThreadId());
 }
 void NativeResidentGpu::Flush() {
     Run([&] {
@@ -154,7 +169,7 @@ void NativeResidentGpu::Flush() {
 void NativeResidentGpu::FinishGuest() {
     const auto began = kt::diagnostics::TimingTraceEnabled() ? kt::diagnostics::MonotonicMicroseconds() : 0;
     Run([&] { RuntimeError error; Check(impl->api.finish_guest(impl->context, &error), error); });
-    if (began) NativeLogf("{\"event\":\"native_gpu_guest_fence\",\"began_clock_us\":%llu,\"clock_us\":%llu,\"thread\":%lu}\n",began,kt::diagnostics::MonotonicMicroseconds(),GetCurrentThreadId());
+    if (began) NativeLogf("{\"event\":\"native_gpu_guest_fence\",\"began_clock_us\":%" PRIu64 ",\"clock_us\":%" PRIu64 ",\"thread\":%u}\n",began,kt::diagnostics::MonotonicMicroseconds(),kt::diagnostics::HostThreadId());
 }
 void NativeResidentGpu::Clear() {
     Run([&] { RuntimeError error; Check(impl->api.clear(impl->context, &error), error); });
@@ -180,7 +195,7 @@ void NativeResidentGpu::Draw(unsigned vertices, unsigned instances) {
     });
     if (began) {
         const auto ended = kt::diagnostics::MonotonicMicroseconds();
-        if (ended-began >= 250) NativeLogf("{\"event\":\"native_gpu_slow_draw\",\"began_clock_us\":%llu,\"clock_us\":%llu,\"vertices\":%u,\"instances\":%u,\"thread\":%lu}\n",began,ended,vertices,instances,GetCurrentThreadId());
+        if (ended-began >= 250) NativeLogf("{\"event\":\"native_gpu_slow_draw\",\"began_clock_us\":%" PRIu64 ",\"clock_us\":%" PRIu64 ",\"vertices\":%u,\"instances\":%u,\"thread\":%u}\n",began,ended,vertices,instances,kt::diagnostics::HostThreadId());
     }
 }
 void NativeResidentGpu::DrawIndexed(std::uint64_t address, unsigned count, unsigned max_count, unsigned instances, unsigned index_type) {

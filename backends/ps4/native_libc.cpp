@@ -70,14 +70,27 @@ constexpr std::array<std::int16_t, 257> CTypeTable() {
 constexpr auto ctype_table = CTypeTable();
 const std::int16_t* KT_SYSV ClassTable() { return ctype_table.data() + 1; }
 struct NumericLocale {
+#ifdef _WIN32
     _locale_t value = _create_locale(LC_NUMERIC, "C");
     ~NumericLocale() { if (value) { _free_locale(value); } }
+    inline static const auto Double = _strtod_l;
+    inline static const auto Float = _strtof_l;
+    inline static const auto Signed = _strtoi64_l;
+    inline static const auto Unsigned = _strtoui64_l;
+#else
+    locale_t value = newlocale(LC_NUMERIC_MASK, "C", nullptr);
+    ~NumericLocale() { if (value) freelocale(value); }
+    inline static const auto Double = strtod_l;
+    inline static const auto Float = strtof_l;
+    inline static const auto Signed = strtoll_l;
+    inline static const auto Unsigned = strtoull_l;
+#endif
 };
-__declspec(noinline) double ParseDouble(const char* input, char** end, const void* caller) {
+[[gnu::noinline]] double ParseDouble(const char* input, char** end, const void* caller) {
     static const NumericLocale locale;
     if (!locale.value || !input) { UnsupportedApi("strtod_c_locale_or_input", 0, caller); }
     const auto host_error = errno; errno = 0;
-    const auto value = _strtod_l(input, end, locale.value);
+    const auto value = locale.Double(input, end, locale.value);
     const auto result_error = errno; errno = host_error;
     if (result_error == ERANGE) { SetNativeErrno(34); }
     else if (result_error) { UnsupportedApi("strtod_host_error", static_cast<unsigned>(result_error), caller); }
@@ -100,7 +113,7 @@ float KT_SYSV StringFloat(const char* input, char** end) {
     if (!locale.value || !input) { UnsupportedApi("strtof_c_locale_or_input", 0, caller); }
     const auto host_error = errno; errno = 0;
     // Parse directly to float: strtod followed by a cast can double-round.
-    const auto value = _strtof_l(input, end, locale.value);
+    const auto value = locale.Float(input, end, locale.value);
     const auto result_error = errno; errno = host_error;
     if (result_error == ERANGE) { SetNativeErrno(34); }
     else if (result_error) { UnsupportedApi("strtof_host_error", static_cast<unsigned>(result_error), caller); }
@@ -136,24 +149,24 @@ int KT_SYSV TestSortInt(const void* first, const void* second) {
     return a < b ? INT32_MIN : a > b ? INT32_MAX : 0;
 }
 int KT_SYSV TestSortThreeBytes(const void* first, const void* second) { return std::memcmp(first, second, 3); }
-__declspec(noinline) std::int64_t ParseLong(const char* input, char** end, int base, const void* caller) {
+[[gnu::noinline]] std::int64_t ParseLong(const char* input, char** end, int base, const void* caller) {
     static const NumericLocale locale;
     if (!locale.value || !input) { UnsupportedApi("strtol_c_locale_or_input", 0, caller); }
     if (base && (base < 2 || base > 36)) { if (end) { *end = const_cast<char*>(input); } SetNativeErrno(22); return 0; }
     const auto host_error = errno; errno = 0;
-    const auto value = _strtoi64_l(input, end, base, locale.value);
+    const auto value = locale.Signed(input, end, base, locale.value);
     const auto result_error = errno; errno = host_error;
     if (result_error == ERANGE) { SetNativeErrno(34); }
     else if (result_error) { UnsupportedApi("strtol_host_error", static_cast<unsigned>(result_error), caller); }
     return value;
 }
 std::int64_t KT_SYSV StringLong(const char* input, char** end, int base) { return ParseLong(input, end, base, __builtin_return_address(0)); }
-__declspec(noinline) std::uint64_t ParseUnsignedLong(const char* input, char** end, int base, const void* caller) {
+[[gnu::noinline]] std::uint64_t ParseUnsignedLong(const char* input, char** end, int base, const void* caller) {
     static const NumericLocale locale;
     if (!locale.value || !input) { UnsupportedApi("stoul_c_locale_or_input", 0, caller); }
     if (base && (base < 2 || base > 36)) { if (end) { *end = const_cast<char*>(input); } SetNativeErrno(22); return 0; }
     const auto host_error = errno; errno = 0;
-    const auto value = _strtoui64_l(input, end, base, locale.value);
+    const auto value = locale.Unsigned(input, end, base, locale.value);
     const auto result_error = errno; errno = host_error;
     if (result_error == ERANGE) { SetNativeErrno(34); }
     else if (result_error) { UnsupportedApi("stoul_host_error", static_cast<unsigned>(result_error), caller); }

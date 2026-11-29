@@ -57,7 +57,7 @@ int DecodeUnit(std::uint16_t* output, const char* input, std::size_t extent, Con
     state.value = value; state.remaining = remaining; return -2;
 }
 
-__declspec(noinline) std::size_t DecodeString(std::uint16_t* output, const char** source, std::size_t capacity, void* opaque, const void* caller) {
+[[gnu::noinline]] std::size_t DecodeString(std::uint16_t* output, const char** source, std::size_t capacity, void* opaque, const void* caller) {
     if (!source || !*source) { UnsupportedApi("mbsrtowcs_source", 0, caller); }
     auto& state = opaque ? *static_cast<ConversionState*>(opaque) : decode_state;
     auto* cursor = *source; std::size_t count{};
@@ -90,7 +90,7 @@ unsigned EncodeUnit(std::uint16_t unit, std::array<char, 3>& bytes) {
     }
     bytes[0] = static_cast<char>(0xe0 | (unit >> 12)); bytes[1] = static_cast<char>(0x80 | ((unit >> 6) & 63)); bytes[2] = static_cast<char>(0x80 | (unit & 63)); return 3;
 }
-__declspec(noinline) std::size_t EncodeString(char* output, const std::uint16_t** source, std::size_t capacity, void* opaque, const void* caller) {
+[[gnu::noinline]] std::size_t EncodeString(char* output, const std::uint16_t** source, std::size_t capacity, void* opaque, const void* caller) {
     if (!source || !*source) { UnsupportedApi("wcsrtombs_source", 0, caller); }
     // In the default encoding no shift state is used or modified.
     [[maybe_unused]] auto& state = opaque ? *static_cast<ConversionState*>(opaque) : encode_state;

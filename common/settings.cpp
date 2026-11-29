@@ -2,7 +2,11 @@
 #include "common/config_update.h"
 #include "common/paths.h"
 #include "default_config.h"
+#ifdef _WIN32
 #include <Windows.h>
+#else
+#include <fcntl.h>
+#endif
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -302,8 +306,12 @@ std::string_view DefaultConfig() { return kDefaultConfig; }
 namespace {
 fs::path CheckedConfigPath(const fs::path& root,const fs::path& relative) {
     const auto literal=root/relative;
+#ifdef _WIN32
     const auto attributes=GetFileAttributesW(literal.c_str());
     if (attributes!=INVALID_FILE_ATTRIBUTES && (attributes&FILE_ATTRIBUTE_REPARSE_POINT))
+#else
+    if(fs::is_symlink(fs::symlink_status(literal)))
+#endif
         throw std::runtime_error("config.ini must be a local file, not a file link");
     const auto path=Resolve(root,relative);
     if (!Within(path,root)) throw std::runtime_error("config.ini must stay inside the collection");
@@ -328,10 +336,15 @@ fs::path EnsureConfig(const fs::path& requested_root) {
     if (fs::exists(legacy)) {
         // Same-volume move publishes the exact original bytes without replacing
         // an existing new-format config. Relative data paths still use root.
+#ifdef _WIN32
         if (MoveFileExW(legacy.c_str(),path.c_str(),MOVEFILE_WRITE_THROUGH)) return path;
+#else
+        if (!renameat2(AT_FDCWD,legacy.c_str(),AT_FDCWD,path.c_str(),RENAME_NOREPLACE)) return path;
+#endif
         if (fs::is_regular_file(path)) return path;
         throw std::runtime_error("Cannot migrate config.ini to user-data/config.ini");
     }
+#ifdef _WIN32
     const auto file=CreateFileW(path.c_str(),GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
     if (file==INVALID_HANDLE_VALUE) {
         if (GetLastError()==ERROR_FILE_EXISTS && fs::is_regular_file(path)) return path;
@@ -342,6 +355,10 @@ fs::path EnsureConfig(const fs::path& requested_root) {
     const bool okay=WriteFile(file,text.data(),DWORD(text.size()),&written,nullptr) && written==text.size() && FlushFileBuffers(file);
     CloseHandle(file);
     if (!okay) throw std::runtime_error("Cannot write default config.ini");
+#else
+    try { PublishIniFile(path,std::nullopt,DefaultConfig()); }
+    catch (...) { if(!fs::is_regular_file(path))throw; }
+#endif
     return path;
 }
 }  // namespace cave

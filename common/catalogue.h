@@ -92,6 +92,10 @@ struct Inspection {
 struct RuntimeIssue { std::string path, kind; uint32_t error{}; };
 std::vector<RuntimeIssue> InspectRuntime(const Game& game, const fs::path& root);
 std::string RuntimeDiagnostic(const Game& game, const fs::path& root);
+// Verifies game inputs independently of platform-specific runtime installation.
+Inspection InspectData(const Game& game,const fs::path& collection_root,const fs::path& data_dir,
+                       CheckLevel level,VerificationCache* cache=nullptr,
+                       TitleUpdateInput title_update=TitleUpdateInput::ContainerOrPatches);
 Inspection Inspect(const Game& game, const fs::path& collection_root,
                    const fs::path& data_dir, CheckLevel level,VerificationCache* cache=nullptr,
                    TitleUpdateInput title_update=TitleUpdateInput::ContainerOrPatches);

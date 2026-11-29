@@ -14,7 +14,7 @@
 
 namespace cave::ps2 {
 GsDevice::Impl::Impl(Vulkan::Device* borrowed) : device(borrowed ? borrowed : &ownedDevice) {
-    traceGif=borrowed && gs_crash::owner.load()==GetCurrentThreadId();
+    traceGif=borrowed && gs_crash::owner.load()==gs_crash::ThreadId();
     Util::register_thread_index(0);
     if(!borrowed) {
         if(!Vulkan::Context::init_loader(nullptr))throw std::runtime_error("Vulkan loader unavailable");

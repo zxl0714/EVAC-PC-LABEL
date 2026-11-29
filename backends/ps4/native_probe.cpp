@@ -1,7 +1,9 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include "loader/preparation_policy.h"
-#include "loader/image_memory.h"
+#include "loader/image_reader.h"
+#include "loader/native_services.h"
+#include "loader/module_symbols.h"
 #include "cpu/compatibility.h"
 #include "cpu/function_ranges.h"
 #include "daioujou_death_label.h"
@@ -88,7 +90,6 @@
 namespace {
 
 constexpr std::uint64_t kPage = 4096;
-constexpr std::uint64_t kMaximumImage = cave::ps4::kMaximumImageBytes;
 constexpr std::uint64_t kThunkBytes = 128;
 static_assert(sizeof(std::atomic<std::uint64_t>) == 8 && std::atomic<std::uint64_t>::is_always_lock_free);
 const unsigned char kNoThrowTag = 0;
@@ -135,76 +136,14 @@ void LoadKeyboardConfiguration(const wchar_t* explicit_path = nullptr) {
     ConfigureNativePadKeyboard(path);
 }
 
-class Reader {
-public:
-    explicit Reader(const std::filesystem::path& path) : stream_(path, std::ios::binary) {
-        if (!stream_ || std::filesystem::file_size(path) > kMaximumImage) {
-            throw std::runtime_error("Missing or oversized native probe input");
-        }
-    }
+using cave::ps4::Header;
+using cave::ps4::Reader;
+using cave::ps4::Segment;
+using cave::ps4::ModuleMetadata;
 
-    void Read(void* target, std::size_t size) {
-        if (size > kMaximumImage || !stream_.read(static_cast<char*>(target), static_cast<std::streamsize>(size))) {
-            throw std::runtime_error("Truncated native probe input");
-        }
-    }
-
-    template <typename T>
-    T Value() {
-        T result{};
-        Read(&result, sizeof(result));
-        return result;
-    }
-
-    std::string String() {
-        const auto size = Value<std::uint32_t>();
-        if (size > 4096) {
-            throw std::runtime_error("Oversized import name");
-        }
-        std::string result(size, '\0');
-        Read(result.data(), size);
-        if (result.find('\0') != std::string::npos) {
-            throw std::runtime_error("Embedded NUL in import name");
-        }
-        return result;
-    }
-
-    void End() {
-        if (stream_.peek() != std::char_traits<char>::eof()) {
-            throw std::runtime_error("Trailing native probe input data");
-        }
-    }
-
-private:
-    std::ifstream stream_;
-};
-
-struct Header {
-    std::array<char, 8> magic;
-    std::uint64_t image_size, entry, segments, relocations, imports, procparam, capabilities;
-    std::array<std::uint8_t, 32> source_sha256;
-    bool operator==(const Header&) const = default;
-};
-static_assert(sizeof(Header) == 96);
-
-struct Segment {
-    std::uint64_t address, memory_size, flags, file_size;
-};
-
-struct Relocation {
-    std::uint64_t address, kind, value;
-    std::int64_t addend;
-};
-
-struct Import {
-    std::string nid, name, library, module;
-    std::uint32_t type;
-    std::uint64_t address{};
-    bool pending = false;
-};
-
-struct ModuleMetadata { std::uint64_t init{}, fini{}, flags{}, exports{}; };
-struct Export { Import symbol; std::uint32_t binding{}; std::uint64_t offset{}, size{}; };
+using cave::ps4::Relocation;
+using cave::ps4::Import;
+using cave::ps4::Export;
 
 struct ExitCallback {
     void(KT_SYSV* plain)(){};
@@ -251,7 +190,7 @@ struct Runtime {
         if (image) { VirtualFree(image, 0, MEM_RELEASE); }
         if (thunks) { VirtualFree(thunks, 0, MEM_RELEASE); }
         if (guards) { VirtualFree(guards, 0, MEM_RELEASE); }
-        if (stack_guard && owns_guard) { VirtualFree(stack_guard, 0, MEM_RELEASE); }
+        if (owns_guard) { cave::ps4::ReleaseGuestStackGuard(stack_guard); }
     }
 };
 
@@ -698,22 +637,7 @@ LONG CALLBACK ProbeFault(EXCEPTION_POINTERS* exception) {
 
 bool Contains(const Runtime& runtime, std::uint64_t address, std::uint64_t bytes,
               bool executable) {
-    for (const auto& segment : runtime.segments) {
-        const auto extent = executable ? segment.file_size : segment.memory_size;
-        if (address >= segment.address && bytes <= extent &&
-            address - segment.address <= extent - bytes &&
-            (!executable || (segment.flags & 1))) {
-            return true;
-        }
-    }
-    return false;
-}
-
-DWORD Protection(std::uint64_t flags) {
-    if (flags & 1) {
-        return (flags & 2) ? PAGE_EXECUTE_READWRITE : ((flags & 4) ? PAGE_EXECUTE_READ : PAGE_EXECUTE);
-    }
-    return (flags & 2) ? PAGE_READWRITE : ((flags & 4) ? PAGE_READONLY : PAGE_NOACCESS);
+    return cave::ps4::ContainsImageRange(runtime.segments, address, bytes, executable);
 }
 
 std::uint64_t GuestExport(const Import& import) {
@@ -769,18 +693,6 @@ void RebindImports(Runtime& runtime) {
     }
 }
 
-Header ReadImageHeader(Reader& reader, bool module) {
-    const auto header = reader.Value<Header>();
-    if (std::memcmp(header.magic.data(), module ? "KTMODULE" : "KTPROBE1", 8) || (header.capabilities & ~7ull) ||
-        (module && (header.capabilities & 4)) ||
-        !header.image_size || header.image_size > kMaximumImage || header.entry >= header.image_size ||
-        !header.segments || header.segments > 32 || header.imports > 10000 ||
-        header.relocations > 1000000 || header.procparam >= header.image_size) {
-        throw std::runtime_error("Invalid native probe header");
-    }
-    return header;
-}
-
 unsigned char* ReserveImageAddress(const Header& header, const std::string& name, bool startup) {
     const auto reservation = cave::ps4::ReserveImageMemory(header.image_size);
     std::printf("{\"event\":\"native_image_reservation\",\"image\":%s,\"requested_bytes\":%llu,"
@@ -807,11 +719,7 @@ void Load(Runtime& runtime, Reader& reader, bool module = false) {
     runtime.is_module = module;
     const auto& header = runtime.header;
     if (module) {
-        runtime.module_info = reader.Value<ModuleMetadata>();
-        const auto& info = runtime.module_info;
-        if (header.entry || header.procparam || !(info.flags & 1) || (info.flags & ~3ull) || info.exports > 10000) {
-            throw std::runtime_error("Invalid no-TLS module metadata");
-        }
+        runtime.module_info = ReadModuleMetadata(reader, header);
     }
     for (auto& image : active_runtime->startup_images) {
         if (_stricmp(image.name.c_str(), runtime.image_name.c_str())) continue;
@@ -825,22 +733,7 @@ void Load(Runtime& runtime, Reader& reader, bool module = false) {
     } else {
         runtime.image = ReserveImageAddress(header, runtime.image_name, false);
     }
-    std::uint64_t previous_end = 0;
-    for (std::uint64_t i = 0; i < header.segments; ++i) {
-        const auto segment = reader.Value<Segment>();
-        if (segment.address % kPage || !segment.memory_size || segment.address < previous_end ||
-            segment.file_size > segment.memory_size || segment.address >= header.image_size ||
-            segment.memory_size > header.image_size - segment.address || segment.flags & ~7ull) {
-            throw std::runtime_error("Invalid native probe segment");
-        }
-        if (!VirtualAlloc(runtime.image + segment.address, static_cast<SIZE_T>(Align(segment.memory_size, kPage)),
-                          MEM_COMMIT, PAGE_READWRITE)) {
-            throw std::runtime_error("Cannot commit game segment");
-        }
-        reader.Read(runtime.image + segment.address, static_cast<std::size_t>(segment.file_size));
-        runtime.segments.push_back(segment);
-        previous_end = Align(segment.address + segment.memory_size, kPage);
-    }
+    runtime.segments = LoadImageSegments(reader, header, runtime.image);
     if ((!module && !Contains(runtime, header.entry, 1, true)) ||
         (header.procparam && !Contains(runtime, header.procparam, 8))) {
         throw std::runtime_error("Entry or process parameters outside mapped segments");
@@ -849,48 +742,13 @@ void Load(Runtime& runtime, Reader& reader, bool module = false) {
         ((runtime.module_info.flags & 2) && !Contains(runtime, runtime.module_info.fini, 1, true)))) {
         throw std::runtime_error("Module initializer/finalizer outside executable file bytes");
     }
-    runtime.imports.reserve(static_cast<std::size_t>(header.imports));
-    for (std::uint64_t i = 0; i < header.imports; ++i) {
-        Import import{reader.String(), reader.String(), reader.String(), reader.String(), reader.Value<std::uint32_t>()};
-        if (import.nid.empty() || (import.type != 1 && import.type != 2)) {
-            throw std::runtime_error("Unsupported import symbol kind");
-        }
-        runtime.imports.push_back(std::move(import));
-    }
-    if (module) {
-        runtime.exports.reserve(static_cast<std::size_t>(runtime.module_info.exports));
-        for (std::uint64_t i = 0; i < runtime.module_info.exports; ++i) {
-            Export item{{reader.String(), reader.String(), reader.String(), reader.String(), reader.Value<std::uint32_t>()},
-                        reader.Value<std::uint32_t>(), reader.Value<std::uint64_t>(), reader.Value<std::uint64_t>()};
-            if (item.symbol.nid.empty() || item.symbol.library.empty() || item.symbol.module.empty() ||
-                (item.symbol.type != 1 && item.symbol.type != 2) || (item.binding != 1 && item.binding != 2) ||
-                !Contains(runtime, item.offset, (std::max)(1ull, item.size), item.symbol.type == 2)) {
-                throw std::runtime_error("Invalid module export");
-            }
-            for (const auto& prior : runtime.exports) {
-                if (prior.symbol.nid.substr(0, prior.symbol.nid.find('#')) == item.symbol.nid.substr(0, item.symbol.nid.find('#')) &&
-                    prior.symbol.library == item.symbol.library && prior.symbol.module == item.symbol.module) {
-                    throw std::runtime_error("Duplicate module export");
-                }
-            }
-            runtime.exports.push_back(std::move(item));
-        }
-    }
+    cave::ps4::ReadImageSymbols(reader, header, runtime.module_info, runtime.segments,
+                                runtime.imports, runtime.exports);
     if (module) {
         runtime.stack_guard = active_runtime->stack_guard;
         runtime.owns_guard = false;
     } else {
-    runtime.stack_guard = static_cast<std::uint64_t*>(VirtualAlloc(nullptr, kPage,
-                              MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
-    if (!runtime.stack_guard || BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(runtime.stack_guard),
-                                               sizeof(*runtime.stack_guard), BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0 ||
-        !*runtime.stack_guard) {
-        throw std::runtime_error("Cannot initialize the stack-protection canary");
-    }
-    DWORD old_guard_protection;
-    if (!VirtualProtect(runtime.stack_guard, kPage, PAGE_READONLY, &old_guard_protection)) {
-        throw std::runtime_error("Cannot protect the stack-protection canary");
-    }
+        runtime.stack_guard = cave::ps4::CreateGuestStackGuard();
     }
     if (header.imports) {
         const auto text_bytes = Align(header.imports * kThunkBytes, kPage);
@@ -907,60 +765,12 @@ void Load(Runtime& runtime, Reader& reader, bool module = false) {
         auto& import = runtime.imports[i];
         import.address = GuestExport(import);
         if (import.address) { continue; }
-        if (import.type == 2) {
-            import.address = ResolveGnmImport(import.nid, import.library, import.module);
-            if (import.address) { continue; }
-            import.address = ResolveSystemStatusImport(import.nid, import.library, import.module);
-            if (import.address) { continue; }
-            import.address = ResolveRtcImport(import.nid, import.library, import.module);
-            if (import.address) { continue; }
-            import.address = ResolveFiosImport(import.nid, import.library, import.module);
-            if (import.address) { continue; }
-            import.address = ResolveFileImport(import.nid, import.library, import.module);
-            if (import.address) { continue; }
-            import.address = ResolveContentImport(import.nid, import.library, import.module);
-            if (import.address) { continue; }
-            import.address = ResolveNgs2Import(import.nid, import.library, import.module);
-            if (import.address) { continue; }
-            import.address = ResolveAvPlayerImport(import.nid, import.library, import.module);
-            if (import.address) { continue; }
-            import.address = ResolveAudioImport(import.nid, import.library, import.module);
-            if (import.address) { continue; }
-            import.address = ResolveNpImport(import.nid, import.library, import.module);
-            if (import.address) { continue; }
-            import.address = ResolvePadImport(import.nid, import.library, import.module);
-            if (import.address) { continue; }
-            import.address = ResolveVideoImport(import.nid, import.library, import.module);
-            if (import.address) { continue; }
-            import.address = ResolveStorageImport(import.nid, import.library, import.module);
-            if (import.address) { continue; }
-            import.address = ResolveScreenshotImport(import.nid, import.library, import.module);
-            if (import.address) { continue; }
-            import.address = ResolveUserImport(import.nid, import.library, import.module);
-            if (import.address) { continue; }
-            import.address = ResolveDialogImport(import.nid, import.library, import.module);
-            if (import.address) { continue; }
-        }
+        import.address = cave::ps4::ResolveNativeService(import);
+        if (import.address) continue;
         if (import.library == "libkernel" && import.module == "libkernel") {
             if (import.type == 2) {
                 if (import.nid.starts_with("wzvqT4UqKX8#")) { import.address = reinterpret_cast<std::uint64_t>(&NativeLoadStartModule); continue; }
                 if (import.nid.starts_with("LwG8g3niqwA#")) { import.address = reinterpret_cast<std::uint64_t>(&NativeDlsym); continue; }
-                import.address = ResolveProfileImport(import.nid);
-                if (import.address) { continue; }
-                import.address = ResolveEqueueImport(import.nid);
-                if (import.address) { continue; }
-                import.address = ResolveMemoryImport(import.nid);
-                if (import.address) { continue; }
-                import.address = ResolveTimeImport(import.nid);
-                if (import.address) { continue; }
-                import.address = ResolveMutexImport(import.nid);
-                if (import.address) { continue; }
-                import.address = ResolveSemaphoreImport(import.nid);
-                if (import.address) { continue; }
-                import.address = ResolveEventFlagImport(import.nid, import.library, import.module);
-                if (import.address) { continue; }
-                import.address = ResolveThreadImport(import.nid);
-                if (import.address) { continue; }
             }
             if (import.type == 1 && import.nid.starts_with("f7uOxY9mM1U#")) {
                 import.address = reinterpret_cast<std::uint64_t>(runtime.stack_guard);
@@ -986,20 +796,6 @@ void Load(Runtime& runtime, Reader& reader, bool module = false) {
             continue;
         }
         if (import.type == 2 && import.library == "libc" && import.module == "libc") {
-            import.address = ResolveLibcCalendarImport(import.nid, import.library, import.module);
-            if (import.address) { continue; }
-            import.address = ResolveMathImport(import.nid);
-            if (import.address) { continue; }
-            import.address = ResolveCxxGuardImport(import.nid);
-            if (import.address) { continue; }
-            import.address = ResolveLibcMemoryImport(import.nid);
-            if (import.address) { continue; }
-            import.address = ResolveTextImport(import.nid);
-            if (import.address) { continue; }
-            import.address = ResolveFormatImport(import.nid);
-            if (import.address) { continue; }
-            import.address = ResolveMspaceImport(import.nid);
-            if (import.address) { continue; }
             if (import.nid.starts_with("gQX+4GDQjpM#")) {
                 import.address = reinterpret_cast<std::uint64_t>(&NativeMalloc);
                 continue;
@@ -1083,22 +879,8 @@ void Load(Runtime& runtime, Reader& reader, bool module = false) {
         std::memcpy(thunk + 53, &handler, 8);
         import.address = reinterpret_cast<std::uint64_t>(entry);
     }
-    for (std::uint64_t i = 0; i < header.relocations; ++i) {
-        const auto relocation = reader.Value<Relocation>();
-        if (!Contains(runtime, relocation.address, 8) || relocation.kind > 2 ||
-            (relocation.kind == 1 && relocation.value >= runtime.imports.size())) {
-            throw std::runtime_error("Invalid native probe relocation");
-        }
-        std::uint64_t value = relocation.value;
-        if (relocation.kind == 0) {
-            value += reinterpret_cast<std::uint64_t>(runtime.image);
-        } else if (relocation.kind == 1) {
-            value = runtime.imports[static_cast<std::size_t>(value)].address;
-            runtime.import_relocations.push_back(relocation);
-        }
-        value += static_cast<std::uint64_t>(relocation.addend);
-        std::memcpy(runtime.image + relocation.address, &value, 8);
-    }
+    runtime.import_relocations = cave::ps4::ApplyImageRelocations(reader, header, runtime.image,
+                                                                 runtime.segments, runtime.imports);
     std::uint64_t unwind_address{},unwind_size{};
     if(header.capabilities&2){unwind_address=reader.Value<std::uint64_t>();unwind_size=reader.Value<std::uint64_t>();}
     runtime.contract_sha256=(header.capabilities&4)?reader.Value<std::array<std::uint8_t,32>>():header.source_sha256;
@@ -1124,13 +906,7 @@ void Load(Runtime& runtime, Reader& reader, bool module = false) {
         cave::ps4::DaioujouDeathLabel::InstallBinding(
             {runtime.image, static_cast<std::size_t>(header.image_size)}, runtime.contract_sha256);
     }
-    for (const auto& segment : runtime.segments) {
-        DWORD previous;
-        if (!VirtualProtect(runtime.image + segment.address, static_cast<SIZE_T>(Align(segment.memory_size, kPage)),
-                            Protection(segment.flags), &previous)) {
-            throw std::runtime_error("Cannot protect game segment");
-        }
-    }
+    cave::ps4::ProtectImageSegments(runtime.image, runtime.segments);
     if (header.imports) {
         DWORD previous;
         if (!VirtualProtect(runtime.thunks, static_cast<SIZE_T>(Align(header.imports * kThunkBytes, kPage)), PAGE_EXECUTE_READ, &previous)) {
@@ -1153,17 +929,7 @@ void KT_SYSV ProgramExit() {
     std::puts("{\"event\":\"game_exit_callback\"}");
 }
 
-bool ModulePath(const char* text, std::string& name) {
-    if (!text || strnlen_s(text, 4097) > 4096) { return false; }
-    const std::string_view path(text);
-    if (!path.starts_with("/app0/")) { return false; }
-    const auto base = path.substr(6);
-    if (base.empty() || base.size() > 240 || base == "." || base == ".." ||
-        base.find_first_of("/\\:") != std::string_view::npos || !base.ends_with(".prx")) { return false; }
-    for (auto c : base) { if (static_cast<unsigned char>(c) < 32 || static_cast<unsigned char>(c) >= 127 || c == '<' || c == '>' || c == '?' || c == '*' || c == '"') { return false; } }
-    name.assign(base);
-    return true;
-}
+using cave::ps4::ModulePath;
 void CheckModulePath(const std::filesystem::path& path) {
     for (auto cursor = path; !cursor.empty();) {
         const auto attributes = GetFileAttributesW(cursor.c_str());
@@ -1206,20 +972,7 @@ void VerifyModuleSource(const Runtime& module) {
     if (!NativeContentConfigured()) { return; }
     auto source = OpenNativeContentFile("/app0/" + module.image_name);
     if (!source) { throw std::runtime_error("Prepared module has no source in the selected content view"); }
-    struct Hash { BCRYPT_HASH_HANDLE value{}; ~Hash() { if (value) { BCryptDestroyHash(value); } } } hash;
-    if (BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &hash.value, nullptr, 0, nullptr, 0, 0) < 0) { throw std::runtime_error("Cannot hash selected module source"); }
-    std::vector<std::byte> buffer(64 * 1024);
-    for (std::uint64_t offset = 0; offset < source->Size();) {
-        const auto read = source->ReadAt(offset, buffer);
-        if (!read || BCryptHashData(hash.value, reinterpret_cast<unsigned char*>(buffer.data()), static_cast<ULONG>(read), 0) < 0) {
-            throw std::runtime_error("Cannot hash selected module source");
-        }
-        offset += read;
-    }
-    std::array<unsigned char, 32> digest{};
-    if (BCryptFinishHash(hash.value, digest.data(), static_cast<ULONG>(digest.size()), 0) < 0 || digest != module.header.source_sha256) {
-        throw std::runtime_error("Prepared module differs from the patch-first content view; prepare the selected original module");
-    }
+    cave::ps4::VerifyModuleDigest(*source, module.header.source_sha256);
     std::printf("{\"event\":\"native_module_source_verified\",\"image_name\":%s,\"patch_first_view\":true}\n", Quoted(module.image_name).c_str());
 }
 
@@ -1342,43 +1095,18 @@ int KT_SYSV NativeLoadStartModule(const char* path, std::uint64_t bytes, const v
 }
 
 void StartLinkedOriginalModules(Runtime& runtime) {
-    constexpr std::array<std::uint8_t,32> garegga{
-        0x4c,0xc8,0x96,0x22,0x3d,0x6a,0x5d,0x85,0x29,0x78,0xbe,0x63,0x91,0x61,0x42,0xb7,
-        0x02,0x21,0x34,0xe9,0xb0,0xb4,0x8c,0x4d,0x85,0xa6,0x65,0x13,0xd5,0x0b,0xc9,0x84};
-    constexpr std::array<std::uint8_t,32> garegga_jp{
-        0xbb,0x5a,0xd8,0x51,0x43,0x23,0x4a,0x13,0xd5,0x3a,0xee,0xce,0x58,0xad,0x92,0x2b,
-        0xde,0xea,0xaf,0x70,0x29,0x5c,0x75,0xae,0xbd,0x17,0xf6,0xde,0xb2,0x58,0x59,0x29};
-    const bool japanese = runtime.contract_sha256==garegga_jp;
-    if (runtime.contract_sha256!=garegga && !japanese) return;
-    // Battle Garegga links these six original PRXs in DT_NEEDED. Unlike
-    // later titles it does not load them via sceKernelLoadStartModule.
-    // Integration is their only game-module dependency, so start it first.
-    constexpr const char* linked[]{"emu_integration.prx","garegga_01000.prx",
-        "garegga_01010.prx","garegga_01020.prx","garegga_01030.prx","garegga_01040.prx"};
+    const auto linked = cave::ps4::LinkedOriginalModules(runtime.contract_sha256);
+    if (linked.empty()) return;
     for (const auto* name:linked) {
         const auto path=std::string("/app0/")+name;
         int result{};
         const auto handle=LoadStartModuleImpl(path.c_str(),0,nullptr,0,nullptr,&result,nullptr);
         if (handle<0 || result<0) throw std::runtime_error("Cannot start linked original module: "+path);
     }
-    std::printf("{\"event\":\"native_linked_modules_started\",\"count\":6,\"title_id\":\"%s\"}\n",japanese?"CUSA05429":"CUSA10207");
+    std::printf("{\"event\":\"native_linked_modules_started\",\"count\":6,\"title_id\":\"%s\"}\n",NativeContentTitleId().c_str());
 }
 
-std::string SymbolNid(std::string_view name) {
-    constexpr std::array<unsigned char, 16> salt{0x51, 0x8d, 0x64, 0xa6, 0x35, 0xde, 0xd8, 0xc1, 0xe6, 0xb0, 0x39, 0xb1, 0xc3, 0xe5, 0x52, 0x30};
-    std::vector<unsigned char> input(name.begin(), name.end());
-    input.insert(input.end(), salt.begin(), salt.end());
-    std::array<unsigned char, 20> digest{};
-    if (BCryptHash(BCRYPT_SHA1_ALG_HANDLE, nullptr, 0, input.data(), static_cast<ULONG>(input.size()), digest.data(),
-                   static_cast<ULONG>(digest.size())) < 0) { throw std::runtime_error("Cannot hash a module symbol"); }
-    std::uint64_t value{};
-    for (unsigned i = 0; i < 8; ++i) { value |= static_cast<std::uint64_t>(digest[i]) << (8 * i); }
-    constexpr char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-";
-    std::string result;
-    for (int shift = 58; shift >= 4; shift -= 6) { result += alphabet[(value >> shift) & 63]; }
-    result += alphabet[(value & 15) << 2];
-    return result;
-}
+using cave::ps4::SymbolNid;
 __declspec(noinline) int DlsymImpl(int handle, const char* name, void** output, const void* caller) {
     try {
         if (!output) { return static_cast<int>(0x8002000eu); }

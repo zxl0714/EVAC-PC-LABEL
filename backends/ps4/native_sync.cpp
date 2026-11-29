@@ -2,7 +2,7 @@
 #include "native_diagnostics.h"
 #include "native_host_timing.h"
 
-#include <windows.h>
+#include <cinttypes>
 
 #include <array>
 #include <atomic>
@@ -31,7 +31,7 @@ struct MutexState {
     std::mutex gate;
     std::condition_variable changed;
     unsigned type;
-    DWORD owner{};
+    std::thread::id owner{};
     unsigned depth{};
     unsigned waiters{};
     unsigned condition_users{};
@@ -110,7 +110,7 @@ int KT_SYSV MutexInit(std::uint64_t* slot, const std::uint64_t* attribute, const
         const auto token = NextToken();
         registry.mutexes.emplace(token, std::make_shared<MutexState>(type));
         *slot = token;
-        std::printf("{\"event\":\"native_mutex_init\",\"type\":%u,\"token\":%llu}\n", type, token);
+        std::printf("{\"event\":\"native_mutex_init\",\"type\":%u,\"token\":%" PRIu64 "}\n", type, token);
         return 0;
     } catch (...) { return kMemory; }
 }
@@ -133,16 +133,16 @@ int Lock(std::uint64_t* slot, bool try_only) {
         if (!state) { return kInvalid; }
         std::unique_lock lock(state->gate);
         if (state->destroyed) { return kInvalid; }
-        const auto thread = GetCurrentThreadId();
+        const auto thread = std::this_thread::get_id();
         if (state->owner == thread && state->type == 2) {
             if (state->depth == (std::numeric_limits<unsigned>::max)()) { return kAgain; }
             ++state->depth;
             return 0;
         }
-        if (try_only && state->owner) { return kBusy; }
+        if (try_only && state->owner != std::thread::id{}) { return kBusy; }
         if (state->owner == thread && state->type == 1) { return kDeadlock; }
         ++state->waiters;
-        state->changed.wait(lock, [&] { return !state->owner || state->destroyed; });
+        state->changed.wait(lock, [&] { return state->owner == std::thread::id{} || state->destroyed; });
         --state->waiters;
         if (state->destroyed) { return kInvalid; }
         state->owner = thread;
@@ -163,9 +163,9 @@ int KT_SYSV MutexUnlock(std::uint64_t* slot) {
         if (!state) { return kInvalid; }
         std::lock_guard lock(state->gate);
         if (state->destroyed) { return kInvalid; }
-        if (state->owner != GetCurrentThreadId()) { return kPermission; }
+        if (state->owner != std::this_thread::get_id()) { return kPermission; }
         if (--state->depth == 0) {
-            state->owner = 0;
+            state->owner = {};
             state->changed.notify_one();
         }
         return 0;
@@ -182,14 +182,14 @@ int KT_SYSV MutexDestroy(std::uint64_t* slot) {
     // pointer while holding that state's mutex would destroy a locked mutex.
     const auto state = found->second;
     std::lock_guard state_lock(state->gate);
-    if (state->owner || state->waiters || state->condition_users) { return kBusy; }
+    if (state->owner != std::thread::id{} || state->waiters || state->condition_users) { return kBusy; }
     state->destroyed = true;
     registry.mutexes.erase(found);
     *slot = 2; // destroyed, must not be mistaken for a fresh static initializer
     return 0;
 }
 
-template<typename Function> __declspec(noinline) int ConditionApi(const void* caller, Function&& function) {
+template<typename Function> [[gnu::noinline]] int ConditionApi(const void* caller, Function&& function) {
     try { return function(); }
     catch (const std::bad_alloc&) { return kMemory; }
     catch (...) { UnsupportedApi("native_condition_host_failure", 0, caller); }
@@ -225,7 +225,7 @@ int ConditionInit(std::uint64_t* slot, const std::uint64_t* attribute, const voi
         const auto token = NextToken(); registry.conditions.emplace(token, std::make_shared<ConditionState>(clock)); *slot = token;
         static std::atomic<unsigned> traced{};
         if (traced.fetch_add(1, std::memory_order_relaxed) < 16) {
-            std::printf("{\"event\":\"native_condition_init\",\"token\":%llu,\"clock\":%u}\n", token, clock);
+            std::printf("{\"event\":\"native_condition_init\",\"token\":%" PRIu64 ",\"clock\":%u}\n", token, clock);
             TraceNativeApi("scePthreadCondInit", token, caller);
         }
         return 0;
@@ -276,7 +276,7 @@ int NotifyCondition(std::uint64_t* slot, bool all, const void* caller) {
 }
 // The optional steady deadline is solely a bounded host-test mechanism. No
 // guest timed-wait/clock conversion is bound by this implementation.
-__declspec(noinline) int WaitCondition(std::uint64_t* slot, std::uint64_t* mutex_slot,
+[[gnu::noinline]] int WaitCondition(std::uint64_t* slot, std::uint64_t* mutex_slot,
         const std::chrono::steady_clock::time_point* deadline, const void* caller) {
     NativeHostOperationScope timing("scePthreadCondWait", "synchronization", 0, caller);
     bool released = false;
@@ -290,7 +290,7 @@ __declspec(noinline) int WaitCondition(std::uint64_t* slot, std::uint64_t* mutex
         if (condition->destroyed) { return kInvalid; }
         std::unique_lock mutex_lock(mutex->gate);
         if (mutex->destroyed) { return kInvalid; }
-        const auto thread = GetCurrentThreadId();
+        const auto thread = std::this_thread::get_id();
         if (mutex->owner != thread) { return kPermission; }
         if (mutex->depth != 1) { return kUnsupported; }
         if (condition->bound_mutex && condition->bound_mutex != mutex) { return kInvalid; }
@@ -302,7 +302,7 @@ __declspec(noinline) int WaitCondition(std::uint64_t* slot, std::uint64_t* mutex
         condition->bound_mutex = mutex; ++condition->active; ++mutex->condition_users;
         const auto sequence = [] { static std::atomic<std::uint64_t> count{}; return count.fetch_add(1, std::memory_order_relaxed); }();
         if (sequence < 8) { TraceNativeApi("scePthreadCondWait_begin", sequence, caller); }
-        released = true; mutex->owner = 0; mutex->depth = 0; mutex->changed.notify_one(); mutex_lock.unlock();
+        released = true; mutex->owner = {}; mutex->depth = 0; mutex->changed.notify_one(); mutex_lock.unlock();
         bool notified = true;
         if (deadline) { notified = waiter.ready.wait_until(condition_lock, *deadline, [&] { return waiter.notified; }); }
         else { waiter.ready.wait(condition_lock, [&] { return waiter.notified; }); }
@@ -314,7 +314,7 @@ __declspec(noinline) int WaitCondition(std::uint64_t* slot, std::uint64_t* mutex
         // condition_users prevents destruction while asleep or waiting to
         // reacquire. Registry locks are never held across either wait.
         mutex_lock.lock();
-        mutex->changed.wait(mutex_lock, [&] { return !mutex->owner || mutex->destroyed; });
+        mutex->changed.wait(mutex_lock, [&] { return mutex->owner == std::thread::id{} || mutex->destroyed; });
         if (mutex->destroyed || !mutex->condition_users) { UnsupportedApi("native_condition_mutex_lifetime_failure", 0, caller); }
         mutex->owner = thread; mutex->depth = 1; --mutex->condition_users; mutex_lock.unlock();
         condition_lock.lock(); --condition->active; condition_lock.unlock();
@@ -420,7 +420,7 @@ bool ConditionSelfTest() {
     };
     const auto await = [](const auto& predicate) {
         const auto deadline = std::chrono::steady_clock::now() + 2s;
-        while (!predicate() && std::chrono::steady_clock::now() < deadline) { Sleep(1); }
+        while (!predicate() && std::chrono::steady_clock::now() < deadline) { std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
         return predicate();
     };
     std::uint64_t attribute{}, condition{}, mutex{}, invalid_attribute = 999;
@@ -463,10 +463,10 @@ bool ConditionSelfTest() {
         const bool started = await([&] { return ready.load(); });
         MutexLock(&mx); MutexUnlock(&mx); // after the worker's atomic enqueue/unlock
         bool unowned{};
-        { const auto snapshot = State(&mx); std::lock_guard lock(snapshot->gate); unowned = snapshot->owner == 0; }
+        { const auto snapshot = State(&mx); std::lock_guard lock(snapshot->gate); unowned = snapshot->owner == std::thread::id{}; }
         check("sleeping_condition_wait_pins_unowned_mutex_and_condition", started && !returned && unowned &&
               MutexDestroy(&mx) == kBusy && ConditionDestroy(&cv, nullptr) == kBusy);
-        MutexLock(&mx); NotifyCondition(&cv, false, nullptr); Sleep(10);
+        MutexLock(&mx); NotifyCondition(&cv, false, nullptr); std::this_thread::sleep_for(std::chrono::milliseconds(10));
         check("notification_cannot_return_until_original_mutex_is_reacquired", !returned && ConditionDestroy(&cv, nullptr) == kBusy);
         MutexUnlock(&mx); worker.join();
         check("signalled_wait_returns_owned_and_both_objects_can_be_destroyed", correct && returned && ConditionDestroy(&cv, nullptr) == 0 && MutexDestroy(&mx) == 0);

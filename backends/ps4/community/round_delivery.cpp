@@ -4,7 +4,7 @@
 #include <cstdio>
 #include <new>
 #include <stdexcept>
-#include <windows.h>
+#include "../diagnostics/timing_trace.h"
 
 namespace kt::community {
 void RoundWork::Accept(RoundAcceptance value) {
@@ -40,8 +40,8 @@ struct RoundDelivery::Impl {
         if (state.owner) { state.owner->Finish(error,complete); state.owner.reset(); }
     }
     void Log(const State& state,const char* operation,unsigned board,Error error) {
-        std::printf("{\"event\":\"native_community_round_step\",\"reference\":\"%s\",\"operation\":\"%s\",\"board\":%u,\"error\":%u,\"host_thread_id\":%lu}\n",
-                    state.id.c_str(),operation,board,static_cast<unsigned>(error),GetCurrentThreadId());
+        std::printf("{\"event\":\"native_community_round_step\",\"reference\":\"%s\",\"operation\":\"%s\",\"board\":%u,\"error\":%u,\"host_thread_id\":%u}\n",
+                    state.id.c_str(),operation,board,static_cast<unsigned>(error),kt::diagnostics::HostThreadId());
     }
     void Retry(State& state,Error error) {
         Finish(state,error);
@@ -67,7 +67,7 @@ void RoundDelivery::Stage(const std::shared_ptr<RoundWork>& work,bool online) {
         accepted.record_sha256=stored.metadata.at("record_sha256").get<std::string>();
         accepted.attachment_sha256=stored.metadata.at("attachment_sha256").get<std::string>();
         work->Accept(std::move(accepted));
-        std::printf("{\"event\":\"native_community_round_staged\",\"reference\":\"%s\",\"boards\":%zu,\"durable\":true,\"host_thread_id\":%lu}\n",id.c_str(),work->progress.boards.size(),GetCurrentThreadId());
+        std::printf("{\"event\":\"native_community_round_staged\",\"reference\":\"%s\",\"boards\":%zu,\"durable\":true,\"host_thread_id\":%u}\n",id.c_str(),work->progress.boards.size(),kt::diagnostics::HostThreadId());
         if (!online) impl_->Finish(impl_->states.back(),Error::Network);
     } catch (const RoundInputFailure&) { work->Reject(Error::Protocol); }
     catch (...) { work->Reject(Error::Storage); throw; }

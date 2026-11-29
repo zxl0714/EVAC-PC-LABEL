@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cinttypes>
 #include <cstdio>
 #include <cstring>
 #include <limits>
@@ -42,7 +43,7 @@ void* AllocateBlock(Arena& arena, std::uint64_t alignment, std::uint64_t size) {
     if (alignment > static_cast<std::uint64_t>((std::numeric_limits<std::int64_t>::max)())) { SetNativeErrno(12); return nullptr; }
     alignment = alignment <= 32 ? 32 : std::bit_ceil(alignment);
     if (size > (std::numeric_limits<std::uint64_t>::max)() - 15) { SetNativeErrno(12); return nullptr; }
-    size = Align((std::max)(size, 1ull), 16);
+    size = Align(std::max(size, std::uint64_t{1}), 16);
     for (auto iterator = arena.blocks.begin(); iterator != arena.blocks.end(); ++iterator) {
         if (!iterator->second.free || iterator->first > (std::numeric_limits<std::uintptr_t>::max)() - (alignment - 1)) { continue; }
         const auto address = Align(iterator->first, alignment);
@@ -122,7 +123,7 @@ void* KT_SYSV Create(const char* name, void* base, std::uint64_t size, int flags
         const auto handle = state.next++;
         try { state.values.try_emplace(handle, reinterpret_cast<std::uintptr_t>(base), size, physical); }
         catch (...) { ReleaseNativeMemoryRange(base); throw; }
-        std::printf("{\"event\":\"native_mspace_create\",\"handle\":\"0x%llx\",\"base\":\"0x%llx\",\"size\":%llu}\n", handle, reinterpret_cast<std::uintptr_t>(base), size);
+        std::printf("{\"event\":\"native_mspace_create\",\"handle\":\"0x%" PRIxPTR "\",\"base\":\"0x%" PRIxPTR "\",\"size\":%" PRIu64 "}\n", handle, reinterpret_cast<std::uintptr_t>(base), size);
         TraceNativeApi("sceLibcMspaceCreate", size, caller);
         return reinterpret_cast<void*>(handle);
     });
@@ -149,7 +150,7 @@ void* KT_SYSV Memalign(void* handle, std::uint64_t alignment, std::uint64_t size
         static std::uint64_t calls{};
         ++calls;
         if (calls <= 32 || !pointer || calls % 1024 == 0) {
-            std::printf("{\"event\":\"native_mspace_allocate\",\"size\":%llu,\"alignment\":%llu,\"pointer\":\"0x%llx\",\"call\":%llu}\n", size, alignment, reinterpret_cast<std::uintptr_t>(pointer), calls);
+            std::printf("{\"event\":\"native_mspace_allocate\",\"size\":%" PRIu64 ",\"alignment\":%" PRIu64 ",\"pointer\":\"0x%" PRIxPTR "\",\"call\":%" PRIu64 "}\n", size, alignment, reinterpret_cast<std::uintptr_t>(pointer), calls);
         }
         return pointer;
     });
@@ -175,7 +176,7 @@ std::uint64_t ResolveMspaceImport(std::string_view identifier) {
 }
 
 bool MspaceSelfTest() {
-    // Exercise the allocator separately from Windows backing, with a local
+    // Exercise the allocator separately from the host backing, with a local
     // authored arena. The SysV fixture also covers shared-section integration.
     alignas(4096) unsigned char storage[16384]{};
     Arena arena(reinterpret_cast<std::uintptr_t>(storage), sizeof(storage), 0);

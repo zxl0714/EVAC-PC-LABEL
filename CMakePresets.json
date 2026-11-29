@@ -2,6 +2,21 @@
   "version": 6,
   "configurePresets": [
     {
+      "name": "linux",
+      "displayName": "EVAC PC LABEL (Linux x86-64)",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/linux",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "linux-collection",
+      "inherits": "linux",
+      "displayName": "Build the native Linux game package",
+      "binaryDir": "${sourceDir}/out/linux-collection",
+      "cacheVariables": { "EVAC_COLLECTION_BUILD": "ON" }
+    },
+    {
       "name": "windows",
       "displayName": "EVAC PC LABEL (Windows x64)",
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
@@ -15,11 +30,18 @@
     }
   ],
   "buildPresets": [
+    { "name": "linux", "configurePreset": "linux" },
+    { "name": "package-linux", "configurePreset": "linux-collection", "targets": ["package-linux"] },
     { "name": "windows", "configurePreset": "windows", "targets": ["launcher"], "jobs": 2 },
     { "name": "windows-full", "configurePreset": "windows", "targets": ["collection"], "jobs": 2 },
     { "name": "package-public", "configurePreset": "windows", "targets": ["package-public"] }
   ],
   "testPresets": [
+    {
+      "name": "linux", "configurePreset": "linux",
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
+    },
     {
       "name": "windows", "configurePreset": "windows",
       "output": { "outputOnFailure": true },
@@ -27,6 +49,10 @@
     }
   ],
   "workflowPresets": [
+    { "name": "linux-public", "steps": [
+      { "type": "configure", "name": "linux-collection" },
+      { "type": "build", "name": "package-linux" }
+    ] },
     { "name": "windows-public", "steps": [
       { "type": "configure", "name": "windows" }, { "type": "build", "name": "windows-full" },
       { "type": "build", "name": "package-public" }

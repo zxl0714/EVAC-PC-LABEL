@@ -3,7 +3,12 @@
 #include "native_profile.h"
 #include "memory/write_tracker.h"
 
-#include <windows.h>
+#include "memory/host_pages.h"
+#ifndef _WIN32
+#include <cerrno>
+#include <unistd.h>
+#endif
+#include <cinttypes>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -20,6 +25,7 @@
 #define KT_SYSV __attribute__((sysv_abi))
 
 namespace {
+namespace host = kt::memory::host;
 constexpr std::uint64_t kPage = 0x4000;
 constexpr std::uint64_t kGranularity = 0x10000;
 constexpr std::uint64_t kHostPage = 0x1000;
@@ -48,10 +54,10 @@ bool PageRange(std::uint64_t start, std::uint64_t size) {
 bool MapAlignment(std::uint64_t alignment) {
     return !alignment || (std::has_single_bit(alignment) && alignment >= kPage && alignment <= 0x80000000ull);
 }
-DWORD CpuProtection(int protection) {
+unsigned CpuProtection(int protection) {
     // On x86, writable pages are also readable. GPU flags stay in the mapping
     // record; they are not Windows PAGE_* flags or GPU cache-coherency support.
-    return (protection & 2) ? PAGE_READWRITE : ((protection & 1) ? PAGE_READONLY : PAGE_NOACCESS);
+    return (protection & 2) ? host::ReadWrite : ((protection & 1) ? host::ReadOnly : host::NoAccess);
 }
 
 kt::memory::WriteTracker& WriteTracker() { static kt::memory::WriteTracker tracker; return tracker; }
@@ -60,14 +66,46 @@ struct Allocation {
     std::uint64_t size{};
     std::uint64_t identity{};
     int type{};
+#ifdef _WIN32
     HANDLE section{};
+#else
+    int section{-1};
+#endif
     void* backing{};
     struct Guard { unsigned read{}, write{}, host_writes{}; };
     std::map<std::uint64_t, Guard> guards;
     Allocation() = default;
     Allocation(const Allocation&) = delete;
     Allocation& operator=(const Allocation&) = delete;
-    ~Allocation() { if (backing) { UnmapViewOfFile(backing); } if (section) { CloseHandle(section); } }
+    bool Create(std::uint64_t backing_size) {
+#ifdef _WIN32
+        section = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | SEC_RESERVE,
+            static_cast<DWORD>(backing_size >> 32), static_cast<DWORD>(backing_size), nullptr);
+        return section != nullptr;
+#else
+        section = memfd_create("evac-ps4-direct", MFD_CLOEXEC);
+        return section >= 0 && ftruncate(section, static_cast<off_t>(backing_size)) == 0;
+#endif
+    }
+    void EnsureBacking() {
+        if (backing) return;
+#ifdef _WIN32
+        backing = MapViewOfFile(section, FILE_MAP_ALL_ACCESS, 0, 0, 0);
+#else
+        backing = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, section, 0);
+        if (backing == MAP_FAILED) backing = nullptr;
+#endif
+        if (!backing) throw std::runtime_error("Cannot map native GPU section backing");
+    }
+    ~Allocation() {
+#ifdef _WIN32
+        if (backing) UnmapViewOfFile(backing);
+        if (section) CloseHandle(section);
+#else
+        if (backing) munmap(backing, size);
+        if (section >= 0) close(section);
+#endif
+    }
 };
 struct Mapping {
     std::uint64_t size, physical, allocation;
@@ -84,15 +122,20 @@ class DirectMemory {
 public:
     DirectMemory() {
         (void)WriteTracker(); // Construct first; it must outlive global memory.
+#ifdef _WIN32
         const auto kernel = GetModuleHandleW(L"kernelbase.dll");
         allocate_ = reinterpret_cast<AllocateFunction>(GetProcAddress(kernel, "VirtualAlloc2"));
         map_ = reinterpret_cast<MapFunction>(GetProcAddress(kernel, "MapViewOfFile3"));
         unmap_ = reinterpret_cast<UnmapFunction>(GetProcAddress(kernel, "UnmapViewOfFile2"));
         if (!allocate_ || !map_ || !unmap_) { throw std::runtime_error("Windows placeholder mapping APIs unavailable"); }
+#endif
     }
     ~DirectMemory() {
-        for (const auto& [address, mapping] : maps_) { WriteTracker().RemoveView(mapping.watched); UnmapViewOfFile(reinterpret_cast<void*>(address)); }
-        for (const auto& [address, bytes] : free_placeholders_) { (void)bytes; VirtualFree(reinterpret_cast<void*>(address), 0, MEM_RELEASE); }
+        for (const auto& [address, mapping] : maps_) {
+            WriteTracker().RemoveView(mapping.watched);
+            DiscardView(reinterpret_cast<void*>(address), mapping.size);
+        }
+        for (const auto& [address, bytes] : free_placeholders_) DiscardReservation(reinterpret_cast<void*>(address), bytes);
     }
 
     int Allocate(std::int64_t start, std::int64_t end, std::uint64_t size,
@@ -119,7 +162,7 @@ public:
                 cursor = RoundUp((std::max)(cursor, physical + allocation.size), alignment);
             }
             if (cursor < limit) { largest = (std::max)(largest, limit - cursor); }
-            std::printf("{\"event\":\"direct_memory_capacity_failure\",\"requested_bytes\":%llu,\"capacity_bytes\":%llu,\"allocated_bytes\":%llu,\"largest_aligned_free_bytes\":%llu,\"range_start\":%lld,\"range_end\":%lld,\"alignment\":%llu}\n",
+            std::printf("{\"event\":\"direct_memory_capacity_failure\",\"requested_bytes\":%" PRIu64 ",\"capacity_bytes\":%" PRIu64 ",\"allocated_bytes\":%" PRIu64 ",\"largest_aligned_free_bytes\":%" PRIu64 ",\"range_start\":%" PRId64 ",\"range_end\":%" PRId64 ",\"alignment\":%" PRIu64 "}\n",
                 size, kCapacity, allocated, largest, start, end, alignment);
             return kAgain;
         }
@@ -127,15 +170,13 @@ public:
         if (!inserted) { return kAgain; }
         auto& allocation = iterator->second;
         const auto backing_size = RoundUp(size, kGranularity);
-        allocation.section = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | SEC_RESERVE,
-            static_cast<DWORD>(backing_size >> 32), static_cast<DWORD>(backing_size), nullptr);
-        if (!allocation.section) { HostError("create_section"); allocations_.erase(iterator); return kNoMemory; }
+        if (!allocation.Create(backing_size)) { HostError("create_section"); allocations_.erase(iterator); return kNoMemory; }
         allocation.size = size;
         allocation.identity = next_allocation_identity.fetch_add(1);
         if (!allocation.identity) { throw std::runtime_error("Direct-memory allocation identity exhausted"); }
         allocation.type = type;
         *output = static_cast<std::int64_t>(candidate);
-        std::printf("{\"event\":\"direct_memory_allocate\",\"physical\":\"0x%llx\",\"size\":%llu,\"alignment\":%llu,\"type\":%d}\n", candidate, size, alignment, type);
+        std::printf("{\"event\":\"direct_memory_allocate\",\"physical\":\"0x%" PRIx64 "\",\"size\":%" PRIu64 ",\"alignment\":%" PRIu64 ",\"type\":%d}\n", candidate, size, alignment, type);
         return 0;
     }
 
@@ -177,31 +218,20 @@ public:
         const auto base = reinterpret_cast<std::uintptr_t>(placeholder);
         // Allocate bookkeeping before acquiring the mapped-view resource.
         try { maps_.emplace(base, Mapping{size, static_cast<std::uint64_t>(physical), allocation->first, protection}); }
-        catch (...) { VirtualFree(placeholder, 0, MEM_RELEASE); throw; }
-        void* view = map_(allocation->second.section, GetCurrentProcess(), placeholder, offset,
-                         static_cast<SIZE_T>(size), MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE, nullptr, 0);
-        if (!view) {
-            HostError("replace_placeholder"); VirtualFree(placeholder, 0, MEM_RELEASE); maps_.erase(base); return kNoMemory;
-        }
-        if (!VirtualAlloc(view, static_cast<SIZE_T>(size), MEM_COMMIT, PAGE_READWRITE)) {
-            HostError("commit_view"); UnmapViewOfFile(view); maps_.erase(base); return kNoMemory;
-        }
-        DWORD previous{};
-        if (CpuProtection(protection) != PAGE_READWRITE &&
-            !VirtualProtect(view, static_cast<SIZE_T>(size), CpuProtection(protection), &previous)) {
-            HostError("protect_view"); UnmapViewOfFile(view); maps_.erase(base); return kNoMemory;
-        }
+        catch (...) { DiscardReservation(placeholder, size); throw; }
+        void* view = MapSection(allocation->second, placeholder, offset, size, CpuProtection(protection));
+        if (!view) { maps_.erase(base); return kNoMemory; }
         try {
             maps_.at(base).watched = WriteTracker().AddView(view, size, static_cast<std::uint64_t>(physical), allocation->second.identity, CpuProtection(protection));
             if (gpu_observer_) { ApplyGuardsLocked(allocation->first, static_cast<std::uint64_t>(physical), size); }
         }
-        catch (...) { UnmapViewOfFile(view); maps_.erase(base); throw; }
+        catch (...) { DiscardView(view, size); maps_.erase(base); throw; }
         const auto observer = gpu_observer_;
         const auto mapped = InfoLocked(base, maps_.at(base));
         lock.unlock();
         if (observer) { observer->Mapped(mapped); }
         *address = view;
-        std::printf("{\"event\":\"direct_memory_map\",\"address\":\"0x%llx\",\"physical\":\"0x%llx\",\"size\":%llu,\"alignment\":%llu,\"protection\":%d,\"flags\":%d}\n", base, static_cast<std::uint64_t>(physical), size, alignment, protection, flags);
+        std::printf("{\"event\":\"direct_memory_map\",\"address\":\"0x%" PRIx64 "\",\"physical\":\"0x%" PRIx64 "\",\"size\":%" PRIu64 ",\"alignment\":%" PRIu64 ",\"protection\":%d,\"flags\":%d}\n", base, static_cast<std::uint64_t>(physical), size, alignment, protection, flags);
         return 0;
     }
 
@@ -227,7 +257,7 @@ public:
         if (observer) { observer->BeforeChange(std::span{&old, 1}); }
         lock.lock();
         WriteTracker().RemoveView(iterator->second.watched);
-        if (!unmap_(GetCurrentProcess(), address, MEM_PRESERVE_PLACEHOLDER)) {
+        if (!RetireView(address, size)) {
             iterator->second.watched = WriteTracker().AddView(address, size, iterator->second.physical,
                 allocations_.at(iterator->second.allocation).identity, CpuProtection(iterator->second.protection));
             HostError("unmap_view"); lock.unlock();
@@ -270,7 +300,7 @@ public:
         for (auto view = maps_.begin(); view != maps_.end();) {
             if (view->second.allocation == physical) {
                 WriteTracker().RemoveView(view->second.watched);
-                if (!unmap_(GetCurrentProcess(), reinterpret_cast<void*>(view->first), MEM_PRESERVE_PLACEHOLDER)) {
+                if (!RetireView(reinterpret_cast<void*>(view->first), view->second.size)) {
                     view->second.watched = WriteTracker().AddView(reinterpret_cast<void*>(view->first), view->second.size,
                         view->second.physical, iterator->second.identity, CpuProtection(view->second.protection));
                     HostError("release_view");
@@ -309,10 +339,9 @@ public:
         const auto observer = gpu_observer_;
         const auto old = InfoLocked(base, iterator->second);
         if (observer) { lock.unlock(); observer->BeforeChange(std::span{&old, 1}); lock.lock(); }
-        DWORD previous{};
         const bool protected_now = observer ? true : iterator->second.watched
             ? WriteTracker().ProtectView(iterator->second.watched, CpuProtection(protection))
-            : VirtualProtect(address, static_cast<SIZE_T>(size), CpuProtection(protection), &previous) != 0;
+            : host::Protect(address, size, CpuProtection(protection));
         if (!protected_now) { HostError("protect_view"); return kInvalid; }
         iterator->second.protection = protection;
         if (observer) {
@@ -474,10 +503,7 @@ public:
                 if (offset < mapping.size && bytes <= mapping.size - offset) {
                     if (!(mapping.protection & (write ? 0x20 : 0x10))) { return false; }
                     auto& allocation = allocations_.at(mapping.allocation);
-                    if (!allocation.backing) {
-                        allocation.backing = MapViewOfFile(allocation.section, FILE_MAP_ALL_ACCESS, 0, 0, 0);
-                        if (!allocation.backing) { throw std::runtime_error("Cannot map native GPU section backing"); }
-                    }
+                    allocation.EnsureBacking();
                     auto* backing = static_cast<unsigned char*>(allocation.backing) + mapping.physical - mapping.allocation + offset;
                     if (write) { std::memcpy(backing, data, static_cast<std::size_t>(bytes)); }
                     else { std::memcpy(data, backing, static_cast<std::size_t>(bytes)); }
@@ -500,10 +526,7 @@ public:
             if (!(mapping.protection & (write ? 0x20 : 0x10))) { return false; }
             const auto count = (std::min)(end - cursor, mapping.size - (cursor - it->first));
             auto& allocation = allocations_.at(mapping.allocation);
-            if (!allocation.backing) {
-                allocation.backing = MapViewOfFile(allocation.section, FILE_MAP_ALL_ACCESS, 0, 0, 0);
-                if (!allocation.backing) { throw std::runtime_error("Cannot map native GPU section backing"); }
-            }
+            allocation.EnsureBacking();
             parts.push_back({&allocation, mapping.physical - mapping.allocation + cursor - it->first, count});
             cursor += count;
         }
@@ -623,12 +646,14 @@ public:
     }
 
 private:
+#ifdef _WIN32
     using AllocateFunction = PVOID(WINAPI*)(HANDLE, PVOID, SIZE_T, ULONG, ULONG, MEM_EXTENDED_PARAMETER*, ULONG);
     using MapFunction = PVOID(WINAPI*)(HANDLE, HANDLE, PVOID, ULONG64, SIZE_T, ULONG, ULONG, MEM_EXTENDED_PARAMETER*, ULONG);
     using UnmapFunction = BOOL(WINAPI*)(HANDLE, PVOID, ULONG);
     AllocateFunction allocate_{};
     MapFunction map_{};
     UnmapFunction unmap_{};
+#endif
     std::mutex mutex_;
     std::mutex lifecycle_;
     std::condition_variable host_writes_done_;
@@ -640,8 +665,52 @@ private:
     // adjacent view does not need to reserve an overlapping 64-KiB envelope.
     std::map<std::uintptr_t, std::uint64_t> free_placeholders_;
 
+    static void DiscardReservation(void* address, [[maybe_unused]] std::uint64_t bytes) {
+#ifdef _WIN32
+        VirtualFree(address, 0, MEM_RELEASE);
+#else
+        munmap(address, bytes);
+#endif
+    }
+    static void DiscardView(void* address, [[maybe_unused]] std::uint64_t bytes) {
+#ifdef _WIN32
+        UnmapViewOfFile(address);
+#else
+        munmap(address, bytes);
+#endif
+    }
+    bool RetireView(void* address, [[maybe_unused]] std::uint64_t bytes) {
+#ifdef _WIN32
+        return unmap_(GetCurrentProcess(), address, MEM_PRESERVE_PLACEHOLDER) != 0;
+#else
+        // Replace only the exact view owned by this allocator under its lifecycle lock.
+        return mmap(address, bytes, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != MAP_FAILED;
+#endif
+    }
+    void* MapSection(Allocation& allocation, void* placeholder, std::uint64_t offset,
+                     std::uint64_t bytes, unsigned protection) {
+#ifdef _WIN32
+        void* view = map_(allocation.section, GetCurrentProcess(), placeholder, offset, bytes,
+                          MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE, nullptr, 0);
+        if (!view) {
+            HostError("replace_placeholder"); DiscardReservation(placeholder, bytes); return nullptr;
+        }
+        if (!VirtualAlloc(view, bytes, MEM_COMMIT, PAGE_READWRITE) ||
+            (protection != host::ReadWrite && !host::Protect(view, bytes, protection))) {
+            HostError("commit_view"); DiscardView(view, bytes); return nullptr;
+        }
+        return view;
+#else
+        void* view = mmap(placeholder, bytes, protection, MAP_SHARED | MAP_FIXED, allocation.section, offset);
+        if (view == MAP_FAILED) {
+            HostError("map_section"); DiscardReservation(placeholder, bytes); return nullptr;
+        }
+        return view;
+#endif
+    }
     void TrimFreePlaceholdersLocked() {
         for (auto it = free_placeholders_.begin(); it != free_placeholders_.end();) {
+#ifdef _WIN32
             const auto begin = it->first & ~(kGranularity - 1);
             const auto end = RoundUp(it->first + it->second, kGranularity);
             bool needed{};
@@ -650,6 +719,9 @@ private:
             }
             if (needed) { ++it; continue; }
             if (!VirtualFree(reinterpret_cast<void*>(it->first), 0, MEM_RELEASE)) { throw std::runtime_error("Cannot retire native free placeholder"); }
+#else
+            if (munmap(reinterpret_cast<void*>(it->first), it->second) < 0) throw std::runtime_error("Cannot retire native free placeholder");
+#endif
             it = free_placeholders_.erase(it);
         }
     }
@@ -667,11 +739,9 @@ private:
                 --it; if (!(it->second.protection & 2)) { return false; }
                 cursor += (std::min)(end - cursor, it->second.size - (cursor - it->first)); continue;
             }
-            MEMORY_BASIC_INFORMATION info{};
-            if (!VirtualQuery(reinterpret_cast<void*>(cursor), &info, sizeof(info)) || info.State != MEM_COMMIT || (info.Protect & PAGE_GUARD)) { return false; }
-            const auto rights = info.Protect & 0xff;
-            if (rights != PAGE_READWRITE && rights != PAGE_WRITECOPY && rights != PAGE_EXECUTE_READWRITE && rights != PAGE_EXECUTE_WRITECOPY) { return false; }
-            auto stop = (std::min)(end, reinterpret_cast<std::uintptr_t>(info.BaseAddress) + info.RegionSize);
+            host::Region region;
+            if (!host::Query(cursor, region) || !host::Contains(region, cursor) || !region.writable) return false;
+            auto stop = std::min(end, region.end);
             if (it != maps_.end()) { stop = (std::min)(stop, it->first); }
             if (stop <= cursor) { return false; } cursor = stop;
         }
@@ -683,11 +753,10 @@ private:
             if (mapping.allocation != key) { continue; }
             const auto begin = (std::max)(physical, mapping.physical);
             const auto end = (std::min)(physical + bytes, mapping.physical + mapping.size);
-            std::uint64_t run{}; DWORD last{};
+            std::uint64_t run{}; unsigned last{};
             const auto protect = [&](std::uint64_t stop) {
                 if (stop == run) { return; }
-                DWORD previous{};
-                if (!VirtualProtect(reinterpret_cast<void*>(base + run - mapping.physical), static_cast<SIZE_T>(stop - run), last, &previous)) {
+                if (!host::Protect(reinterpret_cast<void*>(base + run - mapping.physical), stop - run, last)) {
                     throw std::runtime_error("Cannot apply native GPU cache page guards");
                 }
             };
@@ -741,11 +810,34 @@ private:
     }
 
     static void HostError(const char* operation) {
+#ifdef _WIN32
         const auto error = GetLastError();
         std::printf("{\"event\":\"direct_memory_host_error\",\"operation\":\"%s\",\"win32_error\":%lu}\n", operation, error);
+#else
+        std::fprintf(stderr, "{\"event\":\"direct_memory_host_error\",\"operation\":\"%s\",\"errno\":%d}\n", operation, errno);
+#endif
     }
 
     void* Reserve(std::uintptr_t requested, std::uint64_t size, std::uint64_t alignment) {
+#ifndef _WIN32
+        auto reserve_at = [size](std::uintptr_t at) -> void* {
+            auto* desired = reinterpret_cast<void*>(at);
+            void* actual = mmap(desired, size, PROT_NONE, MAP_ANONYMOUS | MAP_PRIVATE | MAP_FIXED_NOREPLACE, -1, 0);
+            if (actual == MAP_FAILED) return nullptr;
+            if (actual != desired) { munmap(actual, size); errno = EEXIST; return nullptr; }
+            return actual;
+        };
+        if (requested) return reserve_at(requested);
+        for (auto cursor = RoundUp(kLowest, alignment); cursor < kLimit && size <= kLimit - cursor;) {
+            if (void* view = reserve_at(cursor)) return view;
+            if (errno != EEXIST) return nullptr;
+            host::Region next;
+            if (!host::Query(cursor, next)) return nullptr;
+            cursor = RoundUp(std::max(cursor + alignment, next.end), alignment);
+        }
+        errno = ENOMEM;
+        return nullptr;
+#else
         for (auto it = free_placeholders_.begin(); it != free_placeholders_.end();) {
             auto next = std::next(it);
             if (next != free_placeholders_.end() && it->first + it->second == next->first) {
@@ -789,7 +881,9 @@ private:
         if (!reserved) { return nullptr; }
         const auto base = reinterpret_cast<std::uintptr_t>(reserved);
         return PartitionPlaceholder(base, extent, base + prefix, size);
+#endif
     }
+#ifdef _WIN32
     void* PartitionPlaceholder(std::uintptr_t base, std::uint64_t extent, std::uintptr_t requested, std::uint64_t size) {
         const auto prefix = requested - base;
         const auto tail = extent - prefix - size;
@@ -812,6 +906,7 @@ private:
         }
         return reinterpret_cast<void*>(requested);
     }
+#endif
 };
 
 DirectMemory& Memory() { static DirectMemory memory; return memory; }
@@ -823,7 +918,11 @@ int Api(const char* name, const void* caller, Function operation) {
     catch (const std::bad_alloc&) { result = kNoMemory; }
     catch (const std::exception& error) {
         std::fprintf(stderr, "Native direct memory error: %s\n", error.what());
+#ifdef _WIN32
         UnsupportedApi("native_direct_memory_host", GetLastError(), caller);
+#else
+        UnsupportedApi("native_direct_memory_host", errno, caller);
+#endif
     }
     if (result == kUnsupported) { UnsupportedApi(name, static_cast<unsigned>(result), caller); }
     if (result) { std::printf("{\"event\":\"direct_memory_error\",\"name\":\"%s\",\"result\":\"0x%08x\"}\n", name, static_cast<unsigned>(result)); }
@@ -848,7 +947,7 @@ int KT_SYSV MapNamed(void** address, std::uint64_t size, int protection, int fla
     const auto caller = __builtin_return_address(0);
     return Api("sceKernelMapNamedDirectMemory", caller, [&] {
         if (!name) { return kInvalid; }
-        if (strnlen_s(name, 32) == 32) { return kNameTooLong; }
+        if (!std::memchr(name, 0, 32)) { return kNameTooLong; }
         return Memory().Map(address, size, protection, flags, physical, alignment);
     });
 }
@@ -944,9 +1043,24 @@ bool MemorySelfTest() {
     void* fixed = first;
     check("no_overwrite_and_explicit_partial_operations", memory.Map(&fixed, kPage, 3, kFixed | kNoOverwrite, physical, 0) == kExists &&
         memory.Unmap(first, kPage) == kUnsupported && memory.Release(physical, kPage) == kUnsupported && bytes[kPage] == 0x5a);
-    MEMORY_BASIC_INFORMATION info{};
-    check("cpu_read_only_and_no_access_permissions", memory.Protect(alias, kPage, 0x31) == 0 && VirtualQuery(alias, &info, sizeof(info)) && info.Protect == PAGE_READONLY &&
-        memory.Protect(alias, kPage, 0x30) == 0 && VirtualQuery(alias, &info, sizeof(info)) && info.Protect == PAGE_NOACCESS && memory.Protect(alias, kPage, 0x33) == 0);
+    const auto has_rights = [](void* pointer, unsigned rights) {
+        kt::memory::host::Region region{};
+        const auto address = reinterpret_cast<std::uintptr_t>(pointer);
+        return kt::memory::host::Query(address, region) && kt::memory::host::Contains(region, address) &&
+               region.shared && region.protection == rights;
+    };
+    const auto unmapped = [](void* pointer) {
+#ifdef _WIN32
+        MEMORY_BASIC_INFORMATION info{};
+        return VirtualQuery(pointer, &info, sizeof(info)) && info.State == MEM_FREE;
+#else
+        kt::memory::host::Region next{};
+        const auto address = reinterpret_cast<std::uintptr_t>(pointer);
+        return kt::memory::host::Query(address, next) && !kt::memory::host::Contains(next, address);
+#endif
+    };
+    check("cpu_read_only_and_no_access_permissions", memory.Protect(alias, kPage, 0x31) == 0 && has_rights(alias, kt::memory::host::ReadOnly) &&
+        memory.Protect(alias, kPage, 0x30) == 0 && has_rights(alias, kt::memory::host::NoAccess) && memory.Protect(alias, kPage, 0x33) == 0);
     check("unmap_keeps_backing_and_other_alias", memory.Unmap(alias, kPage) == 0 && bytes[kPage + 1] == 0x9b);
     std::uint64_t retained_physical{};
     const bool retained = memory.Retain(first, 4 * kPage, &retained_physical, 0x30);
@@ -977,7 +1091,7 @@ bool MemorySelfTest() {
     check("unmapping_joined_views_preserves_neighbor_views", memory.Unmap(joined, 2 * kPage) == 0 &&
         static_cast<volatile unsigned char*>(adjacent[0])[0] == bytes[0] && static_cast<volatile unsigned char*>(adjacent[3])[0] == bytes[3 * kPage]);
     check("last_neighbor_unmap_retires_all_placeholder_fragments", memory.Unmap(adjacent[0], kPage) == 0 &&
-        memory.Unmap(adjacent[3], kPage) == 0 && VirtualQuery(reinterpret_cast<void*>(adjacent_base), &info, sizeof(info)) && info.State == MEM_FREE);
+        memory.Unmap(adjacent[3], kPage) == 0 && unmapped(reinterpret_cast<void*>(adjacent_base)));
     auto watch = memory.Track(reinterpret_cast<void*>(base + kPage + 129), 128);
     NativeMemoryRangeInfo invalid_info{1, 2, 3, 4, 5, 6, 7, 8};
     const auto preserved_info = invalid_info;
@@ -997,13 +1111,13 @@ bool MemorySelfTest() {
         primary_info.physical == alias_info.physical && alias_info.mapping_bytes == kPage && alias_info.logical_protection == 3);
     check("gpu_range_metadata_preserves_logical_rights_and_permission_pins", primary_held && alias_held &&
         primary_info.logical_protection == 0x33 && primary_info.retained_protection == 0x11 &&
-        VirtualQuery(primary_address, &info, sizeof(info)) && info.Protect == PAGE_READONLY &&
+        has_rights(primary_address, kt::memory::host::ReadOnly) &&
         memory.Protect(first, 4 * kPage, 3) == kUnsupported && memory.Unmap(first, 4 * kPage) == kUnsupported &&
         memory.Release(physical, 4 * kPage) == kUnsupported);
     if (primary_held) { memory.Drop(primary_address, 0x11); }
     if (alias_held) { memory.Drop(alias_address, 1); }
     check("direct_memory_tracking_covers_full_and_partial_aliases", watch.Unchanged() &&
-        VirtualQuery(fixed, &info, sizeof(info)) && info.Protect == PAGE_READONLY &&
+        has_rights(fixed, kt::memory::host::ReadOnly) &&
         !memory.Track(nullptr, 16) && !memory.Track(first, 5 * kPage));
     static_cast<volatile unsigned char*>(fixed)[129] = 0xa6;
     check("direct_memory_alias_writes_invalidate_real_backing_proofs", !watch.Unchanged() && bytes[kPage + 129] == 0xa6);
@@ -1016,14 +1130,14 @@ bool MemorySelfTest() {
     const auto ro_watch = memory.Track(fixed, 16);
     const bool none = memory.Protect(fixed, kPage, 0x30) == 0;
     check("guest_protection_changes_invalidate_and_noaccess_cannot_be_tracked", ro && none && !watch.Unchanged() &&
-        !ro_watch.Unchanged() && !memory.Track(fixed, 16) && VirtualQuery(fixed, &info, sizeof(info)) && info.Protect == PAGE_NOACCESS);
+        !ro_watch.Unchanged() && !memory.Track(fixed, 16) && has_rights(fixed, kt::memory::host::NoAccess));
     const bool rw = memory.Protect(fixed, kPage, 0x33) == 0;
     watch = memory.Track(reinterpret_cast<void*>(base + kPage + 129), 128);
     static_cast<volatile unsigned char*>(fixed)[129] = 0x6a;
     check("restored_writable_alias_is_rearmed_and_observed", rw && !watch.Unchanged() && bytes[kPage + 129] == 0x6a);
     watch = memory.Track(reinterpret_cast<void*>(base + kPage + 129), 128);
     check("host_write_validation_uses_logical_permissions_of_guarded_direct_memory", watch.Unchanged() &&
-        NativeMemoryWritable(fixed, kPage) && VirtualQuery(fixed, &info, sizeof(info)) && info.Protect == PAGE_READONLY);
+        NativeMemoryWritable(fixed, kPage) && has_rights(fixed, kt::memory::host::ReadOnly));
     auto host_write = memory.BeginHostWrite(static_cast<unsigned char*>(fixed) + 129, 8);
     check("host_write_pins_direct_mapping_lifetime_and_required_write_permission", host_write &&
         memory.Unmap(fixed, kPage) == kUnsupported && memory.Release(physical, 4 * kPage) == kUnsupported &&
@@ -1050,15 +1164,27 @@ bool MemorySelfTest() {
     check("unmap_and_new_alias_registration_invalidate_old_tracking_generation", watched_unmap && watched_remap &&
         !watch.Unchanged() && memory.Track(fixed, 16).Unchanged() && static_cast<volatile unsigned char*>(fixed)[129] == 0x6a);
     // Host-owned memory is not eligible for replacement, even for MAP_FIXED.
+#ifdef _WIN32
     auto* owned = VirtualAlloc(reinterpret_cast<void*>(kLowest + 0x200100000ull), kGranularity, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#else
+    auto* owned = mmap(reinterpret_cast<void*>(kLowest + 0x200100000ull), kGranularity,
+                       PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    if (owned == MAP_FAILED) owned = nullptr;
+#endif
     if (owned) { static_cast<volatile unsigned char*>(owned)[0] = 0xa7; }
     void* collision = owned;
     const auto collision_result = memory.Map(&collision, kPage, 3, kFixed, physical, 0);
     check("host_allocation_never_replaced", owned && collision_result == kNoMemory && static_cast<volatile unsigned char*>(owned)[0] == 0xa7);
-    if (owned) { VirtualFree(owned, 0, MEM_RELEASE); }
+    if (owned) {
+#ifdef _WIN32
+        VirtualFree(owned, 0, MEM_RELEASE);
+#else
+        munmap(owned, kGranularity);
+#endif
+    }
     const auto before_release = memory.Track(first, 4096);
-    check("release_unmaps_every_alias", memory.Release(physical, 4 * kPage) == 0 && VirtualQuery(first, &info, sizeof(info)) && info.State == MEM_FREE &&
-        VirtualQuery(fixed, &info, sizeof(info)) && info.State == MEM_FREE);
+    check("release_unmaps_every_alias", memory.Release(physical, 4 * kPage) == 0 && unmapped(first) &&
+        unmapped(fixed));
     check("release_retires_all_cached_generation_proofs", !before_release.Unchanged() && !memory.Track(first, 4096));
     std::int64_t reused = -1;
     void* fresh{};

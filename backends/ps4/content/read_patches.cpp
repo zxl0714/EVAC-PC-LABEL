@@ -1,6 +1,11 @@
 #include "read_patches.h"
+#ifdef _WIN32
 #include <windows.h>
 #include <bcrypt.h>
+#else
+#include <glib.h>
+#include <memory>
+#endif
 #include <algorithm>
 #include <fstream>
 #include <limits>
@@ -91,14 +96,22 @@ ReadPatchSet ReadPatchSet::Load(const std::filesystem::path& path) {
     return result;
 }
 std::array<std::byte, 32> ReadPatchHash(std::span<const std::byte> bytes) {
-    struct Algorithm { BCRYPT_ALG_HANDLE value{}; ~Algorithm() { if (value) { BCryptCloseAlgorithmProvider(value, 0); } } } algorithm;
     std::array<std::byte, 32> result{};
+#ifdef _WIN32
+    struct Algorithm { BCRYPT_ALG_HANDLE value{}; ~Algorithm() { if (value) { BCryptCloseAlgorithmProvider(value, 0); } } } algorithm;
     if (bytes.size() > (std::numeric_limits<ULONG>::max)() ||
         BCryptOpenAlgorithmProvider(&algorithm.value, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0 ||
         BCryptHash(algorithm.value, nullptr, 0, reinterpret_cast<PUCHAR>(const_cast<std::byte*>(bytes.data())),
             static_cast<ULONG>(bytes.size()), reinterpret_cast<PUCHAR>(result.data()), static_cast<ULONG>(result.size())) < 0) {
         throw std::runtime_error("Cannot validate original read-overlay bytes");
     }
+#else
+    std::unique_ptr<GChecksum,decltype(&g_checksum_free)> hash(g_checksum_new(G_CHECKSUM_SHA256),g_checksum_free);
+    if (!hash) throw std::bad_alloc();
+    if (!bytes.empty()) g_checksum_update(hash.get(),reinterpret_cast<const guchar*>(bytes.data()),bytes.size());
+    gsize size=result.size();
+    g_checksum_get_digest(hash.get(),reinterpret_cast<guint8*>(result.data()),&size);
+#endif
     return result;
 }
 }

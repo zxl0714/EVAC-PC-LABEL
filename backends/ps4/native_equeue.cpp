@@ -3,7 +3,6 @@
 #include "native_host_timing.h"
 #include "native_time.h"
 
-#include <windows.h>
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -58,7 +57,7 @@ int KT_SYSV Create(std::uint64_t* output, const char* name) {
     const auto caller = __builtin_return_address(0);
     return Api(caller, [&] {
         if (!output || !name) { return kInvalid; }
-        if (strnlen_s(name, 33) >= 32) { return Error(63); }
+        if (strnlen(name, 32) >= 32) { return Error(63); }
         auto queue = std::make_shared<Queue>();
         auto& registry = Queues();
         std::lock_guard lock(registry.mutex);
@@ -165,7 +164,7 @@ bool EmitNativeVideoEvent(std::uint64_t handle, std::uint64_t ident, std::uint64
     if (queue->closed || iterator == queue->video_events.end() || iterator->second.owner != owner) { return false; }
     auto& entry = iterator->second;
     const auto previous = entry.pending ? ((entry.event.data >> 12) & 15) : 0;
-    const auto count = (std::min)(15ull, previous + (std::min)(15ull, occurrences));
+    const auto count = std::min(std::uint64_t{15}, previous + std::min(std::uint64_t{15}, occurrences));
     entry.event.data = ((value & 0xffffffffffffull) << 16) | (count << 12) | (tsc & 0xfff);
     entry.pending = true;
     queue->changed.notify_all();
@@ -212,11 +211,11 @@ bool EqueueSelfTest() {
     int waited = 0;
     std::thread waiter([&] { NativeKernelEvent output{}; int available = -1; waited = Wait(handle, &output, 1, &available, nullptr); });
     bool waiting = false;
-    const auto deadline = GetTickCount64() + 1000;
-    while (GetTickCount64() < deadline) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    while (std::chrono::steady_clock::now() < deadline) {
         { std::lock_guard lock(queue->mutex); waiting = queue->waiters != 0; }
         if (waiting) { break; }
-        Sleep(0);
+        std::this_thread::yield();
     }
     const auto deleted = Delete(handle);
     waiter.join();

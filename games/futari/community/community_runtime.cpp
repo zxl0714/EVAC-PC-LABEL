@@ -4,12 +4,13 @@
 #include <rex/logging.h>
 #include <rex/filesystem.h>
 
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
+#include "common/community/replay_encoding.h"
+#ifdef _WIN32
 #include <Windows.h>
-#include <bcrypt.h>
-#include <wincrypt.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <fstream>
@@ -21,13 +22,14 @@ using namespace rex::system::xam;
 namespace {
 constexpr uint64_t kLocalNativeXuid=0xB13EBABEBABEBABEull;
 constexpr uint32_t kCancelled=995,kTimeout=1460,kInvalidData=13,kOffline=1231;
+constexpr uint32_t kErrorCancelled=1223,kDiskFull=112,kNotFound=1168;
 std::string EndpointIdentity(std::string endpoint) {
   while(!endpoint.empty() && endpoint.back()=='/')endpoint.pop_back();
   return endpoint;
 }
 std::string RandomReference() {
   unsigned char bytes[16];
-  if(BCryptGenRandom(nullptr,bytes,sizeof(bytes),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0) throw std::runtime_error("Random source unavailable");
+  cave::community::SecureRandomBytes(bytes);
   std::ostringstream out; out<<std::hex<<std::setfill('0'); for(auto byte:bytes)out<<std::setw(2)<<unsigned(byte); return out.str();
 }
 bool IsReference(const std::string& id) {return id.size()==32 && id.find_first_not_of("0123456789abcdef")==std::string::npos;}
@@ -41,45 +43,30 @@ std::string Encode(const std::string& value) {
 }
 void SaveJson(const std::filesystem::path& path,const nlohmann::json& data) {
   std::filesystem::create_directories(path.parent_path());
-  auto temporary=path; temporary+=L".tmp";
+  auto temporary=path; temporary+=".tmp";
   {std::ofstream file(temporary,std::ios::binary|std::ios::trunc);file.exceptions(std::ios::badbit|std::ios::failbit);file<<data.dump(2);file.flush();file.close();}
+#ifdef _WIN32
   if(!MoveFileExW(temporary.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) throw std::runtime_error("Community journal save failed");
+#else
+  auto sync=[](const std::filesystem::path& target,int flags) {
+    const int fd=open(target.c_str(),O_RDONLY|O_CLOEXEC|flags);
+    if(fd<0)throw std::runtime_error("Cannot open community journal for sync");
+    const bool failed=fsync(fd)!=0;
+    close(fd);
+    if(failed)throw std::runtime_error("Cannot sync community journal");
+  };
+  sync(temporary,0);
+  std::filesystem::rename(temporary,path);
+  sync(path.parent_path(),O_DIRECTORY);
+#endif
 }
 uint32_t ResultError(const FutariHttpResult& result) {
   if(result) return 0;
-  if(result.error==kCancelled || result.error==ERROR_CANCELLED) return kCancelled;
+  if(result.error==kCancelled || result.error==kErrorCancelled) return kCancelled;
   if(result.error) return result.error;
   return result.status ? kInvalidData : kOffline;
 }
-std::string Hash(std::span<const uint8_t> bytes) {
-  unsigned char digest[32]{};
-  if(BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,const_cast<PUCHAR>(bytes.data()),ULONG(bytes.size()),digest,32)<0)
-    throw std::runtime_error("Replay hash failed");
-  std::ostringstream out;out<<std::hex<<std::setfill('0');for(auto c:digest)out<<std::setw(2)<<unsigned(c);return out.str();
-}
-std::string Base64(std::span<const uint8_t> bytes) {
-  DWORD count=0;
-  constexpr DWORD flags=CRYPT_STRING_BASE64|CRYPT_STRING_NOCRLF;
-  if(!CryptBinaryToStringA(bytes.data(),DWORD(bytes.size()),flags,nullptr,&count))throw std::runtime_error("Replay encoding failed");
-  std::string out(count,'\0');
-  if(!CryptBinaryToStringA(bytes.data(),DWORD(bytes.size()),flags,out.data(),&count))throw std::runtime_error("Replay encoding failed");
-  // CryptBinaryToString excludes the terminator from the returned character count.
-  out.resize(count);while(!out.empty() && out.back()=='\0')out.pop_back();return out;
-}
-std::vector<uint8_t> Unbase64(const std::string& text) {
-  if(text.empty() || text.size()>(kFutariMaxReplayBytes+2)/3*4 || text.size()%4
-      || text.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=")!=std::string::npos)
-    throw std::runtime_error("Invalid replay encoding");
-  DWORD count=0;
-  if(!CryptStringToBinaryA(text.data(),DWORD(text.size()),CRYPT_STRING_BASE64|CRYPT_STRING_STRICT,nullptr,&count,nullptr,nullptr)
-      || !count || count>kFutariMaxReplayBytes)throw std::runtime_error("Invalid replay encoding");
-  std::vector<uint8_t> out(count);
-  if(!CryptStringToBinaryA(text.data(),DWORD(text.size()),CRYPT_STRING_BASE64|CRYPT_STRING_STRICT,out.data(),&count,nullptr,nullptr))
-    throw std::runtime_error("Invalid replay encoding");
-  out.resize(count);
-  if(Base64(out)!=text)throw std::runtime_error("Noncanonical replay encoding");
-  return out;
-}
+static_assert(kFutariMaxReplayBytes==cave::community::kReplayEncodingLimit);
 void LimitOutbox(const std::filesystem::path& directory,size_t limit) {
   std::filesystem::create_directories(directory);
   size_t count=0;for(const auto& entry:std::filesystem::directory_iterator(directory))if(entry.is_regular_file())++count;
@@ -304,7 +291,7 @@ uint32_t FutariCommunity::WriteNow(const std::vector<CommunityWrite>& views,Cloc
   auto directory=user_data_/"community"/"outbox";
   std::filesystem::create_directories(directory);
   size_t count=0;for(const auto& entry:std::filesystem::directory_iterator(directory))if(entry.is_regular_file())++count;
-  if(count>=128)return ERROR_DISK_FULL;
+  if(count>=128)return kDiskFull;
   auto path=directory/(RandomReference()+".json");
   SaveJson(path,batch);
   for(const auto& view:views)staged_replays_.erase(view.view);
@@ -380,7 +367,7 @@ CommunityReplayResult FutariCommunity::ReplayNow(const CommunityReplay& request,
     const auto& payload=request.record;
     nlohmann::json body={{"protocol",1},
       {"nickname",nickname_},{"format","futari-xstorage-v1"},{"build",build_},
-      {"mode",mode},{"sha256",Hash(payload)},{"payload",Base64(payload)},{"origin",JournalOrigin()}};
+      {"mode",mode},{"sha256",cave::community::ReplaySha256(payload)},{"payload",cave::community::ReplayBase64(payload)},{"origin",JournalOrigin()}};
     if(found==accepted_scores_.end()) {
       // Futari uploads its replay BEFORE XSessionWriteStats. Durably stage it,
       // then bind this exact reference into the following native score journal.
@@ -402,7 +389,7 @@ CommunityReplayResult FutariCommunity::ReplayNow(const CommunityReplay& request,
   }
   if(!request.record.empty())return {kInvalidData,{}};
   auto found=replay_references_.find({request.view,request.xuid});
-  if(found==replay_references_.end() || found->second.replay.empty())return {ERROR_NOT_FOUND,{}};
+  if(found==replay_references_.end() || found->second.replay.empty())return {kNotFound,{}};
   const auto reference=found->second;
   auto reply=Http("/replays/"+reference.replay,nullptr,deadline);
   if(auto error=ResultError(reply))return {error,{}};
@@ -410,8 +397,8 @@ CommunityReplayResult FutariCommunity::ReplayNow(const CommunityReplay& request,
   if(body.at("protocol")!=1 || body.at("id")!=reference.replay
       || body.at("score_id")!=reference.score || body.at("build")!=reference.build
       || body.at("mode")!=mode || body.at("format")!="futari-xstorage-v1")return {kInvalidData,{}};
-  auto payload=Unbase64(body.at("payload").get<std::string>());
-  if(body.at("size")!=payload.size() || body.at("sha256")!=Hash(payload))return {kInvalidData,{}};
+  auto payload=cave::community::ReplayUnbase64(body.at("payload").get<std::string>());
+  if(body.at("size")!=payload.size() || body.at("sha256")!=cave::community::ReplaySha256(payload))return {kInvalidData,{}};
   FutariValidateStorageReplay(payload);
   if(payload.size()>request.capacity)return {kInvalidData,{}};
   auto record=std::move(payload);
@@ -419,7 +406,7 @@ CommunityReplayResult FutariCommunity::ReplayNow(const CommunityReplay& request,
   // transient leaderboard row tokens. Stored authors survive a cold/offline
   // restart, a changed local nickname and a different leaderboard read order.
   const auto& author=reference.nickname;
-  const auto digest=Hash(std::span(reinterpret_cast<const uint8_t*>(author.data()),author.size()));
+  const auto digest=cave::community::ReplaySha256(std::span(reinterpret_cast<const uint8_t*>(author.data()),author.size()));
   const auto author_xuid=0xC000000000000000ull|std::stoull(digest.substr(0,15),nullptr,16);
   FutariSetStorageReplayAuthor(record,author_xuid,FutariNativeNickname(author));
   REXLOG_INFO("Community replay verified: view={} bytes={}",request.view,record.size());

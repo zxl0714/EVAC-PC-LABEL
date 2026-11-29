@@ -11,7 +11,9 @@
 #include "common/ini.h"
 #include "common/settings.h"
 #include "common/verification_cache.h"
+#ifdef _WIN32
 #include <Windows.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -26,7 +28,7 @@ Inspection CheckData(const fs::path& root,const fs::path& data,std::string_view 
     // Preparation verifies inputs independently of the player-facing capability
     // gate. A prepared image is not proof that an unfinished title is playable.
     game.coming_soon=false;
-    const auto inspected=Inspect(game,root,data,CheckLevel::Full,&verification);
+    const auto inspected=InspectData(game,root,data,CheckLevel::Full,&verification);
     if (inspected.data_state!=DataState::Verified) throw std::runtime_error(std::string(id)+" data is not the complete supported version: "+
         (inspected.problems.empty()?inspected.reason:inspected.problems.front()));
     return inspected;
@@ -47,10 +49,15 @@ PreparedGame PreparePs4Game(const fs::path& requested_root,const fs::path& reque
     const auto inspected=CheckData(root,data,game,verification);
     const bool garegga_english=garegga && inspected.version=="01.00" && options.garegga_english_translation;
     const auto policy=PlanPs4Data(game,inspected.version,inspected.layout);
+#ifdef _WIN32
     std::array<wchar_t,32768> executable{};
     const auto length=GetModuleFileNameW(nullptr,executable.data(),static_cast<DWORD>(executable.size()));
     if (!length || length>=executable.size()) throw std::runtime_error("Cannot determine preparation program identity");
-    const fs::path producer(executable.data());const auto producer_hash=verification.Digest(producer);
+    const fs::path producer(executable.data());
+#else
+    const auto producer=fs::read_symlink("/proc/self/exe");
+#endif
+    const auto producer_hash=verification.Digest(producer);
     auto inputs=Json::array();
     const auto manifest=DataFiles(FindGame(game),inspected.variant);
     for (const auto& file:manifest) {

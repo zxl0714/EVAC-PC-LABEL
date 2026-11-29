@@ -22,6 +22,10 @@ struct HostSettings {
   std::filesystem::path log_directory;
   void *native_window = nullptr;
   bool presentation_support = false;
+#ifdef __linux__
+  bool wayland = false;
+  void (*set_cache_fault_handler)(bool (*)(void*, void*) noexcept) = nullptr;
+#endif
   bool vsync = true;
   bool reflex = false;
   bool amd_anti_lag = false;
@@ -31,6 +35,9 @@ struct HostSettings {
 };
 
 void ConfigureHost(HostSettings settings);
+#ifdef __linux__
+void SetCacheSignalCallback(bool (*callback)(void*, void*) noexcept);
+#endif
 std::uint32_t ValidationErrors();
 std::uint32_t OverlaySubmissions();
 bool IsNeoMode();

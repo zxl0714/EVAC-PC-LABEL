@@ -1,6 +1,8 @@
 #pragma once
 #include "diagnostics/run_context.h"
+#ifdef _WIN32
 #include "common/windows_timer_resolution.h"
+#endif
 #include <rex/rex_app.h>
 #include <rex/system/xam/community_service.h>
 #include <optional>
@@ -35,7 +37,9 @@ private:
     std::filesystem::path root_;
     std::unique_ptr<rex::ui::WindowInputListener> shortcuts_;
     std::shared_ptr<rex::system::xam::CommunityService> community_;
+#ifdef _WIN32
     cave::ScopedTimerResolution timer_resolution_;
+#endif
     bool game_started_{};
 };
 }

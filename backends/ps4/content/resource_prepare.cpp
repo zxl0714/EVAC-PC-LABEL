@@ -5,8 +5,13 @@
 #include "common/settings.h"
 #include "backends/ps4/ketsui_version.h"
 #include "common/ps4_program.h"
+#ifdef _WIN32
 #include <Windows.h>
 #include <bcrypt.h>
+#else
+#include <glib.h>
+#include <memory>
+#endif
 #include <zlib.h>
 #include <algorithm>
 #include <bit>
@@ -311,11 +316,19 @@ ResourceBytes ReadArchiveSeed(std::span<const std::uint8_t> source,std::uint64_t
 ResourceBytes ArchiveMask(std::span<const std::uint8_t> seed,std::string_view name) {
     Require(seed.size()<=4096 && name.size()<=4096 && ValidUtf8(name),"Invalid archive seed or name");
     ResourceBytes input(seed.begin(),seed.end()); Append(input,name);
+    std::array<std::uint8_t,16> digest{};
+#ifdef _WIN32
     BCRYPT_ALG_HANDLE algorithm{};
     Require(BCryptOpenAlgorithmProvider(&algorithm,BCRYPT_MD5_ALGORITHM,nullptr,0)>=0,"Cannot open archive MD5");
-    std::array<std::uint8_t,16> digest{};
     const auto result=BCryptHash(algorithm,nullptr,0,input.data(),static_cast<ULONG>(input.size()),digest.data(),static_cast<ULONG>(digest.size()));
     BCryptCloseAlgorithmProvider(algorithm,0); Require(result>=0,"Cannot calculate archive mask");
+#else
+    std::unique_ptr<GChecksum,decltype(&g_checksum_free)> hash(g_checksum_new(G_CHECKSUM_MD5),g_checksum_free);
+    if (!hash) throw std::bad_alloc();
+    if (!input.empty()) g_checksum_update(hash.get(),input.data(),input.size());
+    gsize size=digest.size();
+    g_checksum_get_digest(hash.get(),digest.data(),&size);
+#endif
     IntegerRandom random(digest); ResourceBytes mask;
     for (unsigned i=0;i<16;++i) Append(mask,random.Next(),4);
     return mask;

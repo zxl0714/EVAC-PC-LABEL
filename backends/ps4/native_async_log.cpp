@@ -2,7 +2,7 @@
 #include "diagnostics/async_log_queue.h"
 #include "diagnostics/monotonic_clock.h"
 #include "diagnostics/timing_trace.h"
-#include <windows.h>
+#include <cinttypes>
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -14,11 +14,6 @@
 namespace {
 using Queue = kt::diagnostics::AsyncLogQueue<>;
 constexpr std::size_t kRecordBytes = 4096;
-struct HostErrors {
-    DWORD win = GetLastError();
-    int crt = errno;
-    ~HostErrors() { errno = crt; SetLastError(win); }
-};
 struct State {
     std::unique_ptr<Queue> queue;
     std::mutex stopping;
@@ -29,7 +24,7 @@ struct State {
     bool PrintStats() noexcept {
         try {
             const auto stats = queue->Snapshot();
-            return std::printf("{\"event\":\"native_async_log\",\"clock_us\":%llu,\"capacity_records\":1024,\"record_bytes\":4096,\"accepted\":%llu,\"written\":%llu,\"dropped_oldest\":%llu,\"contended\":%llu,\"invalid_records\":%llu,\"format_failures\":%llu,\"sink_failures\":%llu,\"after_stop\":%llu,\"pending\":%zu,\"in_flight\":%zu,\"sink_wall_max_us\":%llu,\"stop_requested\":%s,\"drain_completed\":%s}\n",
+            return std::printf("{\"event\":\"native_async_log\",\"clock_us\":%" PRIu64 ",\"capacity_records\":1024,\"record_bytes\":4096,\"accepted\":%" PRIu64 ",\"written\":%" PRIu64 ",\"dropped_oldest\":%" PRIu64 ",\"contended\":%" PRIu64 ",\"invalid_records\":%" PRIu64 ",\"format_failures\":%" PRIu64 ",\"sink_failures\":%" PRIu64 ",\"after_stop\":%" PRIu64 ",\"pending\":%zu,\"in_flight\":%zu,\"sink_wall_max_us\":%" PRIu64 ",\"stop_requested\":%s,\"drain_completed\":%s}\n",
                 kt::diagnostics::MonotonicMicroseconds(), stats.accepted, stats.written, stats.dropped_oldest,
                 stats.contended, stats.oversized, format_failures.load(), stats.failures, stats.stopped,
                 stats.pending, stats.in_flight, sink_wall_max_us.load(),
@@ -55,7 +50,7 @@ std::atomic<State*> active{};
 }
 
 bool StartNativeAsyncLog() {
-    HostErrors preserve;
+    kt::diagnostics::PreserveHostErrors preserve;
     if (active.load(std::memory_order_acquire)) return false;
     auto state = std::make_unique<State>();
     state->queue = std::make_unique<Queue>(State::Write, State::Flush, state.get());
@@ -66,21 +61,26 @@ bool StartNativeAsyncLog() {
     (void)state.release();
     std::puts("{\"event\":\"native_async_log_begin\",\"bounded\":true,\"producer_file_io\":false,\"capacity_records\":1024,\"record_bytes\":4096}");
     if (kt::diagnostics::TimingTraceEnabled()) {
+#ifdef _WIN32
         LARGE_INTEGER qpc{}, frequency{}; QueryPerformanceCounter(&qpc); QueryPerformanceFrequency(&frequency);
-        NativeLogf("{\"event\":\"native_timing_capture\",\"schema\":1,\"clock_us\":%llu,\"qpc\":%lld,\"qpc_frequency\":%lld,\"bounded_async_records\":1024,\"system_etw_available\":false,\"physical_scanout_measured\":false}\n",
+        NativeLogf("{\"event\":\"native_timing_capture\",\"schema\":1,\"clock_us\":%" PRIu64 ",\"qpc\":%lld,\"qpc_frequency\":%lld,\"bounded_async_records\":1024,\"system_etw_available\":false,\"physical_scanout_measured\":false}\n",
             kt::diagnostics::MonotonicMicroseconds(),qpc.QuadPart,frequency.QuadPart);
+#else
+        NativeLogf("{\"event\":\"native_timing_capture\",\"schema\":1,\"clock_us\":%" PRIu64 ",\"bounded_async_records\":1024,\"physical_scanout_measured\":false}\n",
+                   kt::diagnostics::MonotonicMicroseconds());
+#endif
     }
     return true;
 }
 
 bool WriteNativeLog(std::string_view text) noexcept {
-    HostErrors preserve;
+    kt::diagnostics::PreserveHostErrors preserve;
     if (auto* state = active.load(std::memory_order_acquire)) return state->queue->Submit(text);
     return std::fwrite(text.data(), 1, text.size(), stdout) == text.size();
 }
 
 int NativeLogf(const char* format, ...) noexcept {
-    HostErrors preserve;
+    kt::diagnostics::PreserveHostErrors preserve;
     std::va_list arguments; va_start(arguments, format);
     auto* state = active.load(std::memory_order_acquire);
     if (!state) {
@@ -97,7 +97,7 @@ int NativeLogf(const char* format, ...) noexcept {
 }
 
 bool StopNativeAsyncLog(std::chrono::milliseconds timeout) noexcept {
-    HostErrors preserve;
+    kt::diagnostics::PreserveHostErrors preserve;
     auto* state = active.load(std::memory_order_acquire);
     if (!state) return true;
     try {
@@ -112,6 +112,6 @@ bool StopNativeAsyncLog(std::chrono::milliseconds timeout) noexcept {
 }
 
 void PrintNativeAsyncLogDiagnostics() noexcept {
-    HostErrors preserve;
+    kt::diagnostics::PreserveHostErrors preserve;
     if (auto* state = active.load(std::memory_order_acquire)) (void)state->PrintStats();
 }

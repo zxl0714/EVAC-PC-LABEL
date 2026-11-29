@@ -5,6 +5,7 @@ enum GpuReadbacksMode : int { Disabled, Relaxed, Precise };
 
 struct GpuHostSettingsView {
   bool IsHdrAllowed() const;
+  constexpr bool IsRenderdocEnabled() const { return false; }
   bool IsVkValidationCoreEnabled() const;
   bool IsVkValidationSyncEnabled() const;
   bool IsVkValidationGpuEnabled() const;

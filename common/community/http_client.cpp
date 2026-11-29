@@ -4,6 +4,7 @@
 #include "community/http_client.h"
 #include "common/nickname.h"
 
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -12,6 +13,7 @@
 #endif
 #include <Windows.h>
 #include <winhttp.h>
+#endif
 
 #include <array>
 #include <algorithm>
@@ -23,6 +25,7 @@
 #include <rex/logging.h>
 
 namespace cave::community {
+#ifdef _WIN32
 namespace {
 std::wstring Wide(std::string_view value) {
   if (value.size() > 8192) return {};
@@ -53,10 +56,6 @@ bool ValidEndpoint(std::string_view endpoint) {
       (parts.nScheme == INTERNET_SCHEME_HTTP && (host==L"127.0.0.1" || host==L"localhost" || host==L"[::1]" || host==L"::1"));
 }
 
-std::string NormalizeNickname(std::string_view name) {
-  return cave::NormalizeDisplayNickname(name);
-}
-
 bool ValidNickname(std::string_view name) {
   // 48 UTF-8 bytes is also enforced by the server. Reject invisible controls,
   // invalid UTF-8 and edge whitespace before any game/session is started.
@@ -67,6 +66,11 @@ bool ValidNickname(std::string_view name) {
     if (c < 0x20 || (c >= 0x7f && c <= 0x9f) || (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e)
         || (c >= 0x2060 && c <= 0x206f) || c == 0xfeff) return false;
   return true;
+}
+#endif
+
+std::string NormalizeNickname(std::string_view name) {
+  return cave::NormalizeDisplayNickname(name);
 }
 
 HttpClient::HttpClient(std::string endpoint) : endpoint_(std::move(endpoint)) {
@@ -81,12 +85,14 @@ void HttpClient::Stop() {
   stopping_ = true;
   {
     std::lock_guard lock(mutex_);
+#ifdef _WIN32
     if (active_request_) {
       WinHttpCloseHandle(static_cast<HINTERNET>(active_request_));
       active_request_ = nullptr;
     }
+#endif
     while (!jobs_.empty()) {
-      jobs_.front().completion.set_value({0, ERROR_CANCELLED, {}});
+      jobs_.front().completion.set_value({0, kHttpCancelled, {}});
       jobs_.pop_front();
     }
   }
@@ -100,7 +106,7 @@ std::future<HttpResult> HttpClient::Request(std::string path, nlohmann::json bod
   {
     std::lock_guard lock(mutex_);
     if (stopping_ || jobs_.size() >= 16) {
-      job.completion.set_value({0, unsigned(stopping_ ? ERROR_CANCELLED : ERROR_BUSY), {}});
+      job.completion.set_value({0, stopping_ ? kHttpCancelled : kHttpBusy, {}});
       return future;
     }
     jobs_.push_back(std::move(job));
@@ -122,7 +128,7 @@ void HttpClient::Run() {
     auto started = std::chrono::steady_clock::now();
     HttpResult result;
     try { result = Perform(job); }
-    catch (...) { result.error = ERROR_INVALID_DATA; }
+    catch (...) { result.error = kHttpInvalidData; }
     const auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
     // Log only the operation, HTTP status/error and timing. Never nickname,
     // machine identity, payload, full URL or replay data.
@@ -133,6 +139,7 @@ void HttpClient::Run() {
   }
 }
 
+#ifdef _WIN32
 HttpResult HttpClient::Perform(const Job& job) {
   HttpResult result;
   if (job.path.empty() || job.path.size()>8192 || job.path.front() != '/' || job.path.starts_with("//")
@@ -201,4 +208,5 @@ HttpResult HttpClient::Perform(const Job& job) {
   if (result.body.is_discarded() || !result.body.is_object()) return {status, ERROR_INVALID_DATA, {}};
   return result;
 }
+#endif
 }  // namespace cave::community

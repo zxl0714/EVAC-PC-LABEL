@@ -1,7 +1,14 @@
 #include "common/config_update.h"
 #include "common/settings.h"
+#ifdef _WIN32
 #include <Windows.h>
 #include <bcrypt.h>
+#else
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#include <cerrno>
+#endif
 #include <array>
 #include <stdexcept>
 
@@ -60,6 +67,32 @@ std::string EditIni(std::string_view before, std::span<const IniEdit> changes) {
   (void)Ini::Parse(after);
   return after;
 }
+#ifdef __linux__
+void PublishIniFile(const fs::path& config,std::optional<std::string_view> before,std::string_view text) {
+  struct Fd {
+    int value;
+    ~Fd(){if(value>=0)close(value);}
+  };
+  Fd directory{open(config.parent_path().c_str(),O_RDONLY|O_DIRECTORY|O_CLOEXEC)};
+  if(directory.value<0 || flock(directory.value,LOCK_EX))
+    throw std::runtime_error("Cannot lock the configuration directory");
+  auto unchanged=[&]{return before?Ini::ReadText(config)==*before:!fs::exists(config);};
+  if(!unchanged())throw std::runtime_error("config.ini changed before saving");
+  auto temporary=config.string()+".pending-XXXXXX";
+  Fd file{mkostemp(temporary.data(),O_CLOEXEC)};
+  if(file.value<0)throw std::runtime_error("Cannot create temporary configuration");
+  struct Pending { const std::string& path; ~Pending(){unlink(path.c_str());} } pending{temporary};
+  while(!text.empty()) {
+    const auto count=write(file.value,text.data(),text.size());
+    if(count<0 && errno==EINTR)continue;
+    if(count<=0)throw std::runtime_error("Cannot write temporary configuration");
+    text.remove_prefix(static_cast<std::size_t>(count));
+  }
+  if(fsync(file.value) || !unchanged() ||
+      renameat2(AT_FDCWD,temporary.c_str(),AT_FDCWD,config.c_str(),before?0:RENAME_NOREPLACE))
+    throw std::runtime_error("Cannot publish configuration");
+}
+#endif
 void UpdateIniFile(const fs::path& config, std::optional<std::string_view> before, std::span<const IniEdit> changes) {
   const auto original=before.value_or(std::string_view{});
   const auto after=EditIni(original,changes);
@@ -67,6 +100,7 @@ void UpdateIniFile(const fs::path& config, std::optional<std::string_view> befor
   if(!unchanged())
     throw std::runtime_error("config.ini has changed. Refresh the launcher before saving again.");
   if(after==original)return;
+#ifdef _WIN32
   std::array<unsigned char,16> nonce{};
   if(BCryptGenRandom(nullptr,nonce.data(),ULONG(nonce.size()),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0)
     throw std::runtime_error("Cannot create configuration transaction");
@@ -90,6 +124,9 @@ void UpdateIniFile(const fs::path& config, std::optional<std::string_view> befor
     throw std::runtime_error("Cannot replace config.ini");
   }
   pending.path.clear();
+#else
+  PublishIniFile(config,before,after);
+#endif
 }
 void UpdateConfig(const fs::path& root, std::string_view before, std::span<const IniEdit> changes) {
   UpdateIniFile(EnsureConfig(root),before,changes);

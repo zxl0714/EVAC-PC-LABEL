@@ -4,7 +4,11 @@
 # This runtime has no guest signal producer/provider. setjmp records that
 # empty guest mask; longjmp refuses a nonempty mask rather than ignoring it.
 .globl NativeSysvSetjmp
+.ifdef KT_ELF
+.type NativeSysvSetjmp, @function
+.else
 .def NativeSysvSetjmp; .scl 2; .type 32; .endef
+.endif
 NativeSysvSetjmp:
     movq $0, 72(%rdi)
     movq $0, 80(%rdi)
@@ -23,12 +27,18 @@ NativeSysvSetjmp:
     retq
 
 .globl NativeSysvLongjmp
+.ifdef KT_ELF
+.type NativeSysvLongjmp, @function
+.else
 .def NativeSysvLongjmp; .scl 2; .type 32; .endef
 .seh_proc NativeSysvLongjmp
+.endif
 NativeSysvLongjmp:
     subq $40, %rsp
+.ifndef KT_ELF
     .seh_stackalloc 40
     .seh_endprologue
+.endif
     movq 72(%rdi), %rax
     orq 80(%rdi), %rax
     jnz .Lunsupported_mask
@@ -58,8 +68,17 @@ NativeSysvLongjmp:
     leaq 8(%r11), %rsp
     jmpq *%r10
 .Lunsupported_mask:
+.ifdef KT_ELF
+    movq 40(%rsp), %rsi
+    movl $1, %edi
+.else
     movq 40(%rsp), %rdx
     movl $1, %ecx
+.endif
     call NativeJumpUnsupported
     ud2
+.ifdef KT_ELF
+.section .note.GNU-stack,"",@progbits
+.else
 .seh_endproc
+.endif

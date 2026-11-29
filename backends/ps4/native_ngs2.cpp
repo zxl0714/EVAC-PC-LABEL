@@ -7,7 +7,10 @@
 #include "audio/hevag.h"
 #include "audio/atrac9.h"
 #include "diagnostics/monotonic_clock.h"
-#include <windows.h>
+#include "diagnostics/timing_trace.h"
+#include "memory/host_read.h"
+#include <cstdlib>
+#include <cinttypes>
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -122,7 +125,7 @@ struct System {
 struct Rack {
     OwnedBuffer buffer; std::shared_ptr<System> parent;
     RackMemory* memory{}; VoiceMemory* voices{}; Handle first_voice{};
-    DWORD lock_owner{}; unsigned lock_depth{};
+    unsigned lock_owner{}; unsigned lock_depth{};
     std::uint64_t lock_began_clock_us{}, lock_id{};
     std::vector<SamplerState> samplers;
 };
@@ -166,8 +169,8 @@ int QueuePcm(const BlocksParam& request, const VoiceRef& ref) {
     const auto at9_codec = atrac9 ? kt::audio::InspectAtrac9Config(ref.memory->format.config) : kt::audio::Atrac9Config{};
     const auto stride = ref.memory->channels * (hevag ? 16u : ref.memory->format.type == 18 ? 2u : 4u);
     for (unsigned index = 0; index < request.count; ++index) {
-        WaveBlock description{}; SIZE_T read{};
-        if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(descriptions + index * sizeof(WaveBlock)), &description, sizeof(description), &read) || read != sizeof(description)) { return Error(0x154); }
+        WaveBlock description{};
+        if (kt::memory::ReadHostBytes(reinterpret_cast<const void*>(descriptions + index * sizeof(WaveBlock)), &description, sizeof(description)) != sizeof(description)) { return Error(0x154); }
         const auto decoded_samples = atrac9 ? static_cast<std::uint64_t>(description.bytes / at9_codec.superframe_bytes) * at9_codec.SuperframeSamples() :
             static_cast<std::uint64_t>(description.bytes / stride) * (hevag ? 28u : 1u);
         // The original stream producer at eboot +0x11d984 writes the real
@@ -184,8 +187,8 @@ int QueuePcm(const BlocksParam& request, const VoiceRef& ref) {
         auto block = std::make_shared<PcmBlock>();
         block->data.resize(description.bytes); block->repeats = description.repeats;
         block->skip = description.skip; block->samples = samples; block->user = description.user;
-        if (description.bytes && (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(address + description.offset),
-                block->data.data(), description.bytes, &read) || read != description.bytes)) { return Error(0x154); }
+        if (description.bytes && kt::memory::ReadHostBytes(reinterpret_cast<const void*>(address + description.offset),
+                block->data.data(), description.bytes) != description.bytes) { return Error(0x154); }
         if (hevag) {
             try { block->data = kt::audio::DecodeHevag(block->data, ref.memory->channels); }
             catch (const kt::audio::VagFailure& failure) {
@@ -203,7 +206,7 @@ int QueuePcm(const BlocksParam& request, const VoiceRef& ref) {
             static std::atomic<unsigned> logged{};
             if (logged.fetch_add(1,std::memory_order_relaxed)<128) {
                 const auto micros=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-began).count();
-                NativeLogf("{\"event\":\"native_ngs2_atrac9_decoded\",\"voice\":%llu,\"compressed_bytes\":%u,\"pcm_bytes\":%zu,\"skip\":%u,\"samples\":%u,\"repeats\":%u,\"decode_us\":%lld,\"clock_us\":%llu}\n",
+                NativeLogf("{\"event\":\"native_ngs2_atrac9_decoded\",\"voice\":%" PRIu64 ",\"compressed_bytes\":%u,\"pcm_bytes\":%zu,\"skip\":%u,\"samples\":%u,\"repeats\":%u,\"decode_us\":%" PRId64 ",\"clock_us\":%" PRIu64 "}\n",
                     ref.rack->first_voice+(ref.memory-ref.rack->voices),description.bytes,block->data.size(),block->skip,block->samples,block->repeats,micros,
                     kt::diagnostics::MonotonicMicroseconds());
             }
@@ -220,7 +223,7 @@ int QueuePcm(const BlocksParam& request, const VoiceRef& ref) {
     return 0;
 }
 
-template<typename Function> __declspec(noinline) int Api(const void* caller, Function&& function) {
+template<typename Function> [[gnu::noinline]] int Api(const void* caller, Function&& function) {
     try { return function(); }
     catch (const std::bad_alloc&) { return kEmpty; }
     catch (...) { UnsupportedApi("native_ngs2_host_exception", 0, caller); }
@@ -298,7 +301,7 @@ int SystemCreate(const SystemOption* supplied, const Allocator* allocator, Handl
             allocation.owned = false;
             *output = handle;
         }
-        NativeLogf("{\"event\":\"native_ngs2_system\",\"operation\":\"create\",\"handle\":%llu,\"grain\":%u,\"rate\":%u,\"bytes\":%zu}\n",
+        NativeLogf("{\"event\":\"native_ngs2_system\",\"operation\":\"create\",\"handle\":%" PRIu64 ",\"grain\":%u,\"rate\":%u,\"bytes\":%zu}\n",
                     handle, option.grain, option.rate, bytes);
         TraceCommitted("sceNgs2SystemCreateWithAllocator", handle, caller);
         return 0;
@@ -362,7 +365,7 @@ int RackCreate(Handle owner, unsigned id, const RackOption* supplied, const Allo
             registry.racks.emplace(handle, rack); registry.next += option.voices + 1;
             ++pending.parent->children; allocation.owned = false; *output = handle;
         }
-        NativeLogf("{\"event\":\"native_ngs2_rack\",\"operation\":\"create\",\"handle\":%llu,\"rack_id\":%u,\"voices\":%u,\"bytes\":%zu}\n",
+        NativeLogf("{\"event\":\"native_ngs2_rack\",\"operation\":\"create\",\"handle\":%" PRIu64 ",\"rack_id\":%u,\"voices\":%u,\"bytes\":%zu}\n",
                     handle, id, option.voices, bytes);
         if (id == 0x1000) {
             NativeLogf("{\"event\":\"native_ngs2_sampler_limits\",\"channel_works\":%u,\"codec_caches\":%u,\"blocks\":%u,\"envelope_points\":%u,\"filters\":%u,\"at9_decoders\":%u,\"at9_channels\":%u,\"ajm_at9_decoders\":%u,\"peak_blocks\":%u}\n",
@@ -428,7 +431,7 @@ int Control(Handle handle, const ParamHeader* params, const void* caller) {
             voice->state = 0; voice->cursor = 0; voice->paused = false; voice->pitch = 1;
             voice->flags = kInUse | kWaveEmpty;
             voice->event = VoiceEvent::None; voice->event_count = 0;
-            NativeLogf("{\"event\":\"native_ngs2_sampler_setup\",\"voice\":%llu,\"waveform\":%u,\"channels\":%u,\"rate\":%u,\"flags\":%u}\n",
+            NativeLogf("{\"event\":\"native_ngs2_sampler_setup\",\"voice\":%" PRIu64 ",\"waveform\":%u,\"channels\":%u,\"rate\":%u,\"flags\":%u}\n",
                         handle, setup.format.type, setup.format.channels, setup.format.rate, setup.flags);
             return 0;
         }
@@ -449,9 +452,9 @@ int Control(Handle handle, const ParamHeader* params, const void* caller) {
             if (matrix.count > voice->matrix.size()) { return Error(0x151); }
             if (matrix.count && !matrix.levels) { return Error(0x153); }
             if (matrix.index) { lock.unlock(); UnsupportedApi("sceNgs2VoiceControl_matrix_profile", matrix.index, caller); }
-            std::array<float, 64> values{}; SIZE_T read{};
+            std::array<float, 64> values{};
             const auto bytes = std::size_t{matrix.count} * sizeof(float);
-            if (bytes && (!ReadProcessMemory(GetCurrentProcess(), matrix.levels, values.data(), bytes, &read) || read != bytes)) { return Error(0x153); }
+            if (bytes && kt::memory::ReadHostBytes(matrix.levels, values.data(), bytes) != bytes) { return Error(0x153); }
             if (std::any_of(values.begin(), values.end(), [](auto value) { return !std::isfinite(value); })) { return kOperation; }
             voice->matrix = values; voice->matrix_count = matrix.count;
             return 0;
@@ -471,7 +474,7 @@ int Control(Handle handle, const ParamHeader* params, const void* caller) {
             const auto result = QueuePcm(request, ref);
             const auto submission = ++ref.sampler->submissions;
             if (result || submission <= 4 || submission % 1024 == 0) {
-                NativeLogf("{\"event\":\"native_ngs2_pcm_queue\",\"voice\":%llu,\"submission\":%llu,\"blocks\":%u,\"result\":%d,\"queued\":%zu,\"resident_bytes\":%zu}\n",
+                NativeLogf("{\"event\":\"native_ngs2_pcm_queue\",\"voice\":%" PRIu64 ",\"submission\":%" PRIu64 ",\"blocks\":%u,\"result\":%d,\"queued\":%zu,\"resident_bytes\":%zu}\n",
                             handle, submission, request.count, result, ref.sampler->queued.size(), resident_pcm_bytes.load());
             }
             return result;
@@ -502,13 +505,13 @@ int Control(Handle handle, const ParamHeader* params, const void* caller) {
             return 0;
         }
         lock.unlock();
-        std::array<unsigned, 32> payload{}; SIZE_T captured{};
-        (void)ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const std::byte*>(params) + 8, payload.data(),
-                               std::min<std::size_t>(sizeof(payload), header.size - 8), &captured);
+        std::array<unsigned, 32> payload{};
+        const auto captured = kt::memory::ReadHostBytes( reinterpret_cast<const std::byte*>(params) + 8, payload.data(),
+                               std::min<std::size_t>(sizeof(payload), header.size - 8));
         char words[32 * 11 + 3]{}; auto* cursor = words; *cursor++ = '[';
         for (std::size_t index = 0; index < captured / 4; ++index) { cursor += std::sprintf(cursor, "%s%u", index ? "," : "", payload[index]); }
         *cursor++ = ']'; *cursor = 0;
-        NativeLogf("{\"event\":\"native_ngs2_unknown_control\",\"voice\":%llu,\"rack_id\":%u,\"id\":%u,\"size\":%u,\"next\":%d,\"payload_word0\":%u,\"payload_bytes_captured\":%zu,\"payload_words\":%s}\n",
+        NativeLogf("{\"event\":\"native_ngs2_unknown_control\",\"voice\":%" PRIu64 ",\"rack_id\":%u,\"id\":%u,\"size\":%u,\"next\":%d,\"payload_word0\":%u,\"payload_bytes_captured\":%zu,\"payload_words\":%s}\n",
                     handle, rack_id, header.id, header.size, header.next, payload[0], captured, words);
         UnsupportedApi("sceNgs2VoiceControl_command", header.id, caller);
     });
@@ -547,7 +550,7 @@ int Destroy(Handle handle, Context* output, bool is_system, const void* caller) 
             ++registry.pending; pending.active = true;
         }
         const auto result = buffer.Free();
-        NativeLogf("{\"event\":\"native_ngs2_destroy\",\"handle\":%llu,\"system\":%s,\"result\":%d}\n", handle, is_system ? "true" : "false", result);
+        NativeLogf("{\"event\":\"native_ngs2_destroy\",\"handle\":%" PRIu64 ",\"system\":%s,\"result\":%d}\n", handle, is_system ? "true" : "false", result);
         return result;
     });
 }
@@ -572,7 +575,7 @@ int GetFlags(Handle handle, unsigned* output, const void* caller) {
         if (!output) { return kOutAddress; }
         *output = ref.memory->flags;
         if (ref.memory->last_reported_flags != ref.memory->flags) {
-            NativeLogf("{\"event\":\"native_ngs2_state_flags\",\"voice\":%llu,\"flags\":%u}\n", handle, ref.memory->flags);
+            NativeLogf("{\"event\":\"native_ngs2_state_flags\",\"voice\":%" PRIu64 ",\"flags\":%u}\n", handle, ref.memory->flags);
             ref.memory->last_reported_flags = ref.memory->flags;
         }
         return 0;
@@ -592,15 +595,15 @@ int LockRack(Handle handle, const void* caller) {
             const auto found = registry.racks.find(handle);
             if (found == registry.racks.end()) { return kRack; }
             auto& rack = *found->second;
-            if (rack.lock_depth == UINT32_MAX || (rack.lock_depth && rack.lock_owner != GetCurrentThreadId())) { return kOperation; }
+            if (rack.lock_depth == UINT32_MAX || (rack.lock_depth && rack.lock_owner != kt::diagnostics::HostThreadId())) { return kOperation; }
             if (!rack.lock_depth) { rack.lock_began_clock_us = acquired; rack.lock_id = ++registry.next_lock_id; }
-            rack.lock_owner = GetCurrentThreadId(); ++rack.lock_depth;
+            rack.lock_owner = kt::diagnostics::HostThreadId(); ++rack.lock_depth;
             depth = rack.lock_depth;
             lock_id = rack.lock_id; lock_began = rack.lock_began_clock_us;
         }
         // Transfer this recursive acquisition to the matching explicit Unlock.
         (void)graph.release();
-        NativeLogf("{\"event\":\"native_ngs2_rack_lock\",\"operation\":\"lock\",\"rack\":%llu,\"thread\":%lu,\"depth\":%u,\"lock_id\":%llu,\"clock_us\":%llu,\"began_clock_us\":%llu,\"wait_us\":%llu}\n", handle, GetCurrentThreadId(), depth, lock_id, acquired, lock_began, acquired - began);
+        NativeLogf("{\"event\":\"native_ngs2_rack_lock\",\"operation\":\"lock\",\"rack\":%" PRIu64 ",\"thread\":%u,\"depth\":%u,\"lock_id\":%" PRIu64 ",\"clock_us\":%" PRIu64 ",\"began_clock_us\":%" PRIu64 ",\"wait_us\":%" PRIu64 "}\n", handle, kt::diagnostics::HostThreadId(), depth, lock_id, acquired, lock_began, acquired - began);
         TraceCommitted("sceNgs2RackLock", handle, caller);
         return 0;
     });
@@ -614,7 +617,7 @@ int UnlockRack(Handle handle, const void* caller) {
             const auto found = registry.racks.find(handle);
             if (found == registry.racks.end()) { return kRack; }
             auto& rack = *found->second;
-            if (!rack.lock_depth || rack.lock_owner != GetCurrentThreadId()) { return kOperation; }
+            if (!rack.lock_depth || rack.lock_owner != kt::diagnostics::HostThreadId()) { return kOperation; }
             if (!--rack.lock_depth) { rack.lock_owner = 0; }
             depth = rack.lock_depth;
             clock = kt::diagnostics::MonotonicMicroseconds();
@@ -622,7 +625,7 @@ int UnlockRack(Handle handle, const void* caller) {
             if (!depth) { held = clock - began; rack.lock_began_clock_us = 0; rack.lock_id = 0; }
             graph_access.unlock();
         }
-        NativeLogf("{\"event\":\"native_ngs2_rack_lock\",\"operation\":\"unlock\",\"rack\":%llu,\"thread\":%lu,\"depth\":%u,\"lock_id\":%llu,\"clock_us\":%llu,\"began_clock_us\":%llu,\"held_us\":%llu}\n", handle, GetCurrentThreadId(), depth, lock_id, clock, began, held);
+        NativeLogf("{\"event\":\"native_ngs2_rack_lock\",\"operation\":\"unlock\",\"rack\":%" PRIu64 ",\"thread\":%u,\"depth\":%u,\"lock_id\":%" PRIu64 ",\"clock_us\":%" PRIu64 ",\"began_clock_us\":%" PRIu64 ",\"held_us\":%" PRIu64 "}\n", handle, kt::diagnostics::HostThreadId(), depth, lock_id, clock, began, held);
         TraceCommitted("sceNgs2RackUnlock", handle, caller);
         return 0;
     });
@@ -778,7 +781,7 @@ int Render(Handle handle, const RenderBuffer* buffers, unsigned count, const voi
         found->second->last_active = active_sources;
         lock.unlock(); graph.unlock();
         if (report) {
-            NativeLogf("{\"event\":\"native_ngs2_render_completed\",\"system\":%llu,\"grain\":%llu,\"frames\":%u,\"channels\":%u,\"waveform\":%u,\"bytes\":%zu,\"active_sources\":%u,\"starved_sources\":%u,\"starved_frames\":%u,\"starved_grains\":%llu,\"clock_us\":%llu,\"render_us\":%llu,\"graph_wait_us\":%llu,\"registry_wait_us\":%llu,\"completion_interval_us\":%llu}\n",
+            NativeLogf("{\"event\":\"native_ngs2_render_completed\",\"system\":%" PRIu64 ",\"grain\":%" PRIu64 ",\"frames\":%u,\"channels\":%u,\"waveform\":%u,\"bytes\":%zu,\"active_sources\":%u,\"starved_sources\":%u,\"starved_frames\":%u,\"starved_grains\":%" PRIu64 ",\"clock_us\":%" PRIu64 ",\"render_us\":%" PRIu64 ",\"graph_wait_us\":%" PRIu64 ",\"registry_wait_us\":%" PRIu64 ",\"completion_interval_us\":%" PRIu64 "}\n",
                 handle, grain, frames, output.channels, output.waveform, bytes, active_sources, starved_sources, starved_frames,
                 starved_grains, completed, completed - began, graph_ready - began, registry_ready - graph_ready, interval);
         }
@@ -789,24 +792,22 @@ int KT_SYSV SystemRender(Handle system, const RenderBuffer* buffers, unsigned co
 int KT_SYSV DestroySystem(Handle system, Context* output) { return Destroy(system, output, true, __builtin_return_address(0)); }
 int KT_SYSV DestroyRack(Handle rack, Context* output) { return Destroy(rack, output, false, __builtin_return_address(0)); }
 
-__declspec(noinline) int InspectWaveform(const void* data, std::size_t size, const void* caller) {
+[[gnu::noinline]] int InspectWaveform(const void* data, std::size_t size, const void* caller) {
     // Temporary format frontier: inspect only, never publish a successful parse
     // or touch the guest output. Keep commercial bytes in local run reports.
     std::array<unsigned char, 256> prefix{};
     const auto requested = (std::min)(size, prefix.size());
-    SIZE_T captured{};
-    if (data && requested) { ReadProcessMemory(GetCurrentProcess(), data, prefix.data(), requested, &captured); }
-    captured = (std::min)(captured, static_cast<SIZE_T>(prefix.size()));
+    const auto captured = data ? kt::memory::ReadHostBytes(data, prefix.data(), requested) : 0;
     std::array<char, 513> hex{};
     constexpr char digits[] = "0123456789abcdef";
-    for (SIZE_T index = 0; index < captured; ++index) { hex[index * 2] = digits[prefix[index] >> 4]; hex[index * 2 + 1] = digits[prefix[index] & 15]; }
+    for (std::size_t index = 0; index < captured; ++index) { hex[index * 2] = digits[prefix[index] >> 4]; hex[index * 2 + 1] = digits[prefix[index] & 15]; }
     NativeLogf("{\"event\":\"native_ngs2_waveform_frontier\",\"input_bytes\":%zu,\"captured_bytes\":%zu,\"prefix_hex\":\"%s\",\"guest_output_written\":false}\n", size, static_cast<std::size_t>(captured), hex.data());
     UnsupportedApi("sceNgs2ParseWaveformData_analysis_pending", size, caller);
 }
 bool WaveInfoWritable(void* output) {
     return output && NativeMemoryWritable(output, sizeof(WaveInfo));
 }
-__declspec(noinline) int ParseWaveform(const void* data, std::size_t size, WaveInfo* output, const void* caller) {
+[[gnu::noinline]] int ParseWaveform(const void* data, std::size_t size, WaveInfo* output, const void* caller) {
     return Api(caller, [&] {
         if (!WaveInfoWritable(output)) { return kOutAddress; }
         if (!data) { return Error(0x406); }
@@ -814,8 +815,8 @@ __declspec(noinline) int ParseWaveform(const void* data, std::size_t size, WaveI
         const auto base = reinterpret_cast<std::uintptr_t>(data), target = reinterpret_cast<std::uintptr_t>(output);
         if (base > UINTPTR_MAX - size) { return Error(0x406); }
         if (base < target + sizeof(WaveInfo) && target < base + size) { return kOutAddress; }
-        std::vector<std::byte> snapshot(size); SIZE_T read{};
-        if (!ReadProcessMemory(GetCurrentProcess(), data, snapshot.data(), size, &read) || read != size) { return Error(0x406); }
+        std::vector<std::byte> snapshot(size);
+        if (kt::memory::ReadHostBytes(data, snapshot.data(), size) != size) { return Error(0x406); }
         WaveInfo info{};
         const bool atrac9=!std::memcmp(snapshot.data(),"RIFF",4);
         const char* codec=atrac9?"atrac9":"hevag";
@@ -873,7 +874,7 @@ int KT_SYSV FixtureAllocate(Context* context) {
     state.unload_busy = Ngs2Module(Ngs2ModuleAction::Unload) == kBusy;
     if (state.parent && Destroy(state.parent, nullptr, true, nullptr) != kOperation) { return kFailure; }
     if (state.mode == 1) { return kEmpty; }
-    context->buffer = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, context->size);
+    context->buffer = std::calloc(1, context->size);
     if (!context->buffer) { return kEmpty; }
     if (state.mode == 2) { context->size = 1; }
     return state.mode == 3 ? 1 : 0;
@@ -883,7 +884,8 @@ int KT_SYSV FixtureFree(Context* context) {
     ++state.frees;
     state.reentered &= Ngs2Module(Ngs2ModuleAction::IsLoaded) == 0;
     state.unload_busy &= Ngs2Module(Ngs2ModuleAction::Unload) == kBusy;
-    return HeapFree(GetProcessHeap(), 0, context->buffer) ? 0 : kFailure;
+    std::free(context->buffer);
+    return 0;
 }
 }
 
@@ -945,7 +947,7 @@ int Ngs2WaveformCheck(const wchar_t* path) {
             if (std::uint64_t{info.block[n].skip}+info.block[n].samples>frames) { throw std::runtime_error("Wave block exceeds decoded source"); }
         }
         const auto micros=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-began).count();
-        NativeLogf("{\"event\":\"native_waveform_check_complete\",\"channels\":%u,\"rate\":%u,\"audible_frames\":%u,\"decoded_frames\":%zu,\"pcm_bytes\":%zu,\"nonzero_samples\":%zu,\"peak\":%u,\"blocks\":%u,\"decode_us\":%lld}\n",
+        NativeLogf("{\"event\":\"native_waveform_check_complete\",\"channels\":%u,\"rate\":%u,\"audible_frames\":%u,\"decoded_frames\":%zu,\"pcm_bytes\":%zu,\"nonzero_samples\":%zu,\"peak\":%u,\"blocks\":%u,\"decode_us\":%" PRId64 "}\n",
             info.format.channels,info.format.rate,info.samples,frames,pcm.size(),nonzero,peak,info.blocks,micros);
         return 0;
     } catch (const kt::audio::Atrac9Failure& failure) { std::fprintf(stderr,"ATRAC9 check: %s\n",failure.reason); }
@@ -1021,8 +1023,8 @@ bool Ngs2SelfTest() {
         completed.store(true, std::memory_order_release);
     });
     const auto wait_for = [](const std::atomic<bool>& flag) {
-        const auto until = GetTickCount64() + 2000;
-        while (!flag.load(std::memory_order_acquire) && GetTickCount64() < until) { Sleep(1); }
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!flag.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < until) { std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
         return flag.load(std::memory_order_acquire);
     };
     const bool began = wait_for(attempted);
@@ -1043,10 +1045,10 @@ bool Ngs2SelfTest() {
         locked_render_result = Render(system, &locked_buffer, 1, nullptr);
         render_completed.store(true, std::memory_order_release);
     });
-    const bool render_began = wait_for(render_attempted); Sleep(25);
+    const bool render_began = wait_for(render_attempted); std::this_thread::sleep_for(std::chrono::milliseconds(25));
     check(render_began && !render_completed.load(std::memory_order_acquire),
           "external_rack_lock_keeps_render_pending_until_unlock");
-    const auto partial_unlock = UnlockRack(rack, nullptr); Sleep(25);
+    const auto partial_unlock = UnlockRack(rack, nullptr); std::this_thread::sleep_for(std::chrono::milliseconds(25));
     check(partial_unlock == 0 && !render_completed.load(std::memory_order_acquire), "partial_recursive_unlock_keeps_render_locked");
     const auto final_unlock = UnlockRack(rack, nullptr);
     const bool finished = wait_for(render_completed);

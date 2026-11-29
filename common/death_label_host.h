@@ -1,5 +1,12 @@
 #pragma once
 #include <cstdint>
+#include <filesystem>
+
+#ifdef _WIN32
+#define EVAC_DEATH_LABEL_EXPORT __declspec(dllexport)
+#else
+#define EVAC_DEATH_LABEL_EXPORT __attribute__((visibility("default")))
+#endif
 
 namespace cave {
 inline constexpr unsigned DeathLabelHostVersion = 9;
@@ -43,10 +50,10 @@ struct DeathLabelHost {
     unsigned version = DeathLabelHostVersion;
     void* window{};
     void* closeEvent{};
-    const wchar_t* prepared{};
-    const wchar_t* disc{};
-    const wchar_t* profile{};
-    const wchar_t* gadgetSprites{};
+    const std::filesystem::path::value_type* prepared{};
+    const std::filesystem::path::value_type* disc{};
+    const std::filesystem::path::value_type* profile{};
+    const std::filesystem::path::value_type* gadgetSprites{};
     void* padContext{};
     void (*readPad)(void*, unsigned, std::uint32_t*, std::uint8_t*) noexcept{};
     float volume = 1.0f;
@@ -59,7 +66,7 @@ struct DeathLabelHost {
     // Optional caller-owned slot for one parked session. Release it before
     // unloading the runtime, while no window handoff is in progress.
     void** session{};
-    const wchar_t* controlsConfig{};
+    const std::filesystem::path::value_type* controlsConfig{};
     void* keyContext{};
     unsigned (*readKeys)(void*,DeathLabelKeyEvent*,unsigned) noexcept{};
 };

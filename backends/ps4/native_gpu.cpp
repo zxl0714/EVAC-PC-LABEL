@@ -1,4 +1,5 @@
 #include "native_gpu.h"
+#include <cinttypes>
 #include "native_memory.h"
 #include "native_resident_gpu.h"
 #include "diagnostics/monotonic_clock.h"
@@ -115,7 +116,7 @@ void ExecuteDraw(NativeVideoGpuContext& target, const kt::gfx::pm4::Analysis& st
     TextureLayout attachment;
     try { attachment = ColorAttachment(c, target); }
     catch (...) {
-        std::printf("{\"event\":\"native_gpu_attachment_frontier\",\"base\":\"0x%llx\",\"display_base\":\"0x%llx\",\"pitch\":%u,\"display_pitch\":%u,\"slice_pixels\":%llu,\"display_pixels\":%llu,\"view\":%u,\"info\":%u,\"attrib\":%u,\"blend\":%u,\"color_control\":%u}\n",
+        std::printf("{\"event\":\"native_gpu_attachment_frontier\",\"base\":\"0x%" PRIx64 "\",\"display_base\":\"0x%" PRIx64 "\",\"pitch\":%u,\"display_pitch\":%u,\"slice_pixels\":%" PRIu64 ",\"display_pixels\":%" PRIu64 ",\"view\":%u,\"info\":%u,\"attrib\":%u,\"blend\":%u,\"color_control\":%u}\n",
             std::uint64_t{Word(c, 0x318)} << 8, target.address, ((Word(c, 0x319) & 2047) + 1) * 8,
             target.layout.pitch, std::uint64_t{(Word(c, 0x31a) & 0x3fffff) + 1} * 64, target.layout.bytes / 4,
             Word(c, 0x31b), Word(c, 0x31c), Word(c, 0x31d), Word(c, 0x1e0), Word(c, 0x202));
@@ -293,12 +294,12 @@ void ExecuteDraw(NativeVideoGpuContext& target, const kt::gfx::pm4::Analysis& st
     const auto finished = std::chrono::steady_clock::now();
     static std::atomic<unsigned> offscreen_traces{};
     if (!display_attachment && offscreen_traces.fetch_add(1) < 16) {
-        std::printf("{\"event\":\"native_gpu_offscreen_writeback\",\"address\":\"0x%llx\",\"width\":%u,\"height\":%u,\"pitch\":%u,\"tile_mode\":%u,\"bytes\":%llu,\"gpu_fence_completed\":true,\"presented\":false}\n",
+        std::printf("{\"event\":\"native_gpu_offscreen_writeback\",\"address\":\"0x%" PRIx64 "\",\"width\":%u,\"height\":%u,\"pitch\":%u,\"tile_mode\":%u,\"bytes\":%" PRIu64 ",\"gpu_fence_completed\":true,\"presented\":false}\n",
             attachment.address, attachment.width, attachment.height, attachment.pitch, attachment.tiling, attachment.bytes);
     }
     const auto micros = [](auto begin, auto end) { return std::chrono::duration_cast<std::chrono::microseconds>(end - begin).count(); };
     const auto texture_after = texture_cache.Stats();
-    std::printf("{\"event\":\"native_gpu_draw_completed\",\"vertices\":%u,\"rectangle\":%s,\"quad\":%s,\"width\":%u,\"height\":%u,\"color_nonzero_bytes\":%zu,\"prepare_us\":%lld,\"raster_us\":%lld,\"writeback_us\":%lld,\"state_us\":%lld,\"shaders_us\":%lld,\"buffers_us\":%lld,\"textures_us\":%lld,\"color_import_us\":%lld,\"depth_import_us\":%lld,\"color_export_us\":%lld,\"depth_export_us\":%lld,\"diagnostics_us\":%lld,\"texture_read_bytes\":%llu,\"texture_snapshot_bytes\":%llu,\"texture_generation_hits\":%llu,\"shader_cache_hits\":%llu,\"texture_decode_hits\":%llu,\"gpu_texture_hits\":%u,\"texture_uploads\":%u,\"gpu_pipeline_hit\":%s,\"gpu_fence_completed\":true,\"guest_writeback\":true,\"presented\":false}\n",
+    std::printf("{\"event\":\"native_gpu_draw_completed\",\"vertices\":%u,\"rectangle\":%s,\"quad\":%s,\"width\":%u,\"height\":%u,\"color_nonzero_bytes\":%zu,\"prepare_us\":%" PRId64 ",\"raster_us\":%" PRId64 ",\"writeback_us\":%" PRId64 ",\"state_us\":%" PRId64 ",\"shaders_us\":%" PRId64 ",\"buffers_us\":%" PRId64 ",\"textures_us\":%" PRId64 ",\"color_import_us\":%" PRId64 ",\"depth_import_us\":%" PRId64 ",\"color_export_us\":%" PRId64 ",\"depth_export_us\":%" PRId64 ",\"diagnostics_us\":%" PRId64 ",\"texture_read_bytes\":%" PRIu64 ",\"texture_snapshot_bytes\":%" PRIu64 ",\"texture_generation_hits\":%" PRIu64 ",\"shader_cache_hits\":%" PRIu64 ",\"texture_decode_hits\":%" PRIu64 ",\"gpu_texture_hits\":%u,\"texture_uploads\":%u,\"gpu_pipeline_hit\":%s,\"gpu_fence_completed\":true,\"guest_writeback\":true,\"presented\":false}\n",
         draw.vertices, draw.rectangle ? "true" : "false", draw.quad ? "true" : "false", draw.width, draw.height, static_cast<std::size_t>(nonzero),
         micros(started, prepared), micros(prepared, rasterized), micros(rasterized, finished),
         micros(started, state_ready), micros(state_ready, shaders_ready), micros(shaders_ready, buffers_ready), micros(buffers_ready, textures_ready),
@@ -307,7 +308,7 @@ void ExecuteDraw(NativeVideoGpuContext& target, const kt::gfx::pm4::Analysis& st
         texture_after.generation_hits - texture_before.generation_hits,
         shader_cache.Stats().hits - shader_hits_before, texture_after.content_hits - texture_before.content_hits,
         result.texture_cache_hits, result.texture_uploads, result.pipeline_cache_hit ? "true" : "false");
-    std::printf("{\"event\":\"native_gpu_raster_phases\",\"resources_us\":%llu,\"pipeline_us\":%llu,\"commands_us\":%llu,\"submit_us\":%llu,\"wait_us\":%llu,\"readback_us\":%llu,\"cleanup_us\":%llu,\"readback_host_cached\":%s,\"buffer_cache_hits\":%u,\"buffer_creates\":%u,\"attachment_cache_hits\":%u,\"attachment_creates\":%u,\"color_content_reused\":%s,\"depth_content_reused\":%s,\"stencil_content_reused\":%s,\"color_upload_bytes\":%llu,\"depth_upload_bytes\":%llu,\"stencil_upload_bytes\":%llu,\"attachment_snapshot_fallbacks\":%u,\"depth_readback_bytes\":%zu,\"stencil_readback_bytes\":%zu}\n",
+    std::printf("{\"event\":\"native_gpu_raster_phases\",\"resources_us\":%" PRIu64 ",\"pipeline_us\":%" PRIu64 ",\"commands_us\":%" PRIu64 ",\"submit_us\":%" PRIu64 ",\"wait_us\":%" PRIu64 ",\"readback_us\":%" PRIu64 ",\"cleanup_us\":%" PRIu64 ",\"readback_host_cached\":%s,\"buffer_cache_hits\":%u,\"buffer_creates\":%u,\"attachment_cache_hits\":%u,\"attachment_creates\":%u,\"color_content_reused\":%s,\"depth_content_reused\":%s,\"stencil_content_reused\":%s,\"color_upload_bytes\":%" PRIu64 ",\"depth_upload_bytes\":%" PRIu64 ",\"stencil_upload_bytes\":%" PRIu64 ",\"attachment_snapshot_fallbacks\":%u,\"depth_readback_bytes\":%zu,\"stencil_readback_bytes\":%zu}\n",
         result.resources_us, result.pipeline_us, result.commands_us, result.submit_us, result.wait_us, result.readback_us, result.cleanup_us,
         result.readback_host_cached ? "true" : "false", result.buffer_cache_hits, result.buffer_creates,
         result.attachment_cache_hits, result.attachment_creates, result.color_content_reused ? "true" : "false", result.depth_content_reused ? "true" : "false",
@@ -366,7 +367,7 @@ NativeGpuExecution ExecuteNativeGpuCommands(NativeVideoGpuContext& target,
                 const auto& acquire = *state.last_acquire;
                 static std::atomic<unsigned> observed{};
                 if (acquire.control != 0x2ec47fc0u && observed.fetch_add(1) < 16) {
-                    std::printf("{\"event\":\"native_gpu_acquire_completed\",\"control\":\"0x%x\",\"base\":\"0x%llx\",\"bytes\":%llu,\"poll_interval\":%u,\"guest_work_completed\":true,\"profile\":\"synchronous_writeback\"}\n",
+                    std::printf("{\"event\":\"native_gpu_acquire_completed\",\"control\":\"0x%x\",\"base\":\"0x%" PRIx64 "\",\"bytes\":%" PRIu64 ",\"poll_interval\":%u,\"guest_work_completed\":true,\"profile\":\"synchronous_writeback\"}\n",
                         acquire.control, acquire.base, acquire.bytes, acquire.interval);
                 }
                 result.acquire_us += MonotonicMicroseconds() - acquired_at;

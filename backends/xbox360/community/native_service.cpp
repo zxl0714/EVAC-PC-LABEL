@@ -5,11 +5,6 @@
 #include "community/replay_encoding.h"
 #include "common/nickname.h"
 #include <rex/logging.h>
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <Windows.h>
-#include <bcrypt.h>
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -22,6 +17,7 @@ using namespace rex::system::xam;
 using Json = nlohmann::json;
 namespace {
 constexpr uint32_t kCancelled = 995, kInvalid = 13, kOffline = 1231, kTimeout = 1460;
+constexpr uint32_t kFileNotFound = 2, kInsufficientBuffer = 122;
 void Require(bool value) { if (!value) throw std::runtime_error("Invalid native community data"); }
 int64_t Decimal(const Json& value) {
   Require(value.is_string());
@@ -66,7 +62,7 @@ std::string Hex(std::span<const unsigned char> bytes) {
 }
 std::string Reference() {
   unsigned char bytes[16];
-  Require(BCryptGenRandom(nullptr, bytes, sizeof(bytes), BCRYPT_USE_SYSTEM_PREFERRED_RNG) >= 0);
+  SecureRandomBytes(bytes);
   return Hex(bytes);
 }
 bool ValidReference(const Json& value) {
@@ -79,7 +75,7 @@ bool ValidHash(std::string_view value) {
 }
 uint32_t Error(const cave::community::HttpResult& result) {
   if (result) return 0;
-  if (result.error == ERROR_CANCELLED || result.error == kCancelled) return kCancelled;
+  if (result.error == kHttpCancelled || result.error == kCancelled) return kCancelled;
   return result.error ? result.error : result.status ? kInvalid : kOffline;
 }
 NativeSchema ValidateSchema(NativeSchema schema) {
@@ -117,7 +113,7 @@ void NativeService::Enqueue(Task task) {
   {
     std::lock_guard lock(mutex_);
     if (stopping_) error = kCancelled;
-    else if (tasks_.size() >= 8) error = ERROR_BUSY;
+    else if (tasks_.size() >= 8) error = kHttpBusy;
     else tasks_.push_back(std::move(task));
   }
   if (error) task.fail(error); else wake_.notify_one();
@@ -325,9 +321,9 @@ CommunityReplayResult NativeService::ReplayNow(const CommunityReplay& request,Cl
   }
   Require(request.record.empty());
   auto found=downloads_.find({request.view,request.xuid});
-  if(found==downloads_.end() || found->second.replay.empty())return {ERROR_FILE_NOT_FOUND,{}};
+  if(found==downloads_.end() || found->second.replay.empty())return {kFileNotFound,{}};
   const auto& reference=found->second;
-  if(reference.bytes>request.capacity)return {ERROR_INSUFFICIENT_BUFFER,{}};
+  if(reference.bytes>request.capacity)return {kInsufficientBuffer,{}};
   auto reply=Http("/replays/"+reference.replay,nullptr,deadline);
   if(auto error=Error(reply))return {error,{}};
   Require(reply.body.at("id")==reference.replay && reply.body.at("format")==std::string(schema_.replay_format) &&

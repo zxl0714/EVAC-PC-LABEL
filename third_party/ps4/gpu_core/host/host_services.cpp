@@ -1,4 +1,8 @@
+#ifdef _WIN32
 #include <Windows.h>
+#else
+#include <pthread.h>
+#endif
 
 #include <atomic>
 #include <cstdio>
@@ -46,6 +50,12 @@ bool IsNeoMode() { return settings.neo; }
 bool AmdAntiLagRequested() { return settings.amd_anti_lag; }
 bool ReflexRequested() { return settings.reflex; }
 bool HasPresentationSupport() { return settings.native_window != nullptr || settings.presentation_support; }
+#ifdef __linux__
+void SetCacheSignalCallback(bool (*callback)(void*, void*) noexcept) {
+  if (!settings.set_cache_fault_handler) throw std::runtime_error("Missing GPU memory fault dispatcher");
+  settings.set_cache_fault_handler(callback);
+}
+#endif
 const std::filesystem::path& PipelineCacheDirectory() { return settings.pipeline_cache_directory; }
 void TimingLog(const char* format, ...) noexcept {
   char buffer[2048];
@@ -142,6 +152,7 @@ std::string GetUserPathString(PathType type) {
 
 namespace Common {
 void SetCurrentThreadName(const char *name) {
+#ifdef _WIN32
   const int length =
       MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, nullptr, 0);
   if (!length) {
@@ -153,6 +164,11 @@ void SetCurrentThreadName(const char *name) {
       FAILED(SetThreadDescription(GetCurrentThread(), wide.c_str()))) {
     throw std::runtime_error("Could not name GPU worker thread");
   }
+#else
+  std::string short_name(name);
+  short_name.resize(std::min<std::size_t>(15, short_name.size()));
+  if (pthread_setname_np(pthread_self(), short_name.c_str())) throw std::runtime_error("Could not name GPU worker thread");
+#endif
 }
 } // namespace Common
 

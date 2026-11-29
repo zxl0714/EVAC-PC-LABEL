@@ -6,8 +6,7 @@
 #include "esprade_latency.h"
 #include "program_identity.h"
 #include "common/settings.h"
-#include <Windows.h>
-#include <bcrypt.h>
+#include "../content/read_patches.h"
 #include <algorithm>
 #include <bit>
 #include <map>
@@ -24,14 +23,7 @@ constexpr std::uint64_t kStrings=0x61000035, kStringBytes=0x61000037,
     kSymbols=0x61000039, kSymbolBytes=0x6100003f;
 void Require(bool okay, const char* error) { if (!okay) throw std::runtime_error(error); }
 std::array<std::uint8_t,32> Hash(std::span<const std::uint8_t> source) {
-    BCRYPT_ALG_HANDLE algorithm{};
-    Require(BCryptOpenAlgorithmProvider(&algorithm,BCRYPT_SHA256_ALGORITHM,nullptr,0)>=0,"Cannot open SHA-256");
-    std::array<std::uint8_t,32> result{};
-    const auto status=BCryptHash(algorithm,nullptr,0,const_cast<PUCHAR>(source.data()),
-        static_cast<ULONG>(source.size()),result.data(),static_cast<ULONG>(result.size()));
-    BCryptCloseAlgorithmProvider(algorithm,0);
-    Require(status>=0,"Cannot hash ELF input");
-    return result;
+    return std::bit_cast<std::array<std::uint8_t,32>>(kt::content::ReadPatchHash(std::as_bytes(source)));
 }
 struct Header { std::uint32_t kind{},flags{}; std::uint64_t offset{},address{},file_size{},memory_size{},alignment{}; };
 struct Symbol { std::string name; std::uint8_t type{},binding{}; std::uint16_t section{}; std::uint64_t value{},size{}; };
@@ -244,7 +236,7 @@ PreparedElf PrepareElf(std::span<const std::uint8_t> source,bool module,std::spa
         } else if (module && (symbol.binding==1 || symbol.binding==2)) {
             Require(exports.size()<10000,"Prepared ELF export limit exceeded");
             Require(symbol.section!=0xfff1 && (symbol.type==1 || symbol.type==2),"Unsupported exported symbol kind");
-            Require(elf.Contains(symbol.value,(std::max)(1ull,symbol.size),symbol.type==2),"Export lies outside its mapped segment");
+            Require(elf.Contains(symbol.value,std::max<std::uint64_t>(1,symbol.size),symbol.type==2),"Export lies outside its mapped segment");
             auto identity=elf.Identify(i,true);
             Require(identities.emplace(identity.friendly,identity.library,identity.module).second,"Duplicate ELF export identity");
             exports.push_back(std::move(identity));
@@ -295,7 +287,7 @@ PreparedElf PrepareElf(std::span<const std::uint8_t> source,bool module,std::spa
     const std::string_view magic=module?"KTMODULE":"KTPROBE1";
     writer.Raw({reinterpret_cast<const std::uint8_t*>(magic.data()),magic.size()});
     for (std::uint64_t value:{image_size,elf.entry,static_cast<std::uint64_t>(segments),
-            static_cast<std::uint64_t>(elf.relocations.size()),static_cast<std::uint64_t>(imports.size()),elf.procparam,std::uint64_t(!libc.empty())|2ull|(distinct_contract?4ull:0ull)}) writer.Value(value);
+            static_cast<std::uint64_t>(elf.relocations.size()),static_cast<std::uint64_t>(imports.size()),elf.procparam,std::uint64_t(!libc.empty())|2u|(distinct_contract?4u:0u)}) writer.Value(value);
     writer.Raw(sha);
     const bool patch_raw=module && EspradeLatencyModule(sha);
     std::string_view patch_equivalent;
@@ -336,7 +328,7 @@ PreparedElf PrepareElf(std::span<const std::uint8_t> source,bool module,std::spa
                 Require(import_indices.contains(static_cast<std::size_t>(relocation.symbol)),"Relocation references an empty undefined symbol");
                 kind=1; value=import_indices.at(static_cast<std::size_t>(relocation.symbol));
             } else if (symbol.section==0xfff1) {kind=2;value=symbol.value;}
-            else { Require(elf.Contains(symbol.value,(std::max)(1ull,symbol.size)),"Defined relocation symbol lies outside mapped segments"); value=symbol.value; }
+            else { Require(elf.Contains(symbol.value,std::max<std::uint64_t>(1,symbol.size)),"Defined relocation symbol lies outside mapped segments"); value=symbol.value; }
         }
         writer.Value(relocation.address);writer.Value(kind);writer.Value(value);writer.Value(relocation.addend);
     }

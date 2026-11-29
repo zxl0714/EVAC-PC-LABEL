@@ -1,3 +1,5 @@
+#include "../../../backends/xbox360/platform/module_symbols.h"
+#include <rex/thread.h>
 #include "logic_trace.h"
 #include "input_trace_policy.h"
 #include <rex/cvar.h>
@@ -5,8 +7,7 @@
 #include <rex/memory.h>
 #include <rex/system/xmemory.h>
 #include <rex/logging.h>
-#include <windows.h>
-#include <bcrypt.h>
+#include "common/community/replay_encoding.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -90,8 +91,8 @@ void Content(unsigned module,const State& state,std::span<const std::uint8_t> by
 }
 }
 
-extern "C" __declspec(dllexport) bool SdojLogicTraceEnabled() { return REXCVAR_GET(sdoj_logic_trace); }
-extern "C" __declspec(dllexport) bool SdojLogicContentEnabled() {
+extern "C" CAVE_MODULE_EXPORT bool SdojLogicTraceEnabled() { return REXCVAR_GET(sdoj_logic_trace); }
+extern "C" CAVE_MODULE_EXPORT bool SdojLogicContentEnabled() {
     return REXCVAR_GET(sdoj_logic_trace) && REXCVAR_GET(sdoj_logic_content_from) &&
            REXCVAR_GET(sdoj_logic_content_count);
 }
@@ -99,7 +100,7 @@ extern "C" __declspec(dllexport) bool SdojLogicContentEnabled() {
 // Disc CA022100 88032D68: the tilemap emitter has already computed its
 // 64x64 source-map origin and packed destination. Observe the 11x9 cells it
 // will actually index, including the first column, before emitting commands.
-extern "C" __declspec(dllexport) void SdojLogicTilemapEvent(
+extern "C" CAVE_MODULE_EXPORT void SdojLogicTilemapEvent(
     std::uint32_t map,std::uint32_t row,std::uint32_t column,std::uint32_t xy,
     std::uint32_t bank,std::uint32_t color,std::uint32_t observed_lr) {
     if(!SdojLogicContentEnabled())return;
@@ -108,7 +109,7 @@ extern "C" __declspec(dllexport) void SdojLogicTilemapEvent(
     {
         std::lock_guard lock(gate);
         auto& state=states[0];
-        if(!state.pending || state.thread!=GetCurrentThreadId() ||
+        if(!state.pending || state.thread!=rex::thread::current_thread_system_id() ||
            !SelectedContent(state.logic) || state.tilemap_emitted>=32)return;
         generation=state.generation;logic=state.logic;sample=++state.tilemap_emitted;
     }
@@ -147,14 +148,14 @@ void SdojLogicTraceEvent(std::uint32_t module,std::uint32_t phase,std::uint32_t 
         // supplies its gameplay inputs later; do not label this as the decoded
         // replay input. Completed command bytes remain a playback comparison.
         ++state.logic; state.pending=true; state.buffer=0; state.command_begins=0;
-        state.thread=GetCurrentThreadId(); state.input_valid=false;
+        state.thread=rex::thread::current_thread_system_id(); state.input_valid=false;
         state.slow_valid=false;
         state.tilemap_emitted=0;
         if(const auto bytes=Read(sdoj::diagnostics::CoreInputBlock(module),176))
             if(const auto input=sdoj::diagnostics::DecodeCoreInput(*bytes)) {
                 state.input=*input; state.input_valid=true;
             }
-    } else if(state.pending && state.thread==GetCurrentThreadId()) {
+    } else if(state.pending && state.thread==rex::thread::current_thread_system_id()) {
         ++state.batch; ++state.command_begins; state.buffer=argument;
         for(auto& binding:state.completed)if(binding.buffer==argument)binding={};
     }
@@ -164,7 +165,7 @@ void SdojLogicTraceEvent(std::uint32_t module,std::uint32_t phase,std::uint32_t 
 // Its slowdown formula reads that pair at 88123E3C/40. Observe the actual
 // registers, not a later asynchronous guest-memory snapshot; never substitute
 // values here. A buffer address alone is not a frame identity after reuse.
-extern "C" __declspec(dllexport) void SdojLogicMetricsEvent(
+extern "C" CAVE_MODULE_EXPORT void SdojLogicMetricsEvent(
     std::uint32_t module,std::uint32_t phase,std::uint32_t first,std::uint32_t second) {
     if(!REXCVAR_GET(sdoj_logic_trace) || module!=1 || phase>2)return;
     std::uint64_t generation{},logic{},source{},sequence{};
@@ -180,7 +181,7 @@ extern "C" __declspec(dllexport) void SdojLogicMetricsEvent(
             return;
         }
         if(phase==2) {
-            if(state.pending && state.thread==GetCurrentThreadId()) {
+            if(state.pending && state.thread==rex::thread::current_thread_system_id()) {
                 state.slow_stat0=first; state.slow_stat1=second; state.slow_valid=true;
                 state.slow_metrics_sequence=state.metrics_emitted;
             }
@@ -201,14 +202,14 @@ extern "C" __declspec(dllexport) void SdojLogicMetricsEvent(
 // Called at the reviewed gameplay wait AFTER its baseline capture and BEFORE
 // publishing the completion fence. The writer still owns its immutable result;
 // do not retain a span after returning or hash a GPU/Present-owned pointer.
-extern "C" __declspec(dllexport) void SdojLogicParkEvent(
+extern "C" CAVE_MODULE_EXPORT void SdojLogicParkEvent(
     std::uint32_t module,std::uint32_t buffer,std::uint32_t cursor,std::uint32_t depth) {
     if(!REXCVAR_GET(sdoj_logic_trace) || module<1 || module>2)return;
     State snapshot;
     {
         std::lock_guard lock(gate);
         auto& state=states[module-1];
-        if(!state.pending || state.thread!=GetCurrentThreadId())return;
+        if(!state.pending || state.thread!=rex::thread::current_thread_system_id())return;
         state.pending=false;
         if(state.emitted++>=Limit)return;
         snapshot=state;
@@ -227,15 +228,8 @@ extern "C" __declspec(dllexport) void SdojLogicParkEvent(
             (*bytes)[bytes->size()-3]!=0xff || (*bytes)[bytes->size()-2]!=0xff ||
             (*bytes)[bytes->size()-1]!=0xff) { valid=false; issue="missing_sentinel"; }
     if(valid) {
-        std::array<std::uint8_t,32> digest{};
-        if(BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,const_cast<PUCHAR>(bytes->data()),
-                      ULONG(bytes->size()),digest.data(),ULONG(digest.size()))<0) {
-            valid=false; issue="hash_failure";
-        } else {
-            constexpr char hex[]="0123456789abcdef";
-            hash.clear(); hash.reserve(64);
-            for(auto byte:digest) { hash+=hex[byte>>4]; hash+=hex[byte&15]; }
-        }
+        try { hash=cave::community::ReplaySha256(*bytes); }
+        catch(const std::exception&) { valid=false;issue="hash_failure"; }
     }
     if(!state_valid) {valid=false;issue="core_state_mapping";}
     if(valid) {

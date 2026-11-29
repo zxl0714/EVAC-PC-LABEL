@@ -60,7 +60,7 @@ def prepare(manifest, metadata, output, table_root=None):
         for symbol in item['globalRoots']:
             cmake+=f'  "{symbol}=espgaluda_stage_{item["tag"]}_{symbol}"\n'
         cmake+=')\n'
-        cmake+=f'target_compile_options({name} PRIVATE /bigobj)\n'
+        cmake+='target_compile_options('+name+' PRIVATE $<$<BOOL:${MSVC}>:/bigobj> "${ps2_sse41}")\n'
         cmake+=f'set_target_properties({name} PROPERTIES UNITY_BUILD OFF)\n'
         cmake+=f'target_precompile_headers({name} PRIVATE "${{PS2_RUNTIME_INCLUDE}}/ps2_runtime.h"\n'
         cmake+=f'  "{item["directory"].as_posix()}/ps2_recompiled_functions.h" "{item["directory"].as_posix()}/ps2_recompiled_stubs.h")\n'

@@ -1,3 +1,5 @@
+#include "../../../backends/xbox360/platform/module_symbols.h"
+#include <rex/thread.h>
 #include "input_trace_policy.h"
 #include "render_trace_policy.h"
 #include "logic_trace.h"
@@ -10,7 +12,6 @@
 #include <rex/input/guest_input_frame.h>
 #include <rex/ui/flags.h>
 #include <rex/logging.h>
-#include <windows.h>
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -96,7 +97,7 @@ void LogContent(unsigned module, const Content& content, bool baseline) {
 
 // Phases 1..4 reuse the reviewed copy / swap / wait sites. 5..8 observe the
 // command writer and the renderer's actual source argument, not the next swap.
-extern "C" __declspec(dllexport) void SdojLatencyEvent(
+extern "C" CAVE_MODULE_EXPORT void SdojLatencyEvent(
     std::uint32_t module, std::uint32_t phase, std::uint32_t argument) {
     SdojLogicTraceEvent(module,phase,argument);
     if (!REXCVAR_GET(sdoj_latency_trace) || module < 1 || module > 2 || phase > 10) return;
@@ -168,7 +169,7 @@ extern "C" __declspec(dllexport) void SdojLatencyEvent(
         "wait_begin", "wait_end", "commands_begin", "commands_end",
         "render_source", "render_return", "callback_begin", "callback_end"};
     REXLOG_INFO("SDOJ_LATENCY seq={} t_us={} thread={} phase={} module={} generation={} host_iteration={} engine_frame={} epoch={} copies={} batches={} argument={:08X} current0={:08X} current1={:08X} consumed0={:08X} consumed1={:08X} countdown={} swap_serial={} writer={:08X} published={:08X} status={:08X} cursor={:08X} valid={} swap_stable={} rejected={} limit={} draw_list={:08X} no_guest_writes not_scanout_latency",
-        serial, now, GetCurrentThreadId(), names[phase], module, snapshot.generation,
+        serial, now, rex::thread::current_thread_system_id(), names[phase], module, snapshot.generation,
         iteration, engine_frame, epoch, snapshot.copies, snapshot.batches, argument,
         current0, current1, consumed0, consumed1, raw[0], raw[1], raw[2], raw[3],
         raw[4], cursor, valid, swap_before && swap_after && *swap_before == raw[1] && *swap_after == raw[1],
@@ -184,7 +185,7 @@ void SdojLatencyHostBegin() {
     const auto serial = sequence.fetch_add(1, std::memory_order_relaxed) + 1;
     if (serial <= MaxRecords) REXLOG_INFO(
         "SDOJ_LATENCY seq={} t_us={} thread={} phase=host_begin host_iteration={} engine_frame={} epoch={} rejected={} limit={} no_guest_writes not_scanout_latency",
-        serial, Now(), GetCurrentThreadId(), iteration, Value(sdoj::kFrameCounter),
+        serial, Now(), rex::thread::current_thread_system_id(), iteration, Value(sdoj::kFrameCounter),
         rex::input::GuestInputFrame(), rejected.load(), MaxRecords);
 }
 void SdojLatencyHostEnd() {
@@ -193,7 +194,7 @@ void SdojLatencyHostEnd() {
     const auto serial = sequence.fetch_add(1, std::memory_order_relaxed) + 1;
     if (serial <= MaxRecords) REXLOG_INFO(
         "SDOJ_LATENCY seq={} t_us={} thread={} phase=host_end host_iteration={} engine_frame={} epoch={} rejected={} limit={} no_guest_writes not_scanout_latency",
-        serial, Now(), GetCurrentThreadId(), host_iteration.load(), Value(sdoj::kFrameCounter),
+        serial, Now(), rex::thread::current_thread_system_id(), host_iteration.load(), Value(sdoj::kFrameCounter),
         rex::input::GuestInputFrame(), rejected.load(), MaxRecords);
 }
 
@@ -208,7 +209,7 @@ void SdojLatencySubmit(PPCRegister& buffer) {
     const auto iteration = host_iteration.load();
     const auto source = render_source_iteration.load() == iteration ? render_source_sequence.load() : 0;
     REXLOG_INFO("SDOJ_LATENCY seq={} t_us={} thread={} phase=guest_submit host_iteration={} engine_frame={} epoch={} render_source_seq={} native_dequeue_seq={} argument={:08X} packet={:08X} valid={} output_trace_enabled={} rejected={} limit={} no_guest_writes not_scanout_latency",
-        serial, Now(), GetCurrentThreadId(), iteration, Value(sdoj::kFrameCounter), rex::input::GuestInputFrame(),
+        serial, Now(), rex::thread::current_thread_system_id(), iteration, Value(sdoj::kFrameCounter), rex::input::GuestInputFrame(),
         source, native_dequeue_sequence, buffer.u32, valid ? physical + 28 : 0, valid,
         REXCVAR_GET(output_latency_trace), rejected.load(), MaxRecords);
 }
@@ -231,7 +232,7 @@ void NativeQueue(bool enqueue, std::uint32_t queue, std::uint32_t slot,
         ? render_source_sequence.load() : 0;
     if (!enqueue) native_dequeue_sequence = valid && *kind == 1 ? serial : 0;
     REXLOG_INFO("SDOJ_LATENCY seq={} t_us={} thread={} phase={} host_iteration={} engine_frame={} epoch={} render_source_seq={} queue={:08X} slot={:08X} kind={} frame_arg={:08X} capacity={} read={} write={} valid={} rejected={} limit={} no_guest_writes not_scanout_latency",
-        serial, Now(), GetCurrentThreadId(), enqueue ? "native_enqueue" : "native_dequeue",
+        serial, Now(), rex::thread::current_thread_system_id(), enqueue ? "native_enqueue" : "native_dequeue",
         iteration, Value(sdoj::kFrameCounter), rex::input::GuestInputFrame(), source, queue, slot,
         kind.value_or(0), argument.value_or(0), capacity.value_or(0), read.value_or(0), write.value_or(0),
         valid, rejected.load(), MaxRecords);
@@ -259,7 +260,7 @@ void NativeWait(const char* phase) {
     // The original callback clears the frame-wait flag. The begin hook is
     // immediately BEFORE the original store of one; it does not set the flag.
     REXLOG_INFO("SDOJ_LATENCY seq={} t_us={} thread={} phase={} host_iteration={} engine_frame={} epoch={} native_dequeue_seq={} wait_flag={} rejected={} limit={} no_guest_writes not_scanout_latency",
-        serial, Now(), GetCurrentThreadId(), phase, host_iteration.load(),
+        serial, Now(), rex::thread::current_thread_system_id(), phase, host_iteration.load(),
         Value(sdoj::kFrameCounter), rex::input::GuestInputFrame(), native_dequeue_sequence,
         Value(sdoj::kCallbackFlag), rejected.load(), MaxRecords);
 }

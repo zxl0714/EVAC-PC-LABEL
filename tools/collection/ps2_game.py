@@ -11,7 +11,7 @@ import struct
 import sys
 
 from project import ROOT, digest, reject_link
-from ps2_codegen import generate, tree_identity, equivalence_path, verify_equivalence, refresh_tool
+from ps2_codegen import native_tool, generate, tree_identity, equivalence_path, verify_equivalence, refresh_tool
 from ps2_disc import Iso9660, inspect as inspect_disc
 from ps2_module import analysis_elf, prepare_modules
 from ps2_translation_units import write_changed
@@ -24,7 +24,7 @@ METADATA = ROOT / 'games/espgaluda/analysis/manifest.json'
 def default_output():
     paths = [METADATA, Path(__file__), ROOT / 'tools/collection/ps2_module.py',
              ROOT / 'games/espgaluda/modules.json', ROOT / 'games/espgaluda/sdk_bindings.cpp',
-             ROOT / 'out/ps2-tools/bin/ps2_recomp.exe']
+             native_tool()]
     paths += [ROOT / 'tools/collection/ps2_codegen.py', ROOT / 'tools/collection/ps2_compact.py']
     fingerprint = hashlib.sha256(''.join(digest(path) for path in paths).encode()).hexdigest()[:20]
     return ROOT / '.local/ps2/espgaluda' / fingerprint
@@ -188,7 +188,7 @@ def generate_all(output, progress=None, refresh=False, source_identities=None):
                 import tomllib
                 previous = json.loads(report.read_text(encoding='utf-8'))
                 general = tomllib.loads(config.read_text(encoding='utf-8'))['general']
-                expected = dict(configSha256=digest(config), toolSha256=digest(ROOT / 'out/ps2-tools/bin/ps2_recomp.exe'),
+                expected = dict(configSha256=digest(config), toolSha256=digest(native_tool()),
                                 elfSha256=digest(Path(general['input'])), functionMapSha256=digest(Path(general['ghidra_output'])))
                 if 'sdk_bindings' in general:
                     expected['sdkBindingsSha256']=digest(Path(general['sdk_bindings']))

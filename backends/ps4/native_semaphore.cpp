@@ -3,7 +3,9 @@
 #include "native_host_timing.h"
 #include "native_threads.h"
 #include "diagnostics/monotonic_clock.h"
-#include <windows.h>
+#include "diagnostics/timing_trace.h"
+#include "sync/wait_signal.h"
+#include <cinttypes>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -39,21 +41,17 @@ struct Waiter {
     NativeSemaphoreWaitTiming timing{};
     std::atomic<std::uint64_t> wake_began{}, wake_finished{};
     WaitPrimitive primitive{};
-    HANDLE event{};
+    kt::sync::WaitEvent event;
     std::shared_ptr<Waiter> notify_next;
     std::atomic<bool> notification_finished{true};
-    Waiter(int count, int rank) : requested(count), priority(rank), primitive(wait_primitive.load()) {
-        if (primitive == WaitPrimitive::Event) {
-            event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-            if (!event) { throw std::bad_alloc(); }
-        }
-    }
-    ~Waiter() { if (event) { CloseHandle(event); } }
+    Waiter(int count, int rank) : requested(count), priority(rank), primitive(wait_primitive.load()), event(primitive == WaitPrimitive::Event) {}
     void Wake() noexcept {
-        if (primitive == WaitPrimitive::Event) {
-            if (!SetEvent(event)) { UnsupportedApi("native_semaphore_event_signal_failure", GetLastError(), nullptr); }
-        } else if (primitive == WaitPrimitive::Address) { WakeByAddressSingle(&result); }
-        else { ready.notify_one(); }
+        if (primitive == WaitPrimitive::ConditionVariable) {
+            ready.notify_one();
+            return;
+        }
+        const auto error = primitive == WaitPrimitive::Event ? event.Signal() : kt::sync::WakeAddress(result);
+        if (error) UnsupportedApi("native_semaphore_wake_failure", error, nullptr);
     }
 };
 static_assert(sizeof(std::atomic<int>) == 4 && std::atomic<int>::is_always_lock_free);
@@ -96,8 +94,8 @@ std::shared_ptr<Waiter> AcquireWaiter(int count, int priority) {
         // Success may have been observed before parking, leaving the previous
         // auto-reset event signaled. Only exclusive, finished-notifier reuse
         // permits resetting it; never reset a live notification.
-        if (reusable->event && !ResetEvent(reusable->event)) {
-            UnsupportedApi("native_semaphore_event_reset_failure", GetLastError(), nullptr);
+        if (reusable->primitive == WaitPrimitive::Event) {
+            if (const auto error = reusable->event.Reset()) UnsupportedApi("native_semaphore_event_reset_failure", error, nullptr);
         }
     }
     return reusable;
@@ -117,7 +115,7 @@ struct Registry {
 std::atomic<bool> fail_queue{}; // host-test injection before a waiter is published
 std::atomic<std::uint64_t> wait_sequence{}, signal_sequence{};
 
-template<typename Function> __declspec(noinline) int Api(const void* caller, Function&& function) {
+template<typename Function> [[gnu::noinline]] int Api(const void* caller, Function&& function) {
     try { return function(); }
     catch (const std::bad_alloc&) { return kMemory; }
     catch (...) { UnsupportedApi("native_semaphore_host_failure", 0, caller); }
@@ -164,7 +162,7 @@ int Create(Handle* output, const char* name, unsigned attributes, int initial, i
             id = registry.next; TraceNativeApi("sceKernelCreateSema", id, caller);
             registry.semaphores.emplace(id, std::move(semaphore)); ++registry.next; *output = id;
         }
-        std::printf("{\"event\":\"native_semaphore_create\",\"handle\":%llu,\"name_bytes\":%s,\"attributes\":%u,\"initial\":%d,\"maximum\":%d}\n",
+        std::printf("{\"event\":\"native_semaphore_create\",\"handle\":%" PRIu64 ",\"name_bytes\":%s,\"attributes\":%u,\"initial\":%d,\"maximum\":%d}\n",
             id, quoted.c_str(), attributes, initial, maximum);
         return 0;
     });
@@ -180,7 +178,7 @@ void Grant(Semaphore& semaphore, Notifications& notifications, const void* calle
         semaphore.count -= waiter->requested; entry = semaphore.waiters.erase(entry);
         if (!granted_at) { granted_at = kt::diagnostics::MonotonicMicroseconds(); }
         waiter->timing.granted_clock_us = granted_at;
-        waiter->timing.grant_thread = GetCurrentThreadId();
+        waiter->timing.grant_thread = kt::diagnostics::HostThreadId();
         waiter->timing.grant_caller = caller;
         notifications.Add(waiter); waiter->result.store(0, std::memory_order_release);
     }
@@ -220,7 +218,7 @@ int Wait(Handle id, int requested, unsigned* timeout, bool blocking, const void*
         waiter->timing.queued_waiters = static_cast<unsigned>(semaphore->waiters.size());
         waiter->timing.available_credits = static_cast<unsigned>(semaphore->count);
         if (sequence < 16) {
-            std::printf("{\"event\":\"native_semaphore_wait_begin\",\"handle\":%llu,\"requested\":%d,\"timed\":%s,\"timeout_us\":%u,\"sequence\":%llu}\n",
+            std::printf("{\"event\":\"native_semaphore_wait_begin\",\"handle\":%" PRIu64 ",\"requested\":%d,\"timed\":%s,\"timeout_us\":%u,\"sequence\":%" PRIu64 "}\n",
                 id, requested, timeout ? "true" : "false", budget, sequence);
         }
         try {
@@ -230,7 +228,7 @@ int Wait(Handle id, int requested, unsigned* timeout, bool blocking, const void*
                 const auto deadline = start + std::chrono::microseconds(budget);
                 lock.unlock();
                 while (waiter->result.load(std::memory_order_acquire) == kPending) {
-                    DWORD milliseconds = INFINITE;
+                    std::uint32_t milliseconds = kt::sync::infinite;
                     if (timeout) {
                         const auto now = std::chrono::steady_clock::now();
                         if (now >= deadline) {
@@ -242,28 +240,15 @@ int Wait(Handle id, int requested, unsigned* timeout, bool blocking, const void*
                             lock.unlock(); break;
                         }
                         const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - now).count();
-                        milliseconds = static_cast<DWORD>(remaining);
+                        milliseconds = static_cast<std::uint32_t>(remaining);
                     }
-                    if (waiter->primitive == WaitPrimitive::Event) {
-                        waiter->timing.park_began_clock_us = kt::diagnostics::MonotonicMicroseconds();
-                        ++waiter->timing.park_calls;
-                        const auto status = WaitForSingleObject(waiter->event, milliseconds);
-                        const auto error = status == WAIT_FAILED ? GetLastError() : ERROR_SUCCESS;
-                        waiter->timing.park_returned_clock_us = kt::diagnostics::MonotonicMicroseconds();
-                        if (status != WAIT_OBJECT_0 && status != WAIT_TIMEOUT) {
-                            UnsupportedApi("native_semaphore_event_wait_failure", error, caller);
-                        }
-                    } else {
-                        int pending = kPending;
-                        waiter->timing.park_began_clock_us = kt::diagnostics::MonotonicMicroseconds();
-                        ++waiter->timing.park_calls;
-                        const auto status = WaitOnAddress(&waiter->result, &pending, sizeof(pending), milliseconds);
-                        const auto error = status ? ERROR_SUCCESS : GetLastError();
-                        waiter->timing.park_returned_clock_us = kt::diagnostics::MonotonicMicroseconds();
-                        if (!status && error != ERROR_TIMEOUT) {
-                            UnsupportedApi("native_semaphore_address_wait_failure", error, caller);
-                        }
-                    }
+                    waiter->timing.park_began_clock_us = kt::diagnostics::MonotonicMicroseconds();
+                    ++waiter->timing.park_calls;
+                    bool consumed{};
+                    const auto error = waiter->primitive == WaitPrimitive::Event ? waiter->event.Wait(milliseconds, consumed) :
+                        kt::sync::ParkAddress(waiter->result, kPending, milliseconds);
+                    waiter->timing.park_returned_clock_us = kt::diagnostics::MonotonicMicroseconds();
+                    if (error) UnsupportedApi("native_semaphore_park_failure", error, caller);
                     // Spurious/early wakes recheck the predicate and original
                     // deadline; a wake that precedes parking is not lost.
                 }
@@ -296,7 +281,7 @@ int Wait(Handle id, int requested, unsigned* timeout, bool blocking, const void*
             *timeout = result || elapsed >= budget ? 0 : budget - static_cast<unsigned>(elapsed);
         }
         if (sequence < 16) {
-            std::printf("{\"event\":\"native_semaphore_wait_end\",\"handle\":%llu,\"result\":%d,\"sequence\":%llu}\n", id, result, sequence);
+            std::printf("{\"event\":\"native_semaphore_wait_end\",\"handle\":%" PRIu64 ",\"result\":%d,\"sequence\":%" PRIu64 "}\n", id, result, sequence);
         }
         if (fixture_timing) { *fixture_timing = waiter->timing; }
         // Never format/log while holding the gate being diagnosed. Keep slow
@@ -327,7 +312,7 @@ int Signal(Handle id, int count, const void* caller) {
         if (count <= 0 || count > semaphore->maximum - semaphore->count) { return kInvalid; }
         semaphore->count += count; Grant(*semaphore, notifications, caller);
         if (signal_sequence.fetch_add(1, std::memory_order_relaxed) < 16) {
-            std::printf("{\"event\":\"native_semaphore_signal\",\"handle\":%llu,\"added\":%d,\"remaining\":%d,\"waiters\":%zu}\n", id, count, semaphore->count, semaphore->waiters.size());
+            std::printf("{\"event\":\"native_semaphore_signal\",\"handle\":%" PRIu64 ",\"added\":%d,\"remaining\":%d,\"waiters\":%zu}\n", id, count, semaphore->count, semaphore->waiters.size());
         }
         lock.unlock(); notifications.NotifyAll();
         return 0;
@@ -408,7 +393,7 @@ static bool SemaphoreSelfTestForPrimitive(WaitPrimitive primitive) {
     };
     const auto await = [](const auto& predicate) {
         const auto deadline = std::chrono::steady_clock::now() + 2s;
-        while (!predicate() && std::chrono::steady_clock::now() < deadline) { Sleep(1); }
+        while (!predicate() && std::chrono::steady_clock::now() < deadline) { std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
         return predicate();
     };
     const auto queued = [&](Handle id, std::size_t count) {
@@ -431,8 +416,9 @@ static bool SemaphoreSelfTestForPrimitive(WaitPrimitive primitive) {
         previous->Wake(); // A result may be observed before the old wait parks.
         previous.reset();
         auto reused = AcquireWaiter(1, 700);
+        bool consumed{};
         check("exclusive_waiter_reuse_clears_an_unconsumed_event_signal", reused.get() == identity &&
-            reused->result == kPending && (!reused->event || WaitForSingleObject(reused->event, 0) == WAIT_TIMEOUT));
+            reused->result == kPending && (primitive != WaitPrimitive::Event || (!reused->event.Wait(0, consumed) && !consumed)));
     }
     Handle absent = 73;
     check("bounded_opaque_name_and_safe_json_escaping", Create(&absent, std::string(32, 'a').c_str(), 1, 0, 1, nullptr, nullptr) == kName && absent == 73 &&
@@ -477,7 +463,7 @@ static bool SemaphoreSelfTestForPrimitive(WaitPrimitive primitive) {
         Notifications notifications;
         {
             const auto state = Find(delayed); std::lock_guard lock(state->gate);
-            ++state->count; Grant(*state, notifications); Sleep(250); // force scheduling after the timeout budget
+            ++state->count; Grant(*state, notifications); std::this_thread::sleep_for(std::chrono::milliseconds(250)); // force scheduling after the timeout budget
         }
         notifications.NotifyAll();
         worker.join();
@@ -490,10 +476,10 @@ static bool SemaphoreSelfTestForPrimitive(WaitPrimitive primitive) {
         // Cleanup must not depend on an earlier assertion succeeding, otherwise
         // one timing failure poisons the registry check of later primitives.
         const auto deleted = Delete(delayed, nullptr);
-        std::printf("{\"event\":\"semaphore_timeout_fixture\",\"primitive\":\"%s\",\"elapsed_us\":%llu,\"remaining_us\":%u,\"deleted\":%d}\n",
+        std::printf("{\"event\":\"semaphore_timeout_fixture\",\"primitive\":\"%s\",\"elapsed_us\":%" PRIu64 ",\"remaining_us\":%u,\"deleted\":%d}\n",
             NativeSemaphoreWaitName(),static_cast<unsigned long long>(elapsed),remaining,deleted);
         check("reserved_signal_wins_race_and_remaining_timeout_matches_actual_elapsed_time", waiting && value == 0 && budget_valid && deleted == 0);
-        check("grant_to_resume_delay_is_distinct_from_waiting_for_a_signal", timing.grant_thread == GetCurrentThreadId() &&
+        check("grant_to_resume_delay_is_distinct_from_waiting_for_a_signal", timing.grant_thread == kt::diagnostics::HostThreadId() &&
             timing.queued_clock_us <= timing.granted_clock_us && timing.resumed_clock_us - timing.granted_clock_us >= 150000);
         check("waiter_park_return_is_separate_from_notifier_wake_return", timing.park_calls >= 1 &&
             timing.queued_clock_us <= timing.park_began_clock_us && timing.park_began_clock_us <= timing.park_returned_clock_us &&
@@ -527,7 +513,7 @@ static bool SemaphoreSelfTestForPrimitive(WaitPrimitive primitive) {
             Notifications notifications;
             ++state->count; Grant(*state, notifications); notifications.NotifyAll();
             if (primitive != WaitPrimitive::ConditionVariable) { expected_resume = await([&] { return value == 0; }); }
-            else { Sleep(5); expected_resume = value == kPending; }
+            else { std::this_thread::sleep_for(std::chrono::milliseconds(5)); expected_resume = value == kPending; }
         }
         worker.join();
         check("published_success_resumes_without_reacquiring_gate_while_cv_requires_it", waiting && expected_resume && value == 0 && Delete(selected, nullptr) == 0);

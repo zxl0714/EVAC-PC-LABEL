@@ -1,5 +1,11 @@
+#include <atomic>
+#ifdef _WIN32
 #define VK_USE_PLATFORM_WIN32_KHR 1
 #include <Windows.h>
+#include "../../common/windows_fullscreen_cursor.h"
+#else
+#include "sdl_vulkan_window.h"
+#endif
 #include "gs_display.h"
 #include "native_host.h"
 #include "startup_trace.h"
@@ -16,7 +22,6 @@
 #include "state_archive.h"
 #include "reflex.h"
 #include "../../common/deadline_wait.h"
-#include "../../common/windows_fullscreen_cursor.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -32,6 +37,7 @@ namespace cave::ps2 {
 using gs_crash::Stage;
 Vulkan::Program* CreateGsPresentProgram(Vulkan::Device& device,bool rotate);
 namespace {
+#ifdef _WIN32
 // RTSS recorded an overlay barrier on the first game present after the
 // PS4-to-PS2 handoff. Exclude its implicit layer for creation of this
 // instance. The dispatch chain of the existing PS4 instance is independent.
@@ -74,20 +80,27 @@ bool HasRtssVulkanLayer() {
         return std::strcmp(layer.layerName,"VK_LAYER_RTSS")==0;
     });
 }
+#endif
 class NativeWindow final : public Vulkan::WSIPlatform {
 public:
+#ifdef _WIN32
     HWND handle{};
     HANDLE closeEvent{};
     SIZE lastExtent{};
+    cave::FullscreenCursor cursor;
+    WINDOWPLACEMENT placement{sizeof(WINDOWPLACEMENT)};
+#else
+    SdlVulkanWindow window;
+    const std::atomic<bool>* borrowedClose{};
+    std::pair<unsigned, unsigned> borrowedExtent{};
+#endif
     bool borrowed=false;
     bool closed=false;
     bool fullscreen=false;
-    cave::FullscreenCursor cursor;
     bool swapchainReady=false;
     bool dxgiPresent=false;
     bool preferDxgi=false;
     unsigned swapchainGeneration{};
-    WINDOWPLACEMENT placement{sizeof(WINDOWPLACEMENT)};
     std::function<void(unsigned,bool)> keyHandler;
     std::exception_ptr inputFailure;
     std::chrono::steady_clock::time_point nextMessagePoll{};
@@ -96,8 +109,9 @@ public:
     PFN_vkAntiLagUpdateAMD amdUpdate{};
     VkDevice amdDevice{};
     std::atomic<uint64_t> amdField{};
-    NativeWindow(unsigned width,unsigned height,const std::wstring& title,bool enable,bool amd,HWND existing,HANDLE quit)
-        :handle(existing),closeEvent(quit),borrowed(existing != nullptr),reflex(enable),amdRequested(amd) {
+    NativeWindow(unsigned width,unsigned height,const std::wstring& title,bool enable,bool amd,void* existing,void* quit)
+#ifdef _WIN32
+        :handle(static_cast<HWND>(existing)),closeEvent(static_cast<HANDLE>(quit)),borrowed(existing != nullptr),reflex(enable),amdRequested(amd) {
         if(borrowed) {
             DWORD process{};
             if(!closeEvent || !GetWindowThreadProcessId(handle,&process) || process!=GetCurrentProcessId())
@@ -118,6 +132,15 @@ public:
         if(!handle)throw std::runtime_error("Cannot create PS2 Vulkan window");
     }
     ~NativeWindow() override{if(handle && !borrowed)DestroyWindow(handle);}
+    bool Minimized() const { return IsIconic(handle); }
+    bool Focused() const { return GetForegroundWindow()==GetAncestor(handle,GA_ROOT); }
+    void Show() { if (!borrowed) ShowWindow(handle,SW_SHOWNORMAL); }
+#else
+        :window(width,height,title,static_cast<SDL_Window*>(existing)),borrowedClose(static_cast<const std::atomic<bool>*>(quit)),borrowed(existing!=nullptr),reflex(enable),amdRequested(amd) {}
+    bool Minimized() const { return window.Minimized(); }
+    bool Focused() const { return window.Focused(); }
+    void Show() { if (!borrowed) SDL_ShowWindow(window.Get()); }
+#endif
     void event_device_created(Vulkan::Device* gpu) override {
         if (!amdRequested) return;
         if (gpu->get_gpu_properties().vendorID==0x1002 && gpu->get_device_features().anti_lag_features.antiLag) {
@@ -145,6 +168,7 @@ public:
     }
     void event_swapchain_destroyed() override {swapchainReady=false;dxgiPresent=false;amdField=0;reflex.Disconnect();}
     void event_device_destroyed() override {amdUpdate=nullptr;amdDevice=VK_NULL_HANDLE;reflex.ReleaseDevice();}
+#ifdef _WIN32
     VkSurfaceKHR create_surface(VkInstance instance,VkPhysicalDevice) override {
         VkWin32SurfaceCreateInfoKHR info{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
         info.hinstance=reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(handle,GWLP_HINSTANCE));info.hwnd=handle;
@@ -156,9 +180,15 @@ public:
     std::vector<const char*> get_instance_extensions() override {
         return {VK_KHR_SURFACE_EXTENSION_NAME,VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
     }
-    VkFormat get_preferred_format() override{return VK_FORMAT_B8G8R8A8_UNORM;}
     uint32_t get_surface_width() override{RECT size{};GetClientRect(handle,&size);return uint32_t(size.right);}
     uint32_t get_surface_height() override{RECT size{};GetClientRect(handle,&size);return uint32_t(size.bottom);}
+#else
+    VkSurfaceKHR create_surface(VkInstance instance,VkPhysicalDevice) override { return window.CreateSurface(instance); }
+    std::vector<const char*> get_instance_extensions() override { return window.Extensions(); }
+    uint32_t get_surface_width() override { return window.Extent().first; }
+    uint32_t get_surface_height() override { return window.Extent().second; }
+#endif
+    VkFormat get_preferred_format() override{return VK_FORMAT_B8G8R8A8_UNORM;}
     bool alive(Vulkan::WSI&) override{return !closed;}
     void block_until_wsi_forward_progress(Vulkan::WSI& wsi) override {
         const auto start = frame_trace::Stamp();
@@ -174,6 +204,7 @@ public:
         const auto now=std::chrono::steady_clock::now();
         if(now<nextMessagePoll)return;
         nextMessagePoll=now+std::chrono::microseconds(500);
+#ifdef _WIN32
         if(borrowed) {
             RECT area{};
             if(WaitForSingleObject(closeEvent,0)!=WAIT_TIMEOUT || !GetClientRect(handle,&area)) {
@@ -189,8 +220,22 @@ public:
             if(message.message==WM_QUIT){closed=true;continue;}
             TranslateMessage(&message);DispatchMessageW(&message);
         }
+#else
+        if (borrowed) {
+            if (borrowedClose && borrowedClose->load()) { closed = true; return; }
+            const auto extent = window.Extent();
+            if (extent != borrowedExtent) { borrowedExtent = extent; resize = true; }
+            return;
+        }
+        window.Poll(closed,resize,[this](unsigned key,bool down,bool repeat) {
+            if (down && !repeat && key == cave::key::F1+8) pixel_trace::Arm();
+            if (key == cave::key::F1+10) { if (down && !repeat) ToggleFullscreen(); }
+            else if (keyHandler) keyHandler(key,down);
+        });
+#endif
     }
     void poll_input_async(Granite::InputTrackerHandler*) override{}
+#ifdef _WIN32
     uintptr_t get_native_window() override{return reinterpret_cast<uintptr_t>(handle);}
     bool prefer_dxgi_swapchain() const override {return preferDxgi;}
     static LRESULT CALLBACK Procedure(HWND handle,UINT message,WPARAM wparam,LPARAM lparam) {
@@ -234,6 +279,9 @@ public:
         fullscreen=!fullscreen;
         cursor.FullscreenChanged(handle,fullscreen);
     }
+#else
+    void ToggleFullscreen() { window.ToggleFullscreen(); }
+#endif
 };
 }
 class GsDisplay::Impl {
@@ -283,7 +331,7 @@ public:
     std::shared_ptr<GsOverlay> overlay;
     std::vector<Vulkan::ImageHandle> overlayImages;
     std::vector<GsOverlay::Quad> overlayQuads;
-    Impl(unsigned width,unsigned height,const std::wstring& title,bool vsync,bool reflex,bool amd,HWND existing,HANDLE quit,
+    Impl(unsigned width,unsigned height,const std::wstring& title,bool vsync,bool reflex,bool amd,void* existing,void* quit,
          const GsPresentation& layout,std::shared_ptr<GsOverlay> art)
         :window(width,height,title,reflex,amd,existing,quit),presentation(layout),overlay(std::move(art)) {
         gs_crash::Start();
@@ -291,8 +339,10 @@ public:
         if(!Vulkan::Context::init_loader(nullptr))throw std::runtime_error("Vulkan loader unavailable");
         if(window.borrowed) {
             LogHostedGraphicsImages();
+#ifdef _WIN32
             window.preferDxgi=HasRtssVulkanLayer();
             if(window.preferDxgi)std::fputs("[ps2-dl-wsi] detected RTSS; requesting DXGI presentation\n",stderr);
+#endif
         }
         Util::register_thread_index(0);
         wsi.set_platform(&window);
@@ -312,8 +362,8 @@ public:
             wsi.set_present_mode(Vulkan::PresentMode::UnlockedForceTearing);
         }
         wsi.set_present_low_latency_mode(!vsync);
-        const auto* timingFeedback=_wgetenv(L"EVAC_PS2_PRESENT_FEEDBACK");
-        if(input_trace::Enabled() && timingFeedback && std::wcscmp(timingFeedback,L"1")==0)
+        const auto* timingFeedback=std::getenv("EVAC_PS2_PRESENT_FEEDBACK");
+        if(input_trace::Enabled() && timingFeedback && std::strcmp(timingFeedback,"1")==0)
             wsi.set_enable_timing_feedback(true);
         Vulkan::ContextCreationFlags disable=0;
         if(window.borrowed) {
@@ -329,7 +379,9 @@ public:
             std::fputs("[ps2-wsi] hosted VSync uses FIFO and descriptor sets\n",stderr);
         }
         {
+#ifdef _WIN32
             HostedRtssScope rtss(window.borrowed);
+#endif
             if(!wsi.init_context_from_platform(1,{},extra,disable))
                 throw std::runtime_error("Cannot initialize Vulkan context");
         }
@@ -437,15 +489,15 @@ public:
 GsDisplay::GsDisplay(unsigned width,unsigned height,const std::wstring& title,bool vsync,bool reflex,bool amd,
                      void* existingWindow,void* closeEvent,const GsPresentation& presentation,std::shared_ptr<GsOverlay> overlay)
     :impl(std::make_unique<Impl>(width,height,title,vsync,reflex,amd,
-         static_cast<HWND>(existingWindow),static_cast<HANDLE>(closeEvent),presentation,std::move(overlay))) {
+         existingWindow,closeEvent,presentation,std::move(overlay))) {
     const auto& gpu=impl->wsi.get_device().get_gpu_properties();
     std::fprintf(stderr,"[ps2-gs-present] transfer=gpu-sampled gpu=%s device=%04x driver_raw=%u render_thread=%lu hosted=%s\n",
-                 gpu.deviceName,gpu.deviceID,gpu.driverVersion,GetCurrentThreadId(),impl->window.borrowed?"true":"false");
+                 gpu.deviceName,gpu.deviceID,gpu.driverVersion,static_cast<unsigned long>(gs_crash::ThreadId()),impl->window.borrowed?"true":"false");
     impl->gs.reset(new GsDevice(impl->wsi.get_device()));
     impl->gs->SetWaitPump([this]{
         if(!Alive())throw GsWindowClosed();
     });
-    if(!impl->window.borrowed)ShowWindow(impl->window.handle,SW_SHOWNORMAL);
+    impl->window.Show();
 }
 GsDisplay::~GsDisplay()=default;
 GsDevice& GsDisplay::Device(){return *impl->gs;}
@@ -458,7 +510,7 @@ bool GsDisplay::Alive(){
 }
 bool GsDisplay::Focused() const {
     // Hosted Death Label draws into a disabled child. Its PS4 parent owns input.
-    return GetForegroundWindow()==GetAncestor(impl->window.handle,GA_ROOT);
+    return impl->window.Focused();
 }
 void GsDisplay::SetKeyHandler(std::function<void(unsigned,bool)> handler){impl->window.keyHandler=std::move(handler);}
 void GsDisplay::ToggleFullscreen(){impl->window.ToggleFullscreen();}
@@ -539,7 +591,7 @@ bool GsDisplay::EndWindowFrame(bool loading) {
     return impl->window.swapchainReady;
 }
 void GsDisplay::PresentLoadingFrame() {
-    if(IsIconic(impl->window.handle))return;
+    if(impl->window.Minimized())return;
     BeginWindowFrame();
     auto& device=impl->wsi.get_device();
     auto pass=device.get_swapchain_render_pass(Vulkan::SwapchainRenderPass::ColorOnly);
@@ -645,7 +697,7 @@ void GsDisplay::SetMenuPanel(unsigned width,unsigned height,std::span<const uint
 }
 
 void GsDisplay::PresentMenu() {
-    if (IsIconic(impl->window.handle)) return;
+    if (impl->window.Minimized()) return;
     WaitPreviousFrame();
     impl->gs->Flush();
     BeginWindowFrame();

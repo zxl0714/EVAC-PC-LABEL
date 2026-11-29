@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 from analysis_paths import private_output
 from project import ROOT, digest, reject_link, write_json_new
-from ps2_codegen import equivalence_path, generate, refresh_tool, tree_identity, validate_static_edges, verify_equivalence
+from ps2_codegen import native_tool, equivalence_path, generate, refresh_tool, tree_identity, validate_static_edges, verify_equivalence
 from ps2_compact import POLICY as COMPACT_POLICY, load_words
 from ps2_disc import Iso9660, inspect as inspect_disc
 from ps2_game import config_text, read_map
@@ -24,8 +24,8 @@ BOOT = 'SLUS_207.80'
 CORE = 1
 BANKS = (CORE, *range(4, 16), *range(17, 23), 33, 34, 35, 37, 38)
 METADATA = ROOT / 'games' / GAME / 'analysis/manifest.json'
-TOOL = ROOT / 'out/ps2-tools/bin/ps2_recomp.exe'
-VU_TOOL = TOOL.with_name('ps2_vu_aot.exe')
+TOOL = native_tool()
+VU_TOOL = native_tool(name='ps2_vu_aot')
 
 
 def metadata(path=METADATA):

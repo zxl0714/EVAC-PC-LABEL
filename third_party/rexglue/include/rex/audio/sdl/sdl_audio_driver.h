@@ -43,11 +43,11 @@ class SDLAudioDriver : public AudioDriver {
   bool sdl_initialized_ = false;
   uint8_t sdl_device_channels_ = 0;
 
-  static const uint32_t frame_frequency_ = 48000;
-  static const uint32_t frame_channels_ = 6;
-  static const uint32_t channel_samples_ = 256;
-  static const uint32_t frame_samples_ = frame_channels_ * channel_samples_;
-  static const uint32_t frame_size_ = sizeof(float) * frame_samples_;
+  static constexpr uint32_t frame_frequency_ = 48000;
+  static constexpr uint32_t frame_channels_ = 6;
+  static constexpr uint32_t channel_samples_ = 256;
+  static constexpr uint32_t frame_samples_ = frame_channels_ * channel_samples_;
+  static constexpr uint32_t frame_size_ = sizeof(float) * frame_samples_;
   struct QueuedFrame { float* data; uint64_t submitted_us; };
   std::queue<QueuedFrame> frames_queued_ = {};
   std::stack<float*> frames_unused_ = {};

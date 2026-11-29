@@ -1,8 +1,17 @@
 cmake_minimum_required(VERSION 3.25)
 project(KetsuiGpuCore LANGUAGES C CXX)
 
-if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    message(FATAL_ERROR "This integration target currently requires Windows x64 and clang-cl")
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang" OR
+   (NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+    message(FATAL_ERROR "The GPU runtime requires Clang on Windows or Linux x86-64")
+endif()
+
+if(WIN32)
+    set(GPU_WARNINGS /EHsc /W3)
+    set(HOST_WARNINGS /EHsc /W4)
+else()
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    set(HOST_WARNINGS -Wall -Wextra)
 endif()
 
 get_filename_component(KETSUI_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
@@ -71,10 +80,13 @@ set(GPU_SOURCES
     upstream/src/video_core/amdgpu/tiling.cpp
     host/host_services.cpp host/cache_memory.cpp host/depth_transfer.cpp host/pipeline_disk_cache.cpp)
 add_library(KetsuiGpuCore STATIC ${GPU_SOURCES})
+target_compile_definitions(KetsuiGpuCore PRIVATE KETSUI_HOST_MEMORY)
 add_dependencies(KetsuiGpuCore KetsuiGpuHostShaders)
 target_compile_features(KetsuiGpuCore PUBLIC cxx_std_23)
-target_compile_options(KetsuiGpuCore PRIVATE /EHsc /W3)
-target_compile_definitions(KetsuiGpuCore PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
+target_compile_options(KetsuiGpuCore PRIVATE ${GPU_WARNINGS})
+if(WIN32)
+    target_compile_definitions(KetsuiGpuCore PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
 target_include_directories(KetsuiGpuCore PUBLIC host upstream/src "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_include_directories(KetsuiGpuCore PUBLIC "${BACKEND}/graphics")
 target_include_directories(KetsuiGpuCore SYSTEM PUBLIC
@@ -86,7 +98,7 @@ target_link_libraries(KetsuiGpuCore PUBLIC fmt::fmt KetsuiGpuXxHash absl::flat_h
 file(GLOB_RECURSE GPU_SIRIT_SOURCES CONFIGURE_DEPENDS "${DEPS}/sirit/src/*.cpp")
 add_library(KetsuiGpuSirit STATIC ${GPU_SIRIT_SOURCES})
 target_compile_features(KetsuiGpuSirit PUBLIC cxx_std_23)
-target_compile_options(KetsuiGpuSirit PRIVATE /EHsc /W3)
+target_compile_options(KetsuiGpuSirit PRIVATE ${GPU_WARNINGS})
 target_include_directories(KetsuiGpuSirit PUBLIC "${DEPS}/sirit/include" "${DEPS}/SPIRV-Headers/include")
 target_include_directories(KetsuiGpuSirit PRIVATE "${DEPS}/sirit/src")
 
@@ -94,7 +106,7 @@ file(GLOB_RECURSE GPU_RECOMPILER_SOURCES CONFIGURE_DEPENDS "upstream/src/shader_
 add_library(KetsuiGpuRecompiler STATIC ${GPU_RECOMPILER_SOURCES}
     host/srt_interpreter.cpp upstream/src/common/io_file.cpp)
 target_compile_features(KetsuiGpuRecompiler PUBLIC cxx_std_23)
-target_compile_options(KetsuiGpuRecompiler PRIVATE /EHsc /W3)
+target_compile_options(KetsuiGpuRecompiler PRIVATE ${GPU_WARNINGS})
 target_include_directories(KetsuiGpuRecompiler PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/upstream")
 foreach(BOOST_PART align range optional utility tuple iterator)
     target_include_directories(KetsuiGpuRecompiler SYSTEM PUBLIC "${DEPS}/ext-boost/libs/${BOOST_PART}/include")
@@ -110,15 +122,25 @@ add_library(KetsuiGpuRenderer STATIC
     upstream/src/video_core/renderer_vulkan/vk_rasterizer.cpp)
 target_compile_features(KetsuiGpuRenderer PUBLIC cxx_std_23)
 target_include_directories(KetsuiGpuRenderer PRIVATE "${BACKEND}")
-target_compile_options(KetsuiGpuRenderer PRIVATE /EHsc /W3)
+target_compile_options(KetsuiGpuRenderer PRIVATE ${GPU_WARNINGS})
 target_link_libraries(KetsuiGpuRenderer PUBLIC KetsuiGpuRecompiler)
 
 add_library(KetsuiGpuRuntime SHARED host/runtime_api.cpp host/presenter.cpp)
 target_compile_features(KetsuiGpuRuntime PRIVATE cxx_std_23)
 target_include_directories(KetsuiGpuRuntime PRIVATE "${BACKEND}")
-target_compile_options(KetsuiGpuRuntime PRIVATE /EHsc /W4)
+target_compile_options(KetsuiGpuRuntime PRIVATE ${HOST_WARNINGS})
 target_link_libraries(KetsuiGpuRuntime PRIVATE KetsuiGpuRenderer)
-target_link_options(KetsuiGpuRuntime PRIVATE /DEBUG:FULL)
+if(WIN32)
+    target_link_options(KetsuiGpuRuntime PRIVATE /DEBUG:FULL)
+else()
+    target_link_libraries(KetsuiGpuRuntime PRIVATE ${CMAKE_DL_LIBS})
+    target_link_options(KetsuiGpuRuntime PRIVATE "LINKER:-z,defs")
+endif()
+
+if(NOT WIN32)
+    # The Linux bridge is owned by the native PS4 player build.
+    return()
+endif()
 
 # Reusable bridge, not another allocator. The final host supplies its existing
 # native_memory.cpp and diagnostics; only the standalone test links test sinks.
@@ -135,7 +157,7 @@ add_executable(KetsuiGpuCoreSmoke "${BACKEND}/gpu_core/scheduler_smoke.cpp"
     "${BACKEND}/gpu_core/native_memory_tests.cpp" "${BACKEND}/gpu_core/test_diagnostics.cpp"
     "${BACKEND}/gpu_core/recompiler_tests.cpp"
     "${BACKEND}/gpu_core/program_reader_tests.cpp"
-    "${BACKEND}/native_memory.cpp" "${BACKEND}/memory/write_tracker.cpp"
+    "${BACKEND}/native_memory.cpp" "${BACKEND}/memory/write_tracker.cpp" "${BACKEND}/memory/host_pages.cpp"
     "${BACKEND}/memory/write_tracker_tests.cpp"
     "${BACKEND}/graphics/texture.cpp" "${BACKEND}/graphics/display_layout.cpp")
 target_link_libraries(KetsuiGpuCoreSmoke PRIVATE KetsuiGpuNativeMemory KetsuiGpuRenderer)
@@ -166,7 +188,7 @@ add_executable(KetsuiGpuRuntimeSmoke "${BACKEND}/gpu_core/runtime_smoke.cpp"
     "${BACKEND}/graphics/display_layout.cpp"
     "${BACKEND}/gpu_core/legacy_symbol_canary.cpp"
     "${BACKEND}/gpu_core/test_diagnostics.cpp"
-    "${BACKEND}/native_memory.cpp" "${BACKEND}/memory/write_tracker.cpp"
+    "${BACKEND}/native_memory.cpp" "${BACKEND}/memory/write_tracker.cpp" "${BACKEND}/memory/host_pages.cpp"
     "${BACKEND}/memory/write_tracker_tests.cpp")
 target_link_libraries(KetsuiGpuRuntimeSmoke PRIVATE KetsuiGpuNativeMemory)
 target_include_directories(KetsuiGpuRuntimeSmoke PRIVATE "${BACKEND}")

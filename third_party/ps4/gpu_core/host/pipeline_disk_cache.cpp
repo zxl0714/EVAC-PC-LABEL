@@ -1,5 +1,10 @@
 #include "pipeline_disk_cache.h"
+#ifdef _WIN32
 #include <Windows.h>
+#else
+#include <chrono>
+#include <unistd.h>
+#endif
 #include <algorithm>
 #include <atomic>
 #include <cstring>
@@ -87,9 +92,14 @@ bool WritePipelineDisk(const std::filesystem::path &path,
       return false;
     static std::atomic<unsigned> sequence{};
     temporary = path;
+#ifdef _WIN32
     temporary += L".tmp-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
                  std::to_wstring(GetTickCount64()) + L"-" +
                  std::to_wstring(sequence.fetch_add(1));
+#else
+    temporary += ".tmp-" + std::to_string(getpid()) + "-" +
+                 std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(sequence.fetch_add(1));
+#endif
     {
       std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
       std::array<std::uint8_t, EnvelopeBytes> header{};
@@ -104,9 +114,14 @@ bool WritePipelineDisk(const std::filesystem::path &path,
       if (!file)
         throw std::runtime_error("Pipeline cache write failed");
     }
+#ifdef _WIN32
     if (MoveFileExW(temporary.c_str(), path.c_str(),
                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
       return true;
+#else
+    std::filesystem::rename(temporary, path);
+    return true;
+#endif
   } catch (...) {
   }
   if (!temporary.empty()) {

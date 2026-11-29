@@ -2,12 +2,6 @@
 // 7dced5979076329db71b1296c81944c83fb72b48. G2 envelope is independently parsed.
 #include "community/replay_format.h"
 #include "community/replay_encoding.h"
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <Windows.h>
-#include <bcrypt.h>
-#include <wincrypt.h>
 #include <algorithm>
 #include <stdexcept>
 

@@ -1,3 +1,4 @@
+#include "../../../backends/xbox360/platform/module_symbols.h"
 #include "audio_trace_policy.h"
 #include <rex/cvar.h>
 #include <rex/runtime.h>
@@ -73,8 +74,8 @@ bool Admit() {
 }
 }
 
-extern "C" __declspec(dllexport) bool SdojAudioTraceEnabled() { return REXCVAR_GET(sdoj_audio_trace); }
-extern "C" __declspec(dllexport) void SdojAudioGuestEvent(
+extern "C" CAVE_MODULE_EXPORT bool SdojAudioTraceEnabled() { return REXCVAR_GET(sdoj_audio_trace); }
+extern "C" CAVE_MODULE_EXPORT void SdojAudioGuestEvent(
     unsigned module,unsigned phase,unsigned a,unsigned b,unsigned c,unsigned d,double gain,
     unsigned target,unsigned return_pc) {
     if (!REXCVAR_GET(sdoj_audio_trace) || !AudioQueue(module).slots || phase>6 ||

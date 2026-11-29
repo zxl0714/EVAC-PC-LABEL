@@ -30,7 +30,11 @@ std::vector<std::string> Rows(const std::shared_ptr<rex::LogCaptureSink>& sink,c
     return rows;
 }
 }
+#ifdef _WIN32
 int wmain(int argc,wchar_t** argv) {
+#else
+int main(int argc,char** argv) {
+#endif
     try {
         Check(argc==2,"expected isolated fixture directory");
         const auto root=std::filesystem::absolute(argv[1]);

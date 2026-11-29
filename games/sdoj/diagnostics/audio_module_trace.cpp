@@ -1,6 +1,6 @@
+#include "../../../backends/xbox360/platform/module_symbols.h"
 #include <rex/ppc.h>
 #include <rex/system/thread_state.h>
-#include <windows.h>
 
 namespace {
 using Sink = void (*)(unsigned,unsigned,unsigned,unsigned,unsigned,unsigned,double,unsigned,unsigned);
@@ -9,10 +9,9 @@ struct Bridge {
     unsigned module;
     Sink sink{};
     explicit Bridge(unsigned id) : module(id) {
-        const auto host = GetModuleHandleW(nullptr);
-        const auto enabled = reinterpret_cast<Enabled>(GetProcAddress(host, "SdojAudioTraceEnabled"));
+        const auto enabled = cave::xbox360::HostFunction<Enabled>("SdojAudioTraceEnabled");
         if (!enabled || !enabled()) return;
-        sink = reinterpret_cast<Sink>(GetProcAddress(host, "SdojAudioGuestEvent"));
+        sink = cave::xbox360::HostFunction<Sink>("SdojAudioGuestEvent");
         if (sink) sink(module,0,0,0,0,0,0,0,0);
     }
     void Emit(unsigned phase, unsigned a=0,unsigned b=0,unsigned c=0,unsigned d=0,

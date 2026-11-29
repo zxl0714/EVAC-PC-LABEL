@@ -4,7 +4,8 @@
 #include "native_diagnostics.h"
 #include "native_user.h"
 #include "native_trophy.h"
-#include <windows.h>
+#include "memory/host_read.h"
+#include "memory/test_page.h"
 #include <cstddef>
 #include <cstring>
 #include <algorithm>
@@ -74,13 +75,22 @@ struct AsyncParameters { std::uint64_t size, affinity; std::int32_t priority; un
 struct AgeRestriction { char country[4]; signed char age; unsigned char padding[3]; };
 struct ContentRestriction { std::uint64_t size; signed char age; unsigned char padding[3]; std::int32_t count; const AgeRestriction* countries; };
 struct TitleId { char text[13]; unsigned char padding[3]; };
-struct TitleSecret { unsigned char bytes[128]{}; ~TitleSecret() { SecureZeroMemory(bytes, sizeof(bytes)); } };
+struct TitleSecret {
+    unsigned char bytes[128]{};
+    void Clear() noexcept {
+#ifdef _WIN32
+        SecureZeroMemory(bytes, sizeof(bytes));
+#else
+        explicit_bzero(bytes, sizeof(bytes));
+#endif
+    }
+    ~TitleSecret() { Clear(); }
+};
 static_assert(sizeof(AsyncParameters) == 24 && offsetof(AsyncParameters, priority) == 16);
 static_assert(sizeof(AgeRestriction) == 8 && sizeof(ContentRestriction) == 24 && offsetof(ContentRestriction, countries) == 16);
 static_assert(sizeof(TitleId) == 16 && sizeof(TitleSecret) == 128);
 bool ReadGuest(const void* source, void* destination, std::size_t bytes) {
-    SIZE_T read{};
-    return source && ReadProcessMemory(GetCurrentProcess(), source, destination, bytes, &read) && read == bytes;
+    return source && kt::memory::ReadHostBytes(source, destination, bytes) == bytes;
 }
 bool WritableGuest(const void* destination, std::size_t bytes) {
     return destination && NativeMemoryWritable(destination, bytes);
@@ -127,14 +137,14 @@ int KT_SYSV SetContentRestriction(const ContentRestriction* input) {
 int KT_SYSV SetTitleId(const TitleId* input, const TitleSecret* secret) {
     TitleId title{}; TitleSecret copied;
     if (!ReadGuest(input, &title, sizeof(title)) || !ReadGuest(secret, copied.bytes, sizeof(copied.bytes))) { return kArgument; }
-    const auto length = strnlen_s(title.text, sizeof(title.text));
+    const auto length = strnlen(title.text, sizeof(title.text));
     if (!length || length == sizeof(title.text)) { return kTitleId; }
     for (std::size_t i = 0; i < length; ++i) {
         if (static_cast<unsigned char>(title.text[i]) < 32 || static_cast<unsigned char>(title.text[i]) >= 127) { return kTitleId; }
     }
     std::lock_guard lock(registration.mutex);
     registration.title = title;
-    SecureZeroMemory(registration.secret.bytes, sizeof(registration.secret.bytes));
+    registration.secret.Clear();
     std::memcpy(registration.secret.bytes, copied.bytes, sizeof(copied.bytes));
     registration.title_set = true; ++registration.generation;
     if (registration_traces.fetch_add(1) < 16) {
@@ -264,10 +274,8 @@ struct OnlineId { std::array<char,16> data{}; char terminator{}; std::array<char
 struct NpId { OnlineId handle; std::array<unsigned char,8> options{},reserved{}; };
 static_assert(sizeof(OnlineId)==20 && sizeof(NpId)==36);
 int KT_SYSV CompareNpId(const NpId* first,const NpId* second) {
-    NpId a{},b{};SIZE_T copied{};
-    if (!first || !second ||
-        !ReadProcessMemory(GetCurrentProcess(),first,&a,sizeof(a),&copied) || copied!=sizeof(a) ||
-        !ReadProcessMemory(GetCurrentProcess(),second,&b,sizeof(b),&copied) || copied!=sizeof(b)) return kArgument;
+    NpId a{},b{};
+    if (!ReadGuest(first,&a,sizeof(a)) || !ReadGuest(second,&b,sizeof(b))) return kArgument;
     return std::strncmp(a.handle.data.data(),b.handle.data.data(),a.handle.data.size()) ||
         a.options!=b.options || a.reserved!=b.reserved ? static_cast<int>(0x80550609u) : 0;
 }
@@ -283,9 +291,8 @@ NpId CommunityNpId(const kt::community::Identity& identity) {
     return result;
 }
 int LegacyUser(const OnlineId* source) {
-    OnlineId value; SIZE_T copied{};
-    if (!source || !ReadProcessMemory(GetCurrentProcess(),source,&value,sizeof(value),&copied) ||
-        copied!=sizeof(value) || value.terminator) return kArgument;
+    OnlineId value;
+    if (!ReadGuest(source,&value,sizeof(value)) || value.terminator) return kArgument;
     if (!NativeUserInitialized()) return kNoUser;
     const auto current=CommunitySnapshot();
     if (!current.ready) return kOffline;
@@ -720,13 +727,12 @@ bool NpSelfTest() {
     check(AbortRequest(aborted) == 0 && AbortRequest(aborted) == 0 && PollAsync(aborted, &result.value) == 0 && result.value == kAborted &&
           Availability(aborted, 0x1000) == kAborted && DeleteRequest(aborted) == 0,
           "pending_abort_is_terminal_and_cannot_be_submitted_again");
-    auto* readonly = VirtualAlloc(nullptr, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-    DWORD protection{};
+    kt::memory::test::Page page;
+    auto* readonly = page.Get();
     const auto probe = CreateAsyncRequest(&parameters);
-    bool output_guards = readonly && Availability(probe, 0x1000) == 0 && VirtualProtect(readonly, 4096, PAGE_READONLY, &protection) &&
+    bool output_guards = readonly && Availability(probe, 0x1000) == 0 && page.Protect(kt::memory::host::ReadOnly) &&
         PollAsync(probe, static_cast<int*>(readonly)) == kArgument && PollAsync(probe, reinterpret_cast<int*>(1)) == kArgument &&
         PollAsync(probe, nullptr) == kArgument && PollAsync(probe, &result.value) == 0 && result.value == kOffline;
-    if (readonly) { VirtualFree(readonly, 0, MEM_RELEASE); }
     check(output_guards && DeleteRequest(probe) == 0, "invalid_poll_outputs_do_not_consume_or_write_result");
     result = {73, 73};
     check(NetworkState(&result.value) == 0 && result.value == 0 && result.tail == 73 &&

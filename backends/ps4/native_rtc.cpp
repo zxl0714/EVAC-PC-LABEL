@@ -1,9 +1,13 @@
 #include "native_rtc.h"
+#ifdef _WIN32
 #include "common/windows_drive.h"
+#endif
+#include "memory/host_read.h"
 #include "native_memory.h"
 #include "native_diagnostics.h"
 
-#include <windows.h>
+#include <ctime>
+#include <cerrno>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -33,8 +37,7 @@ constexpr int kPointer = static_cast<int>(0x80b50002u);
 constexpr int kValue = static_cast<int>(0x80b50003u);
 
 template<class T> bool Read(const T* source, T& result) {
-    SIZE_T count{};
-    return source && ReadProcessMemory(GetCurrentProcess(), source, &result, sizeof(T), &count) && count == sizeof(T);
+    return source && kt::memory::ReadHostBytes(source, &result, sizeof(T)) == sizeof(T);
 }
 bool Writable(const void* address, std::size_t bytes) {
     return address && NativeMemoryWritable(address, bytes);
@@ -63,10 +66,23 @@ DateTime CalendarDate(std::uint64_t tick) {
     result.microsecond = static_cast<std::uint32_t>(time % 1000000);
     return result;
 }
+constexpr std::int64_t kUnixEpochSeconds = 62135596800ll;
+bool SecondsTick(std::int64_t seconds, std::uint64_t& tick) {
+    const auto shifted = static_cast<__int128_t>(seconds) + kUnixEpochSeconds;
+    if (shifted < 0 || shifted > static_cast<__int128_t>(kMaxTick / 1000000)) { return false; }
+    tick = static_cast<std::uint64_t>(shifted) * 1000000;
+    return true;
+}
 int HostUtcTick(std::uint64_t& tick) {
+#ifdef _WIN32
     FILETIME file{}; GetSystemTimePreciseAsFileTime(&file);
     const auto file_tick = (static_cast<std::uint64_t>(file.dwHighDateTime) << 32) | file.dwLowDateTime;
     tick = file_tick / 10 + kFileEpochUs;
+#else
+    timespec now{};
+    if (clock_gettime(CLOCK_REALTIME, &now) || !SecondsTick(now.tv_sec, tick)) return kValue;
+    tick += static_cast<std::uint64_t>(now.tv_nsec / 1000);
+#endif
     if (tick > kMaxTick) { return kValue; }
     return 0;
 }
@@ -90,7 +106,7 @@ int KT_SYSV NetworkTickCompatibility(std::uint64_t* output) {
     static std::atomic_flag traced = ATOMIC_FLAG_INIT;
     if (!traced.test_and_set()) {
         std::printf("{\"event\":\"native_rtc_clock_source\",\"api\":\"sceRtcGetCurrentNetworkTick\","
-                    "\"provider\":\"windows_utc\",\"policy\":\"offline_wall_clock_compatibility\","
+                    "\"provider\":\"host_utc\",\"policy\":\"offline_wall_clock_compatibility\","
                     "\"network_time_verified\":false,\"psn_authenticated\":false}\n");
         TraceNativeApi("sceRtcGetCurrentNetworkTick", tick, __builtin_return_address(0));
     }
@@ -127,6 +143,7 @@ int KT_SYSV SetWin32FileTime(DateTime* output, std::uint64_t file_time) {
     std::memcpy(output, &result, sizeof(result));
     return 0;
 }
+#ifdef _WIN32
 bool ZoneRule(const DYNAMIC_TIME_ZONE_INFORMATION& zone, unsigned year, TIME_ZONE_INFORMATION& rule) {
     if (zone.TimeZoneKeyName[0] && !zone.DynamicDaylightTimeDisabled) {
         auto copy = zone;
@@ -159,25 +176,21 @@ int LocalInZone(std::uint64_t tick, const DYNAMIC_TIME_ZONE_INFORMATION& zone, s
     return CalendarTick({local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute,
                          local.wSecond, date.microsecond}, output);
 }
+#endif
 int KT_SYSV UtcToLocal(const std::uint64_t* input, std::uint64_t* output) {
     std::uint64_t tick{}, local{};
     if (!Read(input, tick) || !Writable(output, sizeof(*output))) { return kPointer; }
     if (tick > kMaxTick) { return kValue; }
-    DYNAMIC_TIME_ZONE_INFORMATION zone{};
-    if (GetDynamicTimeZoneInformation(&zone) == TIME_ZONE_ID_INVALID) { return kValue; }
-    if (const auto error = LocalInZone(tick, zone, local)) { return error; }
+    std::int64_t local_seconds{}; int daylight{};
+    if (!NativeUtcToLocalSeconds(static_cast<std::int64_t>(tick / 1000000) - kUnixEpochSeconds,
+                                 local_seconds, daylight) || !SecondsTick(local_seconds, local)) return kValue;
+    local += tick % 1000000;
     std::memcpy(output, &local, sizeof(local));
     static std::atomic_flag traced = ATOMIC_FLAG_INIT;
     if (!traced.test_and_set()) { TraceNativeApi("sceRtcConvertUtcToLocalTime", local, __builtin_return_address(0)); }
     return 0;
 }
-constexpr std::int64_t kUnixEpochSeconds = 62135596800ll;
-bool SecondsTick(std::int64_t seconds, std::uint64_t& tick) {
-    const auto shifted = static_cast<__int128_t>(seconds) + kUnixEpochSeconds;
-    if (shifted < 0 || shifted > static_cast<__int128_t>(kMaxTick / 1000000)) { return false; }
-    tick = static_cast<std::uint64_t>(shifted) * 1000000;
-    return true;
-}
+#ifdef _WIN32
 bool LocalSecondsInZone(std::int64_t utc, const DYNAMIC_TIME_ZONE_INFORMATION& zone,
                         std::int64_t& local, int& daylight) {
     std::uint64_t tick{}, local_tick{};
@@ -230,6 +243,7 @@ bool UtcSecondsInZone(std::int64_t local, int daylight, const DYNAMIC_TIME_ZONE_
     utc = candidate; normalized_local = normalized; normalized_daylight = state;
     return true;
 }
+#endif
 }
 
 bool NativeUtcClockSeconds(std::int64_t& output) {
@@ -238,6 +252,7 @@ bool NativeUtcClockSeconds(std::int64_t& output) {
     output = static_cast<std::int64_t>(tick / 1000000) - kUnixEpochSeconds;
     return true;
 }
+#ifdef _WIN32
 bool NativeUtcToLocalSeconds(std::int64_t utc, std::int64_t& local, int& daylight) {
     DYNAMIC_TIME_ZONE_INFORMATION zone{};
     return GetDynamicTimeZoneInformation(&zone) != TIME_ZONE_ID_INVALID && LocalSecondsInZone(utc, zone, local, daylight);
@@ -248,6 +263,48 @@ bool NativeLocalToUtcSeconds(std::int64_t local, int daylight, std::int64_t& utc
     return GetDynamicTimeZoneInformation(&zone) != TIME_ZONE_ID_INVALID &&
         UtcSecondsInZone(local, daylight, zone, utc, normalized_local, normalized_daylight);
 }
+
+#else
+bool NativeUtcToLocalSeconds(std::int64_t utc, std::int64_t& local, int& daylight) {
+    std::uint64_t tick{};
+    std::tm civil{};
+    const std::time_t time = utc;
+    if (!SecondsTick(utc, tick) || !localtime_r(&time, &civil)) return false;
+    const auto adjusted = utc + civil.tm_gmtoff;
+    if (!SecondsTick(adjusted, tick)) return false;
+    local = adjusted;
+    daylight = civil.tm_isdst > 0;
+    return true;
+}
+
+bool NativeLocalToUtcSeconds(std::int64_t local, int daylight, std::int64_t& utc,
+                             std::int64_t& normalized_local, int& normalized_daylight) {
+    std::uint64_t tick{};
+    if (!SecondsTick(local, tick)) return false;
+    const auto date = CalendarDate(tick);
+    std::tm civil{};
+    civil.tm_year = date.year - 1900; civil.tm_mon = date.month - 1; civil.tm_mday = date.day;
+    civil.tm_hour = date.hour; civil.tm_min = date.minute; civil.tm_sec = date.second;
+    const auto try_dst = [&](int hint, std::int64_t& candidate, std::int64_t& normalized, int& actual) {
+        auto t = civil;
+        t.tm_isdst = hint;
+        errno = 0;
+        const auto seconds = std::mktime(&t);
+        if (seconds == -1 && errno == EOVERFLOW) return false;
+        candidate = seconds;
+        return NativeUtcToLocalSeconds(candidate, normalized, actual);
+    };
+    // Match the guest's fold/gap policy: standard time wins an ambiguous hour.
+    if (!try_dst(daylight > 0 ? 1 : 0, utc, normalized_local, normalized_daylight)) return false;
+    if (daylight < 0 && normalized_local != local) {
+        std::int64_t candidate{}, normalized{}; int actual{};
+        if (try_dst(1, candidate, normalized, actual) && normalized == local) {
+            utc = candidate; normalized_local = normalized; normalized_daylight = actual;
+        }
+    }
+    return true;
+}
+#endif
 
 std::uint64_t ResolveRtcImport(std::string_view identifier, std::string_view library, std::string_view module) {
     if (library != "libSceRtc" || module != "libSceRtc") { return 0; }
@@ -268,6 +325,7 @@ bool RtcSelfTest() {
         std::printf("{\"event\":\"rtc_self_test_case\",\"name\":\"%s\",\"passed\":%s}\n", name, passed ? "true" : "false");
         ++cases; okay &= passed;
     };
+#ifdef _WIN32
     const auto local_case = [&](DateTime utc, DateTime expected, const DYNAMIC_TIME_ZONE_INFORMATION& zone, const char* name) {
         std::uint64_t input{}, want{}, output{};
         const bool valid = !CalendarTick(utc, input) && !CalendarTick(expected, want);
@@ -326,6 +384,16 @@ bool RtcSelfTest() {
     std::uint64_t sentinel = 0xa5a5a5a5a5a5a5a5ull;
     check(LocalInZone(UINT64_MAX, fixed, sentinel) == kValue && sentinel == 0xa5a5a5a5a5a5a5a5ull,
           "invalid_zone_input_preserves_output");
+#else
+    std::uint64_t now{}, local_tick{};
+    std::int64_t utc{}, local{}, roundtrip{}, normalized{};
+    int daylight{}, actual{};
+    check(!CurrentTick(&now) && !UtcToLocal(&now, &local_tick) && now % 1000000 == local_tick % 1000000,
+          "host_local_preserves_microseconds");
+    check(NativeUtcClockSeconds(utc) && NativeUtcToLocalSeconds(utc, local, daylight) &&
+          NativeLocalToUtcSeconds(local, daylight, roundtrip, normalized, actual) &&
+          roundtrip == utc && normalized == local && actual == daylight, "host_zone_roundtrip");
+#endif
     std::printf("{\"event\":\"rtc_self_test\",\"cases\":%u,\"passed\":%s}\n", cases, okay ? "true" : "false");
     return okay;
 }

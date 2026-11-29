@@ -19,11 +19,11 @@ struct Stream {
 };
 struct Frame {
     Stream stream{};
-    std::int64_t timestamp{}, duration{}; // Media Foundation 100-nanosecond units.
+    std::int64_t timestamp{}, duration{}; // 100-nanosecond units.
     bool end{}, tick{}, format_changed{};
     std::vector<std::byte> bytes;
 };
-// All methods and destruction run on the caller's initialized MF MTA thread.
+// The media worker owns each reader and serializes decoder access.
 // The source is an already-opened read-only content lease, never a URL.
 class Reader {
 public:

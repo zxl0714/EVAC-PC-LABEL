@@ -93,7 +93,7 @@ Choose fullscreen or a window resolution, edit your leaderboard nickname, and sw
 - **Radeon users** can try Anti-Lag 2 by setting `amd_anti_lag = true` under `[display]`. The standard package defaults to off. [Settings](docs/SETTINGS.en.md#amd-radeon-anti-lag-2)
 - **Low-latency settings:** [NEO](docs/SETTINGS.en.md#neo-mode) · [SDOJ Frame Delay](docs/SETTINGS.en.md#sdoj-frame-delay) · [G2 Frame Delay](docs/SETTINGS.en.md#g2-frame-delay)
 - **Community leaderboards:** enabled by default, with no registration. Change `Player` to your own nickname before playing. [Rankings and replays →](docs/SETTINGS.en.md#community-leaderboards)
-- **Updates and backups:** click the red dot when an update is ready to restart and install it, or replace the program files manually. Back up the entire `user-data/` folder for settings, saves and replays. [Details →](docs/SETTINGS.en.md#updating-and-backups)
+- **Updates and backups:** on Windows, click the red dot to install a downloaded update, or replace the program files manually. On Linux, close the launcher and all games, then extract the new archive into the folder containing `evac-pc-label`. Back up the entire `user-data/` folder for settings, saves and replays. [Windows update options →](docs/SETTINGS.en.md#updating-and-backups)
 
 ## Troubleshooting
 
@@ -105,7 +105,9 @@ To share a file for troubleshooting, select the game and click **Upload file**. 
 
 ## Development and credits
 
-[Build guide (Chinese)](FOR_AGENT.md) · [Contributor instructions](AGENTS.md) · [Implementation plan (Chinese)](docs/IMPLEMENTATION_PLAN.md)
+[Build from source on Windows or Linux](docs/BUILDING.md) · [Run on Linux](docs/LINUX.md)
+
+[Developer notes (Chinese)](FOR_AGENT.md) · [Contributor instructions](AGENTS.md) · [Implementation plan (Chinese)](docs/IMPLEMENTATION_PLAN.md)
 
 Building a recomp? [Connect it to EVAC-PC-LABEL through the community HTTP API](docs/COMMUNITY_INTEGRATION.md).
 

@@ -27,7 +27,20 @@
 
 #if !defined(_WIN32)
 #include <sys/types.h>
+#include <fcntl.h>
 #endif
+
+namespace {
+FILE* OpenReadOnly(const std::filesystem::path& path,bool sequential=false) {
+#ifdef _WIN32
+    return _wfopen(path.c_str(), sequential ? L"rbS" : L"rb");
+#else
+    auto* file=std::fopen(path.c_str(), "rb");
+    if(sequential && file) (void)posix_fadvise(fileno(file),0,0,POSIX_FADV_SEQUENTIAL);
+    return file;
+#endif
+}
+}
 
 class PS2IopHostAdapter::AudioOutput
 {
@@ -402,7 +415,7 @@ uint64_t PS2IopHostAdapter::openHostFile(std::string_view path)
     if (hostPath != paths.cdImage && std::filesystem::is_regular_file(hostPath, error))
     {
         file.size = std::filesystem::file_size(hostPath, error);
-        if (error || _wfopen_s(&file.stream, hostPath.c_str(), L"rb")) return 0u;
+        if (error || !(file.stream = OpenReadOnly(hostPath))) return 0u;
     }
     else
     {
@@ -425,7 +438,7 @@ uint64_t PS2IopHostAdapter::openHostFile(std::string_view path)
                 file.image = std::move(disc);
             else
             {
-                if (_wfopen_s(&file.stream, paths.cdImage.c_str(), L"rbS")) return 0u;
+                if (!(file.stream = OpenReadOnly(paths.cdImage,true))) return 0u;
                 if (hostPath == paths.cdImage)
                     file.readAhead = cave::ps2::IsoReadAhead::Open(file.stream, file.size);
             }

@@ -32,6 +32,11 @@ SDK_LIFECYCLES = (
 )
 
 
+def native_tool(root=ROOT, name='ps2_recomp'):
+    directory = Path(os.environ.get('EVAC_PS2_TOOL_DIR', Path(root) / 'out/ps2-tools/bin'))
+    return directory / (name + ('.exe' if os.name == 'nt' else ''))
+
+
 def tree_identity(directory, workers=8):
     if not 1 <= workers <= 8:
         raise ValueError('Source hashing requires 1..8 workers')
@@ -129,7 +134,7 @@ def verify_equivalence(config, report, tool_hash, root=ROOT):
 def refresh_tool(config, report, root=ROOT):
     """Re-run a changed tool; preserve compiled bodies only on exact equivalence."""
     config, report, root = map(Path, (config, report, root))
-    tool_hash = digest(root / 'out/ps2-tools/bin/ps2_recomp.exe')
+    tool_hash = digest(native_tool(root))
     proof_path = equivalence_path(report, tool_hash)
     if proof_path.exists():
         return verify_equivalence(config, report, tool_hash, root)
@@ -182,7 +187,7 @@ def refresh_tool(config, report, root=ROOT):
     before, after = tree_identity(Path(original['general']['output'])), tree_identity(destination)
     if any(before[key] != after[key] for key in ('files', 'bytes', 'sha256')):
         raise ValueError('Generated game bodies changed; use the fresh build inputs')
-    if digest(root / 'out/ps2-tools/bin/ps2_recomp.exe') != tool_hash:
+    if digest(native_tool(root)) != tool_hash:
         raise ValueError('Recompiler changed during equivalence validation')
     if digest(config) != original_config_hash or digest(report) != original_report_hash:
         raise ValueError('Original generation evidence changed during equivalence validation')
@@ -336,7 +341,7 @@ def generate(config, log, receipt, root=ROOT):
     if log.exists() or receipt.exists():
         raise FileExistsError('Existing generation evidence is preserved')
     restore(root, verify_only=True, backend='ps2')
-    tool = root/'out/ps2-tools/bin/ps2_recomp.exe'
+    tool = native_tool(root)
     reject_link(tool)
     general = tomllib.loads(config.read_text(encoding='utf-8'))['general']
     inputs = {}

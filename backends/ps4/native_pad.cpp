@@ -6,7 +6,9 @@
 #include "native_user.h"
 #include "native_video.h"
 #include "native_resident_gpu.h"
-#include <windows.h>
+#include "common/virtual_key.h"
+#include "diagnostics/monotonic_clock.h"
+#include <cinttypes>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -63,7 +65,7 @@ struct Keyboard {
     std::array<std::uint64_t, 256> pulse_until{};
     std::uint32_t mouse_left_binding{};
     std::uint32_t Binding(unsigned key) const {
-        if (key == VK_LBUTTON) { return mouse_left_binding; }
+        if (key == cave::key::MouseLeft) { return mouse_left_binding; }
         if (key == 'H' && diagnostic_circle_hold_ms) { return diagnostic_hold_button; }
         return key < bindings.size() ? bindings[key] : 0;
     }
@@ -72,7 +74,7 @@ struct Keyboard {
         focused = active;
         if (!active) { keys.fill(false); pulse_until.fill(0); pending = 0; }
     }
-    void Key(void* window, unsigned key, bool down, std::uint64_t now = GetTickCount64()) {
+    void Key(void* window, unsigned key, bool down, std::uint64_t now = kt::diagnostics::MonotonicMicroseconds() / 1000) {
         if (window == owner && focused && key < keys.size()) {
             if (down && !keys[key]) {
                 pending |= Binding(key);
@@ -81,7 +83,7 @@ struct Keyboard {
                 // duration; Shift+H is useful when CU can only send tap edges.
                 // This never exists in ordinary input (diagnostic default 0).
                 const bool circle = key=='H' && diagnostic_circle_hold_ms;
-                const bool shift = keys[VK_SHIFT] || keys[VK_LSHIFT] || keys[VK_RSHIFT];
+                const bool shift = keys[cave::key::Shift] || keys[cave::key::LeftShift] || keys[cave::key::RightShift];
                 const auto duration=circle ? (shift ? 30000u : diagnostic_circle_hold_ms) : diagnostic_tap_ms;
                 if (duration) { pulse_until[key] = now + duration; }
             }
@@ -89,7 +91,7 @@ struct Keyboard {
         }
     }
     void Acknowledge() { pending = 0; }
-    std::uint32_t Buttons(std::uint64_t now = GetTickCount64()) const {
+    std::uint32_t Buttons(std::uint64_t now = kt::diagnostics::MonotonicMicroseconds() / 1000) const {
         if (!focused) { return 0; }
         std::uint32_t result = 0;
         for (unsigned key = 0; key < keys.size(); ++key) {
@@ -170,7 +172,8 @@ struct PadPort {
     }
 };
 struct PadState {
-    const DWORD host_main_thread=GetCurrentThreadId();
+    const std::thread::id host_main_thread = std::this_thread::get_id();
+    bool host_prepared{};
     std::array<PadPort,2> ports;
     std::mutex mutex;
     std::condition_variable condition;
@@ -226,7 +229,7 @@ int Initialize(const void* caller) {
     auto& state = State();
     std::lock_guard lock(state.mutex);
     if (state.initialized) { return 0; }
-    if (GetCurrentThreadId()!=state.host_main_thread) { return kFatal; }
+    if (!state.host_prepared && std::this_thread::get_id() != state.host_main_thread) { return kFatal; }
     try {
         if (!state.synthetic_input) state.gamepad.Initialize();
         state.SampleAll();
@@ -292,7 +295,7 @@ int ReadReports(PadState& state, PadData* output, int count, bool latest,unsigne
         port.last_read_buttons = output[reports - 1].buttons;
         if (port.logged_read_changes < 64) {
             ++port.logged_read_changes;
-            std::printf("{\"event\":\"native_pad_read_buttons\",\"player\":%u,\"buttons\":%u,\"reports\":%d,\"timestamp_us\":%llu}\n",
+            std::printf("{\"event\":\"native_pad_read_buttons\",\"player\":%u,\"buttons\":%u,\"reports\":%d,\"timestamp_us\":%" PRIu64 "}\n",
                 index+1, output[reports - 1].buttons, reports, output[reports - 1].timestamp);
         }
     }
@@ -344,6 +347,15 @@ void ReadNativePadForPs2(void*, unsigned port, std::uint32_t* buttons, std::uint
     }
 }
 
+#ifndef _WIN32
+// SDL initializes joystick ownership on the UI thread before the guest starts.
+void PrepareNativePadHost() {
+    auto& state = State();
+    std::lock_guard lock(state.mutex);
+    state.gamepad.Initialize();
+    state.host_prepared = true;
+}
+#endif
 void NativePadAttachWindow(void* window) {
     auto& state = State(); std::lock_guard lock(state.mutex);
     if (!window || state.ports[0].keyboard.owner) { UnsupportedApi("native_pad_window_owner", reinterpret_cast<std::uintptr_t>(window), nullptr); }
@@ -384,8 +396,8 @@ std::uint32_t NativePadWindowKey(void* window, unsigned key, bool down) {
     if(state.second_enabled)state.ports[1].keyboard.Key(window,key,down);
     if (binding && changed && state.logged_window_edges < 64) {
         ++state.logged_window_edges;
-        std::printf("{\"event\":\"native_pad_window_edge\",\"source\":\"%s\",\"binding\":%u,\"down\":%s,\"timestamp_us\":%llu}\n",
-            key == VK_LBUTTON ? "mouse_left" : "keyboard", binding, down ? "true" : "false", NativeProcessMicroseconds());
+        std::printf("{\"event\":\"native_pad_window_edge\",\"source\":\"%s\",\"binding\":%u,\"down\":%s,\"timestamp_us\":%" PRIu64 "}\n",
+            key == cave::key::MouseLeft ? "mouse_left" : "keyboard", binding, down ? "true" : "false", NativeProcessMicroseconds());
     }
     return changed ? binding | (state.second_enabled?state.ports[1].keyboard.Binding(key):0u) : 0u;
 }
@@ -468,20 +480,20 @@ bool PadSelfTest() {
     Keyboard keyboard; int owner{}, other{}; keyboard.owner = &owner;
     keyboard.Key(&owner, 'Z', true); keyboard.Focus(&owner, true); keyboard.Key(&other, 'X', true);
     check(keyboard.Buttons() == 0, "owned_focused_input_only");
-    keyboard.Key(&owner, 'Z', true); keyboard.Key(&owner, VK_UP, true);
+    keyboard.Key(&owner, 'Z', true); keyboard.Key(&owner, cave::key::Up, true);
     check(keyboard.Buttons() == 0x4010, "keyboard_bindings");
     keyboard.Focus(&owner, false); keyboard.Focus(&owner, true);
     Keyboard mouse; mouse.owner = &owner; mouse.Focus(&owner, true);
-    mouse.Key(&owner, VK_LBUTTON, true); mouse.Key(&owner, VK_LBUTTON, false);
+    mouse.Key(&owner, cave::key::MouseLeft, true); mouse.Key(&owner, cave::key::MouseLeft, false);
     check(!mouse.Buttons() && !mouse.pending, "mouse_left_disabled_by_default");
     mouse.mouse_left_binding = 0x1000;
-    mouse.Key(&owner, VK_LBUTTON, true); mouse.Acknowledge();
+    mouse.Key(&owner, cave::key::MouseLeft, true); mouse.Acknowledge();
     const bool mouse_held = mouse.Buttons() == 0x1000 && !mouse.pending;
-    mouse.Key(&owner, VK_LBUTTON, false);
+    mouse.Key(&owner, cave::key::MouseLeft, false);
     check(mouse_held && !mouse.Buttons(), "mouse_mapping_preserves_real_hold_and_release");
-    mouse.Key(&other, VK_LBUTTON, true);
+    mouse.Key(&other, cave::key::MouseLeft, true);
     const bool foreign_dropped = !mouse.Buttons();
-    mouse.Key(&owner, VK_LBUTTON, true); mouse.Focus(&owner, false); mouse.Focus(&owner, true);
+    mouse.Key(&owner, cave::key::MouseLeft, true); mouse.Focus(&owner, false); mouse.Focus(&owner, true);
     check(foreign_dropped && !mouse.Buttons() && !mouse.pending, "mouse_focus_and_foreign_window_guard");
     check(keyboard.Buttons() == 0, "focus_loss_releases_keys");
     Keyboard diagnostic; diagnostic.owner = &owner; diagnostic.Focus(&owner, true); diagnostic.diagnostic_tap_ms = 120;
@@ -491,27 +503,27 @@ bool PadSelfTest() {
     const bool hold_disabled=diagnostic.Buttons(1133)==0;
     diagnostic.diagnostic_circle_hold_ms=1500;
     diagnostic.Key(&owner, 'H', true, 1200); diagnostic.Key(&owner, 'H', false, 1202);
-    diagnostic.Key(&owner, VK_RIGHT, true, 1200); diagnostic.Key(&owner, VK_RIGHT, false, 1202); diagnostic.Acknowledge();
+    diagnostic.Key(&owner, cave::key::Right, true, 1200); diagnostic.Key(&owner, cave::key::Right, false, 1202); diagnostic.Acknowledge();
     check(hold_disabled && diagnostic.Buttons(1319)==0x2020 && diagnostic.Buttons(1320)==0x2000 &&
         diagnostic.Buttons(2699)==0x2000 && diagnostic.Buttons(2700)==0, "diagnostic_circle_hold_is_opt_in_and_does_not_lengthen_navigation");
-    diagnostic.Key(&owner, VK_LSHIFT, true, 3000); diagnostic.Key(&owner, 'H', true, 3010);
-    diagnostic.Key(&owner, 'H', false, 3012); diagnostic.Key(&owner, VK_LSHIFT, false, 3013); diagnostic.Acknowledge();
+    diagnostic.Key(&owner, cave::key::LeftShift, true, 3000); diagnostic.Key(&owner, 'H', true, 3010);
+    diagnostic.Key(&owner, 'H', false, 3012); diagnostic.Key(&owner, cave::key::LeftShift, false, 3013); diagnostic.Acknowledge();
     check(diagnostic.Buttons(33009)==0x2000 && diagnostic.Buttons(33010)==0,
         "diagnostic_shift_circle_hold_has_a_bounded_wall_clock_deadline");
     diagnostic.Key(&owner, 'H', true, 34000); diagnostic.Key(&owner, 'H', false, 34002); diagnostic.Acknowledge();
     check(diagnostic.Buttons(35499)==0x2000 && diagnostic.Buttons(35500)==0,
         "ordinary_diagnostic_confirmation_keeps_its_short_duration");
-    diagnostic.Key(&owner, VK_SHIFT, true, 36000); diagnostic.Key(&owner, 'H', true, 36010);
-    diagnostic.Key(&owner, 'H', false, 36012); diagnostic.Key(&owner, VK_SHIFT, false, 36013); diagnostic.Acknowledge();
+    diagnostic.Key(&owner, cave::key::Shift, true, 36000); diagnostic.Key(&owner, 'H', true, 36010);
+    diagnostic.Key(&owner, 'H', false, 36012); diagnostic.Key(&owner, cave::key::Shift, false, 36013); diagnostic.Acknowledge();
     diagnostic.Key(&owner, 'H', true, 36100); diagnostic.Key(&owner, 'H', false, 36102); diagnostic.Acknowledge();
     check(diagnostic.Buttons(37599)==0x2000 && diagnostic.Buttons(37600)==0,
         "ordinary_h_can_shorten_an_existing_diagnostic_long_hold");
-    diagnostic.Key(&owner, VK_RSHIFT, true, 38000); diagnostic.Key(&owner, 'H', true, 38010);
+    diagnostic.Key(&owner, cave::key::RightShift, true, 38000); diagnostic.Key(&owner, 'H', true, 38010);
     diagnostic.Focus(&owner, false); diagnostic.Focus(&owner, true);
     check(diagnostic.Buttons(38011)==0, "focus_loss_clears_the_diagnostic_long_hold_and_modifiers");
     Keyboard ordinary; ordinary.owner=&owner; ordinary.Focus(&owner,true);
-    ordinary.Key(&owner,VK_SHIFT,true,40000); ordinary.Key(&owner,'H',true,40001);
-    ordinary.Key(&owner,'H',false,40002); ordinary.Key(&owner,VK_SHIFT,false,40003); ordinary.Acknowledge();
+    ordinary.Key(&owner,cave::key::Shift,true,40000); ordinary.Key(&owner,'H',true,40001);
+    ordinary.Key(&owner,'H',false,40002); ordinary.Key(&owner,cave::key::Shift,false,40003); ordinary.Acknowledge();
     check(ordinary.Buttons(40004)==0, "shift_h_remains_unbound_when_circle_diagnostic_is_disabled");
     Keyboard cross; cross.owner=&owner; cross.Focus(&owner,true);
     cross.diagnostic_hold_button=0x4000;
@@ -521,22 +533,22 @@ bool PadSelfTest() {
     cross.Key(&owner,'H',true,42000); cross.Key(&owner,'H',false,42002); cross.Acknowledge();
     check(cross.Buttons(43499)==0x4000 && cross.Buttons(43500)==0,
         "cross_diagnostic_uses_cross_only_and_same_bounded_deadline");
-    cross.Key(&owner,VK_SHIFT,true,44000); cross.Key(&owner,'H',true,44010);
-    cross.Key(&owner,'H',false,44012); cross.Key(&owner,VK_SHIFT,false,44013); cross.Acknowledge();
+    cross.Key(&owner,cave::key::Shift,true,44000); cross.Key(&owner,'H',true,44010);
+    cross.Key(&owner,'H',false,44012); cross.Key(&owner,cave::key::Shift,false,44013); cross.Acknowledge();
     check(cross.Buttons(74009)==0x4000 && cross.Buttons(74010)==0,
         "cross_diagnostic_long_hold_uses_same_deadline");
     cross.Key(&owner,'H',true,75000); cross.Focus(&owner,false); cross.Focus(&owner,true);
     check(cross.Buttons(75001)==0, "cross_diagnostic_clears_on_focus_loss");
     diagnostic.Key(&owner, 'V', true, 1200); diagnostic.Focus(&owner, false); diagnostic.Focus(&owner, true);
     check(diagnostic.Buttons(1201) == 0, "diagnostic_taps_cannot_survive_focus_loss");
-    keyboard.Key(&owner, VK_RETURN, true); keyboard.Key(&owner, VK_RETURN, false);
+    keyboard.Key(&owner, cave::key::Enter, true); keyboard.Key(&owner, cave::key::Enter, false);
     check(keyboard.Buttons() == 0, "released_short_keyboard_press_is_not_synthesized");
     keyboard.Acknowledge();
     check(keyboard.Buttons() == 0, "acknowledge_releases_completed_tap");
     keyboard.Key(&owner, 'Z', true); keyboard.Acknowledge(); keyboard.Key(&owner, 'Z', true);
     check(keyboard.Buttons() == 0x4000 && keyboard.pending == 0, "acknowledge_preserves_hold_without_repeat_edge");
     keyboard.Key(&owner, 'Z', false); keyboard.Key(&other, 'X', true); keyboard.Key(&other, 'X', false);
-    keyboard.Key(&owner, VK_RETURN, true); keyboard.Key(&owner, VK_RETURN, false);
+    keyboard.Key(&owner, cave::key::Enter, true); keyboard.Key(&owner, cave::key::Enter, false);
     keyboard.Focus(&owner, false); keyboard.Focus(&owner, true);
     check(keyboard.Buttons() == 0 && keyboard.pending == 0, "focus_loss_and_other_windows_cannot_replay_edges");
     keyboard.Focus(&owner, false); keyboard.Focus(&owner, true);
@@ -558,20 +570,20 @@ bool PadSelfTest() {
           ConfigureNativePadMouseLeft(L"none") && !NativePadMouseLeftMapped() && ConfigureNativePadMouseLeft(L"triangle"),
           "mouse_configuration_validation_and_no_invalid_mutation");
     const auto custom = kt::input::ParseKeyboardConfig("[keyboard]\nsquare = Space, B\n");
-    check(custom[VK_SPACE] == 0x8000 && custom['B'] == 0x8000 && !custom['C'] && custom['Z'] == 0x4000,
+    check(custom[cave::key::Space] == 0x8000 && custom['B'] == 0x8000 && !custom['C'] && custom['Z'] == 0x4000,
           "external_config_replaces_keys_and_retains_unlisted_defaults");
     Keyboard configured; configured.bindings = custom; configured.owner = &owner; configured.Focus(&owner, true);
     configured.Key(&owner, 'C', true); configured.Acknowledge();
     const bool old_key_removed = !configured.Buttons();
-    configured.Key(&owner, VK_SPACE, true); configured.Key(&owner, 'B', true); configured.Acknowledge();
-    configured.Key(&owner, VK_SPACE, false);
+    configured.Key(&owner, cave::key::Space, true); configured.Key(&owner, 'B', true); configured.Acknowledge();
+    configured.Key(&owner, cave::key::Space, false);
     const bool alias_held = configured.Buttons() == 0x8000;
     configured.Key(&owner, 'B', false);
     check(old_key_removed && alias_held && !configured.Buttons(), "configured_aliases_release_independently");
     configured.Key(&owner, 'B', true); configured.Focus(&owner, false); configured.Focus(&owner, true);
     check(!configured.Buttons() && !configured.pending, "configured_keys_clear_on_focus_loss");
     kt::input::KeyboardBindings cabinet{};
-    cabinet['2']=8;cabinet[VK_NUMPAD6]=0x20;cabinet[VK_NUMPAD0]=0x4000;
+    cabinet['2']=8;cabinet[(cave::key::Numpad0 + 6)]=0x20;cabinet[cave::key::Numpad0]=0x4000;
     ConfigureNativePadSettings(custom,false,.2,cabinet);
     check(Initialize(nullptr) == 0 && Initialize(nullptr) == 0 && Read(0, nullptr, 0, false) == kHandle,
           "keyboard_backend_and_idempotence");
@@ -593,7 +605,7 @@ bool PadSelfTest() {
     const auto edge_handle = Open(0x1000, 0, 0, nullptr, nullptr);
     NativePadAttachWindow(&owner); NativePadWindowFocus(&owner, true);
     const auto second_handle=Open(kNativeSecondUser,0,0,nullptr,nullptr);
-    const std::array<unsigned,5> simultaneous{VK_LEFT,'Z',VK_NUMPAD6,VK_NUMPAD0,'2'};
+    const std::array<unsigned,5> simultaneous{cave::key::Left,'Z',(cave::key::Numpad0 + 6),cave::key::Numpad0,'2'};
     for(const auto key:simultaneous)NativePadWindowKey(&owner,key,true);
     PadData first{},second{};
     check(second_handle>0 && second_handle!=edge_handle && Read(edge_handle,&first,1,true)==0 &&
@@ -603,7 +615,7 @@ bool PadSelfTest() {
     check(Read(second_handle,&second,1,true)==0 && !second.buttons && Close(second_handle)==0 &&
           Read(edge_handle,&first,1,true)==0 && !first.buttons,"second_player_focus_loss_and_independent_close");
     check(!ConfigureNativePadMouseLeft(L"none") && NativePadMouseLeftMapped(), "late_mouse_reconfiguration_rejected");
-    NativePadWindowKey(&owner, VK_RETURN, true); NativePadWindowKey(&owner, VK_RETURN, false);
+    NativePadWindowKey(&owner, cave::key::Enter, true); NativePadWindowKey(&owner, cave::key::Enter, false);
     const auto invalid_read = Read(edge_handle, nullptr, 1, true);
     { std::lock_guard lock(state.mutex); check(invalid_read == kArgument && state.ports[0].keyboard.pending == 8,
         "invalid_report_does_not_consume_keyboard_edge"); }
@@ -645,19 +657,19 @@ bool PadSelfTest() {
               "unchanged_history_read_does_not_create_reports");
         state.physical = {};
     }
-    NativePadWindowKey(&owner, VK_LBUTTON, true);
+    NativePadWindowKey(&owner, cave::key::MouseLeft, true);
     Read(edge_handle, output.data(), 1, true);
     const bool first_mouse_read = (output[0].buttons & 0x1000) != 0;
     Read(edge_handle, output.data(), 1, true);
     const bool held_mouse_read = (output[0].buttons & 0x1000) != 0;
-    NativePadWindowKey(&owner, VK_LBUTTON, false);
+    NativePadWindowKey(&owner, cave::key::MouseLeft, false);
     { std::lock_guard lock(state.mutex); state.Sample(); }
     Read(edge_handle, output.data(), 1, true);
     check(first_mouse_read && held_mouse_read && !(output[0].buttons & 0x1000), "physical_mouse_binding_in_real_pad_reports");
-    NativePadWindowKey(&owner, VK_SPACE, true); NativePadWindowKey(&owner, 'B', true);
+    NativePadWindowKey(&owner, cave::key::Space, true); NativePadWindowKey(&owner, 'B', true);
     Read(edge_handle, output.data(), 1, true);
     const bool configured_first = (output[0].buttons & 0x8000) != 0;
-    NativePadWindowKey(&owner, VK_SPACE, false);
+    NativePadWindowKey(&owner, cave::key::Space, false);
     { std::lock_guard lock(state.mutex); state.Sample(); }
     Read(edge_handle, output.data(), 1, true);
     const bool configured_still_held = (output[0].buttons & 0x8000) != 0;
@@ -666,7 +678,7 @@ bool PadSelfTest() {
     Read(edge_handle, output.data(), 1, true);
     check(configured_first && configured_still_held && !(output[0].buttons & 0x8000), "configured_mapping_reaches_real_pad_reports");
     NativePadDetachWindow(&owner); NativePadAttachWindow(&owner); NativePadWindowFocus(&owner, true);
-    NativePadWindowKey(&owner, VK_SPACE, true);
+    NativePadWindowKey(&owner, cave::key::Space, true);
     Read(edge_handle, output.data(), 1, true);
     bool late_rejected = false;
     try { SetKeyboardBindings(kt::input::DefaultKeyboardBindings()); } catch (const std::runtime_error&) { late_rejected = true; }
@@ -692,7 +704,7 @@ int PadDemo() {
         bool focused{};
         { auto& state = State(); std::lock_guard lock(state.mutex); focused = state.ports[0].keyboard.focused; }
         if (data.buttons != previous || focused != previous_focus) {
-            std::printf("{\"event\":\"native_pad_demo_input\",\"buttons\":%u,\"focused\":%s,\"timestamp_us\":%llu}\n",
+            std::printf("{\"event\":\"native_pad_demo_input\",\"buttons\":%u,\"focused\":%s,\"timestamp_us\":%" PRIu64 "}\n",
                 data.buttons, focused ? "true" : "false", data.timestamp);
             std::fflush(stdout); previous = data.buttons; previous_focus = focused;
         }

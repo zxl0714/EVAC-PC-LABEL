@@ -1,7 +1,11 @@
 #include "core_phase.h"
 #include <rex/ppc.h>
 #include <rex/logging.h>
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
 #include <cstdint>
 #include <cstring>
 
@@ -11,8 +15,12 @@ thread_local std::uint32_t context;
 thread_local std::uint64_t frames;
 bool Enabled() {
     using Policy=bool (*)();
+#ifdef _WIN32
     static const auto policy=reinterpret_cast<Policy>(
         GetProcAddress(GetModuleHandleW(nullptr),"GuwangeCoreLowLatency"));
+#else
+    static const auto policy=reinterpret_cast<Policy>(dlsym(RTLD_DEFAULT,"GuwangeCoreLowLatency"));
+#endif
     return policy && policy();
 }
 }

@@ -1,6 +1,6 @@
 #include "round_journal.h"
 #include "../storage/save_store.h"
-#include <windows.h>
+#include "../storage/save_io.h"
 #include <algorithm>
 #include <limits>
 #include <new>
@@ -126,19 +126,11 @@ void Archived(const Json& metadata) {
     }
 }
 struct JournalLease {
-    HANDLE handle = INVALID_HANDLE_VALUE;
+    kt::save::io::Handle handle;
     explicit JournalLease(const std::filesystem::path& root) {
         Require(root.is_absolute()); kt::save::Store::CreateRoot(root);
-        handle = CreateFileW((root/".round-journal.lock").c_str(),GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ,nullptr,
-                             OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
-        Require(handle != INVALID_HANDLE_VALUE);
-        FILE_ATTRIBUTE_TAG_INFO info{};
-        if (GetFileType(handle) != FILE_TYPE_DISK || !GetFileInformationByHandleEx(handle,FileAttributeTagInfo,&info,sizeof(info)) ||
-            (info.FileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))) {
-            CloseHandle(handle); handle = INVALID_HANDLE_VALUE; Require(false);
-        }
+        handle = kt::save::io::LockFile(root/".round-journal.lock");
     }
-    ~JournalLease() { if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle); }
 };
 }
 struct RoundJournal::Impl {

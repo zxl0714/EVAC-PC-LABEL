@@ -1,25 +1,34 @@
 #include "collection_launch.h"
 #include "startup_trace.h"
 #include "gs_crash_trace.h"
-#include "crash_unwind.h"
 #include "common/launch.h"
 #include "common/ps2_prepare.h"
 #include "common/verification_cache.h"
 #include "common/settings.h"
+#include "common/ps2_data.h"
+#ifdef _WIN32
+#include "crash_unwind.h"
 #include "common/windows_fault_text.h"
 #include <Windows.h>
 #include <DbgHelp.h>
+#include <io.h>
+#include <share.h>
+#else
+#include "common/game_session_linux.h"
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 #include <array>
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
-#include <io.h>
 #include <map>
-#include <share.h>
 #include <stdexcept>
 
 namespace cave::ps2 {
 namespace {
+void Require(bool condition,const char* message) {if(!condition)throw std::runtime_error(message);}
+#ifdef _WIN32
 std::wstring crashText,crashDump;
 LONG WINAPI Crash(EXCEPTION_POINTERS* exception) {
     const auto file=CreateFileW(crashText.c_str(),GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -45,7 +54,7 @@ LONG WINAPI Crash(EXCEPTION_POINTERS* exception) {
     }
     return EXCEPTION_EXECUTE_HANDLER;
 }
-void Require(bool condition,const char* message) {if(!condition)throw std::runtime_error(message);}
+
 void WriteNew(const fs::path& path,std::string_view bytes) {
     const auto file=CreateFileW(path.c_str(),GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
     Require(file!=INVALID_HANDLE_VALUE,"Cannot create PS2 run log");
@@ -61,6 +70,22 @@ void Redirect(FILE* stream,const fs::path& path) {
     Require(result==0,"Cannot redirect PS2 log stream");
     std::setvbuf(stream,nullptr,_IONBF,0);
 }
+#else
+void WriteNew(const fs::path& path,std::string_view bytes) {
+    std::unique_ptr<FILE,decltype(&std::fclose)> file(std::fopen(path.c_str(),"wbx"),std::fclose);
+    Require(bool(file),"Cannot create PS2 run log");
+    Require(std::fwrite(bytes.data(),1,bytes.size(),file.get())==bytes.size(),"Cannot write PS2 run log");
+    Require(std::fclose(file.release())==0,"Cannot close PS2 run log");
+}
+void Redirect(FILE* stream,const fs::path& path) {
+    const int fd=open(path.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
+    Require(fd>=0,"Cannot create PS2 log stream");
+    const int redirected=dup2(fd,fileno(stream));
+    close(fd);
+    Require(redirected>=0,"Cannot redirect PS2 log stream");
+    std::setvbuf(stream,nullptr,_IONBF,0);
+}
+#endif
 }
 class CollectionLaunch::Impl {
 public:
@@ -69,13 +94,19 @@ public:
     std::string game;
     fs::path report,elf,disc,data,timings;
     std::unique_ptr<GameSession> session;
+    bool completed=false;
+#ifdef _WIN32
     HANDLE profileLock=INVALID_HANDLE_VALUE;
     LPTOP_LEVEL_EXCEPTION_FILTER previousFilter{};
-    bool filterInstalled=false,completed=false;
+    bool filterInstalled=false;
     ~Impl() {
         if(filterInstalled)SetUnhandledExceptionFilter(previousFilter);
         if(profileLock!=INVALID_HANDLE_VALUE)CloseHandle(profileLock);
     }
+#else
+    int profileLock=-1;
+    ~Impl() { if(profileLock>=0)close(profileLock); }
+#endif
 };
 CollectionLaunch::CollectionLaunch(std::unique_ptr<Impl> value):impl(std::move(value)){}
 CollectionLaunch::~CollectionLaunch()=default;
@@ -105,11 +136,18 @@ std::unique_ptr<CollectionLaunch> CollectionLaunch::Parse(int argc,char** argv,c
     auto value=std::make_unique<Impl>();
     value->game=game.id;
     value->settings=ResolveSettings(ini,game.id);
+#ifdef _WIN32
     value->spec=PrepareLaunch(FindGame(game.id),root,ini,Utf8(requestedProfile.filename()),requestedData);
+#else
+    value->spec.game=game.id;
+    value->spec.paths=Paths(root,game.id,requestedData,Utf8(requestedProfile.filename()));
+    ValidateOutputs(value->spec.paths);
+#endif
     Require(value->spec.paths.profile==Resolve(root,requestedProfile),"PS2 profile differs from launch contract");
     const auto& paths=value->spec.paths;
     value->session=std::make_unique<GameSession>(root);
     fs::create_directories(paths.profile);
+#ifdef _WIN32
     value->profileLock=CreateFileW((paths.profile/".profile.lock").c_str(),GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ,
         nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_HIDDEN|FILE_FLAG_DELETE_ON_CLOSE,nullptr);
     Require(value->profileLock!=INVALID_HANDLE_VALUE,"PS2 profile is already in use");
@@ -119,7 +157,15 @@ std::unique_ptr<CollectionLaunch> CollectionLaunch::Parse(int argc,char** argv,c
         now.wHour,now.wMinute,now.wSecond,now.wMilliseconds,GetCurrentProcessId());
     value->report=paths.logs/name;
     Require(fs::create_directory(value->report),"PS2 run log already exists");
+#else
+    value->profileLock=LockLinuxDirectory(paths.profile);
+    fs::create_directories(paths.logs);
+    auto pattern=(paths.logs/"run-XXXXXX").string();
+    Require(mkdtemp(pattern.data())!=nullptr,"Cannot create PS2 run log directory");
+    value->report=pattern;
+#endif
     WriteNew(value->report/"config.snapshot.ini",snapshot);
+#ifdef _WIN32
     WriteNew(value->report/"verification.txt",value->spec.verification+'\n');
     Redirect(stdout,value->report/"stdout.log");Redirect(stderr,value->report/"stderr.log");
     FILETIME created{},exited{},kernel{},user{};
@@ -130,9 +176,20 @@ std::unique_ptr<CollectionLaunch> CollectionLaunch::Parse(int argc,char** argv,c
         "\ndata="+Utf8(paths.data)+"\nprofile="+Utf8(paths.profile)+"\n");
     crashText=(value->report/"crash.txt").native();crashDump=(value->report/"crash.dmp").native();
     value->previousFilter=SetUnhandledExceptionFilter(Crash);value->filterInstalled=true;
+#else
+    Redirect(stdout,value->report/"stdout.log");Redirect(stderr,value->report/"stderr.log");
+    WriteNew(value->report/"run.ini","[run]\ngame="+value->game+"\ncontract=1\npid="+std::to_string(getpid())+
+        "\ndata="+Utf8(paths.data)+"\nprofile="+Utf8(paths.profile)+"\n");
+#endif
     StartupTrace("disc-prepare-begin");
     VerificationCache verification(root);
+#ifdef _WIN32
     const auto inspection=Inspect(FindGame(game.id),root,paths.data,CheckLevel::Programs,&verification);
+#else
+    Inspection inspection;
+    InspectPs2Disc(FindGame(game.id),paths.data,CheckLevel::Programs,inspection,&verification);
+    WriteNew(value->report/"verification.txt",inspection.reason+"\n"+Utf8(inspection.disc_image)+"\n");
+#endif
     Require(inspection.data_state==DataState::Unverified && !inspection.disc_image.empty(),"Supported PS2 disc image is missing");
     value->disc=inspection.disc_image;
     value->data=PreparePs2Disc(paths,value->disc,game.disc_sha256,game.files);

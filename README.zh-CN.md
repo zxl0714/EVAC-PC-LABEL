@@ -93,7 +93,7 @@ Xbox 360 ISO 可用随包的 `tools/Extract-Xbox360.exe` 提取，PS4 PKG 使用
 - **Radeon 玩家**可在 `[display]` 下设 `amd_anti_lag = true` 试用 Anti-Lag 2，标准包默认关闭。[设置说明](docs/SETTINGS.md#amd-radeon-anti-lag-2)
 - **低延迟设置**：[NEO](docs/SETTINGS.md#neo-模式) · [最大往生 Frame Delay](docs/SETTINGS.md#最大往生-frame-delay) · [G2 Frame Delay](docs/SETTINGS.md#g2-frame-delay)
 - **社区排行榜**：默认联网，无须注册。先把默认昵称 `Player` 改为自己的名字。[排行榜与录像 →](docs/SETTINGS.md#社区排行榜)
-- **更新与备份**：更新下载完成后，点击右上角红点重启更新；也可手动覆盖程序包。备份时保留整个 `user-data/`，其中包含配置、存档和录像。[详细说明 →](docs/SETTINGS.md#更新与备份)
+- **更新与备份**：Windows 版下载好更新后，点击右上角红点即可重启更新，也可以手动覆盖程序包。Linux 版请先关闭启动器和游戏，再把新包解压到原来放 `evac-pc-label` 的目录，覆盖同名文件。备份时保留整个 `user-data/`，其中包含配置、存档和录像。[Windows 更新说明 →](docs/SETTINGS.md#更新与备份)
 
 ## 遇到问题
 
@@ -105,7 +105,9 @@ Xbox 360 ISO 可用随包的 `tools/Extract-Xbox360.exe` 提取，PS4 PKG 使用
 
 ## 开发与致谢
 
-[开发与构建](FOR_AGENT.md) · [贡献约定](AGENTS.md) · [实施计划](docs/IMPLEMENTATION_PLAN.md)
+[从源码构建 Windows 或 Linux 版（英文）](docs/BUILDING.md) · [在 Linux 上运行（英文）](docs/LINUX.md)
+
+[开发说明](FOR_AGENT.md) · [贡献约定](AGENTS.md) · [实施计划](docs/IMPLEMENTATION_PLAN.md)
 
 在做游戏重编译移植？[接入 EVAC-PC-LABEL 社区 HTTP API（英文）](docs/COMMUNITY_INTEGRATION.md)。
 

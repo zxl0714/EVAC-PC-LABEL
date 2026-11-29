@@ -11,7 +11,7 @@ enum class PresentStatus { Completed, ZeroExtent, OutOfDate, Cancelled };
 std::uint32_t SelectMemoryType(std::span<const std::uint32_t> flags, std::uint32_t bits,
     std::uint32_t required, std::uint32_t preferred = 0) noexcept;
 // No ELF, SCE kernel, emulator settings or game memory dependencies belong in
-// this component. The caller owns the HWND and keeps it alive through teardown.
+// this component. The caller keeps the HWND (Windows) or SDL Vulkan window (Linux) alive through teardown.
 class VulkanDevice {
 public:
     explicit VulkanDevice(void* native_window, bool vsync = true);

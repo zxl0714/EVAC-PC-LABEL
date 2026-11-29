@@ -10,7 +10,7 @@ float KT_SYSV RoundFloat(float value) { return std::round(value); }
 // This libc's _FSin/_Sin take a boolean cosine selector, not a quadrant or
 // scale argument. The local exports branch directly to cos[f] for any nonzero
 // selector, and to sin[f] otherwise. Keep the SysV integer and SSE lanes apart.
-template <typename T> __declspec(noinline) T Trig(T value, int cosine) {
+template <typename T> [[gnu::noinline]] T Trig(T value, int cosine) {
     if (!std::isfinite(value)) { return value - value; }
     const auto host_error = errno;
     const auto result = cosine ? std::cos(value) : std::sin(value);
@@ -27,7 +27,7 @@ void KT_SYSV SinCosFloat(float value,float* sine,float* cosine) {
     const auto s=Trig(value,0),c=Trig(value,1);
     *sine=s;*cosine=c;
 }
-template <typename T> __declspec(noinline) T Power(T base, T exponent) {
+template <typename T> [[gnu::noinline]] T Power(T base, T exponent) {
     const auto host_error = errno;
     // The local libc's powf handles y=0 before NaNs, then propagates NaNs
     // arithmetically. In particular 1^NaN and (+/-1)^(+/-inf) are NaN here,
@@ -42,7 +42,7 @@ template <typename T> __declspec(noinline) T Power(T base, T exponent) {
 }
 float KT_SYSV PowFloat(float base, float exponent) { return Power(base, exponent); }
 double KT_SYSV PowDouble(double base, double exponent) { return Power(base, exponent); }
-template <typename T> __declspec(noinline) T Logarithm(T value, int selector) {
+template <typename T> [[gnu::noinline]] T Logarithm(T value, int selector) {
     const auto host_error = errno;
     // Verified local _Log dispatch: positive -> log10, zero -> log,
     // negative -> log2. The selector is not a scale or quadrant.
@@ -56,7 +56,7 @@ float KT_SYSV StandardLogFloat(float value) {return Logarithm(value,0);}
 float KT_SYSV StandardLogTenFloat(float value) {return Logarithm(value,1);}
 double KT_SYSV StandardLogDouble(double value) {return Logarithm(value,0);}
 double KT_SYSV StandardLogTenDouble(double value) {return Logarithm(value,1);}
-__declspec(noinline) double ExpTwo(double value) {
+[[gnu::noinline]] double ExpTwo(double value) {
     const auto host_error = errno;
     const auto result = std::exp2(value);
     errno = host_error;
@@ -64,7 +64,7 @@ __declspec(noinline) double ExpTwo(double value) {
 }
 double KT_SYSV ExpTwoDouble(double value) { return ExpTwo(value); }
 enum class Unary { Asin, Acos, Atan, Tan, Exp, Exp2 };
-template <Unary operation> __declspec(noinline) float UnaryFloat(float value) {
+template <Unary operation> [[gnu::noinline]] float UnaryFloat(float value) {
     const auto host_error = errno;
     float result;
     if constexpr (operation == Unary::Asin) { result = std::asin(value); }
@@ -81,12 +81,12 @@ float KT_SYSV AtanFloat(float value) { return UnaryFloat<Unary::Atan>(value); }
 float KT_SYSV TanFloat(float value) { return UnaryFloat<Unary::Tan>(value); }
 float KT_SYSV ExpFloat(float value) { return UnaryFloat<Unary::Exp>(value); }
 float KT_SYSV ExpTwoFloat(float value) { return UnaryFloat<Unary::Exp2>(value); }
-template <typename T> __declspec(noinline) T AtanTwo(T y, T x) {
+template <typename T> [[gnu::noinline]] T AtanTwo(T y, T x) {
     const auto host_error = errno; const auto result = std::atan2(y, x); errno = host_error; return result;
 }
 float KT_SYSV AtanTwoFloat(float y, float x) { return AtanTwo(y, x); }
 double KT_SYSV AtanTwoDouble(double y, double x) { return AtanTwo(y, x); }
-template <typename T> __declspec(noinline) T Remainder(T left, T right) {
+template <typename T> [[gnu::noinline]] T Remainder(T left, T right) {
     const auto host_error = errno; const auto result = std::fmod(left, right); errno = host_error; return result;
 }
 float KT_SYSV RemainderFloat(float left, float right) { return Remainder(left, right); }

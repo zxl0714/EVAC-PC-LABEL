@@ -1,6 +1,8 @@
 #pragma once
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <cstddef>
 #include <mutex>
@@ -21,7 +23,11 @@ public:
     bool Release(void* pointer) noexcept;
 
 private:
+    void* AllocateBlock(std::size_t bytes) noexcept;
+    bool FreeBlock(void* block) noexcept;
+#ifdef _WIN32
     HANDLE heap_{};
+#endif
     std::mutex mutex_;
     struct Allocation { void* base; std::size_t size, alignment; };
     std::unordered_map<void*, Allocation> allocations_;

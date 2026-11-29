@@ -53,11 +53,19 @@ inline const Game& FindLauncherGame(std::string_view id) {
   return FindGame(id);
 }
 
+inline fs::path ArcadeExecutable(const ArcadeRecomp& arcade,const fs::path& root) {
+  auto program=DataChild(root,arcade.game.executable);
+#ifndef _WIN32
+  program.replace_extension();
+#endif
+  return program;
+}
+
 inline Inspection InspectArcadeRecomp(const ArcadeRecomp& arcade,const fs::path& root,const fs::path& data) {
   Inspection result;
   result.game=arcade.game.id;
   result.data_dir=Resolve(root,data);
-  const auto program=DataChild(root,arcade.game.executable);
+  const auto program=ArcadeExecutable(arcade,root);
   bool ready;
   if (arcade.game.id=="dodonpachi") {
     ready=!FindDoDonPachiZip(result.data_dir).empty() ||
@@ -78,7 +86,7 @@ inline LaunchSpec PrepareArcadeRecomp(const ArcadeRecomp& arcade,const fs::path&
                                       std::string_view profile,const fs::path& data_override={}) {
   const auto data=data_override.empty()?ini.DataDirectory(arcade.game):data_override;
   const auto inspection=InspectArcadeRecomp(arcade,root,data);
-  const auto program=DataChild(root,arcade.game.executable);
+  const auto program=ArcadeExecutable(arcade,root);
   if(inspection.state=="arcade_program_missing")
     throw std::runtime_error("Install "+std::string(arcade.game.name)+" Recomp in "+Utf8(program.parent_path())+".");
   if(inspection.state=="arcade_rom_missing")
@@ -95,10 +103,10 @@ inline LaunchSpec PrepareArcadeRecomp(const ArcadeRecomp& arcade,const fs::path&
     ConfigureDoDonPachi(launch);
   } else {
     const auto rom=DataChild(launch.paths.data,arcade.rom);
-    launch.arguments={L"--usa",L"--rom",rom.native()};
+    launch.arguments={fs::path("--usa").native(),fs::path("--rom").native(),rom.native()};
   }
-  launch.arguments.insert(launch.arguments.end(),{L"--settings",launch.configuration.native(),
-                           L"--eeprom",DataChild(launch.paths.profile,arcade.eeprom).native()});
+  launch.arguments.insert(launch.arguments.end(),{fs::path("--settings").native(),launch.configuration.native(),
+                           fs::path("--eeprom").native(),DataChild(launch.paths.profile,arcade.eeprom).native()});
   return launch;
 }
 inline void SetArcadeFullscreen(const LaunchSpec& launch,bool fullscreen) {

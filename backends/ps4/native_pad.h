@@ -6,6 +6,9 @@
 
 std::uint64_t ResolvePadImport(std::string_view identifier, std::string_view library, std::string_view module);
 // Called only by the runtime-owned window's message loop. No global key polling.
+#ifndef _WIN32
+void PrepareNativePadHost();
+#endif
 void NativePadAttachWindow(void* window);
 void NativePadDetachWindow(void* window);
 void NativePadWindowFocus(void* window, bool focused);

@@ -2,7 +2,11 @@
 #include "backends/ps2/host_input.h"
 #include "disc_program.h"
 #include "death_label_gadgets.h"
+#ifdef _WIN32
 #include <Windows.h>
+#else
+#include "common/launch.h"
+#endif
 #include "backends/ps2/gs_crash_trace.h"
 #include <cmath>
 #include <condition_variable>
@@ -75,10 +79,14 @@ DeathLabelResult RunHosted(const DeathLabelHost* request, const std::function<bo
         if (!profile.is_absolute() || !fs::is_regular_file(disc) || !fs::is_regular_file(prepared/"death.elf"))
             return DeathLabelResult::Failed;
         fs::create_directories(profile/"mc0");
+#ifdef _WIN32
         const auto lock = CreateFileW((profile/".profile.lock").c_str(),GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ,
             nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_HIDDEN|FILE_FLAG_DELETE_ON_CLOSE,nullptr);
         if (lock==INVALID_HANDLE_VALUE) throw std::runtime_error("The PS2 profile is already in use");
         const std::unique_ptr<void,decltype(&CloseHandle)> profileLock(lock,CloseHandle);
+#else
+        const cave::GameSession profileLock(profile);
+#endif
         PS2Runtime::IoPaths paths;
         paths.elfPath=prepared/"death.elf";
         paths.elfDirectory=prepared;
@@ -146,7 +154,7 @@ class HostedSession final {
 public:
     explicit HostedSession(const DeathLabelHost& request)
         : prepared_(request.prepared),disc_(request.disc),profile_(request.profile),
-          sprites_(request.gadgetSprites ? request.gadgetSprites : L""),
+          sprites_(request.gadgetSprites ? fs::path(request.gadgetSprites) : fs::path{}),
           actions_(*request.actions),request_(request) {
         request_.prepared=prepared_.c_str();
         request_.disc=disc_.c_str();
@@ -170,13 +178,13 @@ public:
         return request.window == request_.window && request.closeEvent == request_.closeEvent &&
             request.readPad == request_.readPad && request.padContext == request_.padContext &&
             request.readKeys == request_.readKeys && request.keyContext == request_.keyContext &&
-            controlsConfig_ == (request.controlsConfig ? request.controlsConfig : L"") &&
+            controlsConfig_ == (request.controlsConfig ? fs::path(request.controlsConfig) : fs::path{}) &&
             request.volume == request_.volume && request.audio == request_.audio &&
             request.screen == request_.screen && *request.actions == actions_ &&
             request.vsync == request_.vsync && request.reflex == request_.reflex &&
             request.amdAntiLag == request_.amdAntiLag && prepared_ == request.prepared &&
             disc_ == request.disc && profile_ == request.profile &&
-            sprites_ == (request.gadgetSprites ? request.gadgetSprites : L"");
+            sprites_ == (request.gadgetSprites ? fs::path(request.gadgetSprites) : fs::path{});
     }
     DeathLabelResult Enter() {
         std::unique_lock lock(mutex_);
@@ -222,7 +230,7 @@ private:
 };
 }
 
-extern "C" __declspec(dllexport) cave::DeathLabelResult EvacRunDeathLabel(const cave::DeathLabelHost* request) noexcept {
+extern "C" EVAC_DEATH_LABEL_EXPORT cave::DeathLabelResult EvacRunDeathLabel(const cave::DeathLabelHost* request) noexcept {
     try {
         if (!ValidRequest(request)) return DeathLabelResult::Failed;
         if (!request->session || !request->actions) return RunHosted(request);
@@ -241,10 +249,14 @@ extern "C" __declspec(dllexport) cave::DeathLabelResult EvacRunDeathLabel(const 
     }
 }
 
-extern "C" __declspec(dllexport) void EvacWriteDeathLabelGraphicsTrace(void* file) noexcept {
+extern "C" EVAC_DEATH_LABEL_EXPORT void EvacWriteDeathLabelGraphicsTrace(void* file) noexcept {
+#ifdef _WIN32
     cave::ps2::gs_crash::Write(static_cast<HANDLE>(file));
+#else
+    if (file) cave::ps2::gs_crash::Write(*static_cast<const int*>(file));
+#endif
 }
 
-extern "C" __declspec(dllexport) void EvacReleaseDeathLabel(void* session) noexcept {
+extern "C" EVAC_DEATH_LABEL_EXPORT void EvacReleaseDeathLabel(void* session) noexcept {
     delete static_cast<HostedSession*>(session);
 }

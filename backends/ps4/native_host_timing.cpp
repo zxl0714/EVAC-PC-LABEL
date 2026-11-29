@@ -1,7 +1,7 @@
 #include "native_host_timing.h"
 #include "native_async_log.h"
 #include "diagnostics/timing_trace.h"
-#include <windows.h>
+#include <cinttypes>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -136,16 +136,16 @@ std::size_t FormatFrame(char* buffer, std::size_t capacity, const Counters& valu
     // thread actually observed the preceding global completion boundary.
     const bool aligned = submission && previous_submission == submission - 1 && previous && clock >= previous &&
         clock - previous >= interval && clock - previous - interval <= 1;
-    append("{\"event\":\"native_host_frame_timing\",\"submission\":%llu,\"clock_us\":%llu,\"interval_us\":%llu,\"counters_began_clock_us\":%llu,\"counters_began_submission\":%llu,\"thread\":%u,\"same_thread_interval\":%s,\"active_scopes_at_boundary\":%llu,\"cross_boundary_completed_scopes\":%llu,\"bounded_to_interval\":%s,\"outer_calls\":%llu,\"outer_us\":%llu,\"allocation_timing\":\"%s\",\"outer_coverage\":\"timed_scopes_only\",\"categories\":{",
+    append("{\"event\":\"native_host_frame_timing\",\"submission\":%" PRIu64 ",\"clock_us\":%" PRIu64 ",\"interval_us\":%" PRIu64 ",\"counters_began_clock_us\":%" PRIu64 ",\"counters_began_submission\":%" PRIu64 ",\"thread\":%u,\"same_thread_interval\":%s,\"active_scopes_at_boundary\":%" PRIu64 ",\"cross_boundary_completed_scopes\":%" PRIu64 ",\"bounded_to_interval\":%s,\"outer_calls\":%" PRIu64 ",\"outer_us\":%" PRIu64 ",\"allocation_timing\":\"%s\",\"outer_coverage\":\"timed_scopes_only\",\"categories\":{",
         submission, clock, interval, previous, previous_submission, thread, aligned ? "true" : "false", active, values.cross_boundary,
         aligned && !active && !previous_active && !values.cross_boundary ? "true" : "false", values.outer.calls, DurationUs(values.outer.total),
         full_allocation_timing ? "full" : "counts");
     for (unsigned index = 0; index < category_names.size(); ++index) {
         const auto value = values.Category(index);
         if (!full_allocation_timing && index == 0) {
-            append("%s\"%s\":{\"calls\":%llu,\"total_us\":null,\"max_us\":null}", index ? "," : "", category_names[index], value.calls);
+            append("%s\"%s\":{\"calls\":%" PRIu64 ",\"total_us\":null,\"max_us\":null}", index ? "," : "", category_names[index], value.calls);
         } else {
-            append("%s\"%s\":{\"calls\":%llu,\"total_us\":%llu,\"max_us\":%llu}", index ? "," : "", category_names[index],
+            append("%s\"%s\":{\"calls\":%" PRIu64 ",\"total_us\":%" PRIu64 ",\"max_us\":%" PRIu64 "}", index ? "," : "", category_names[index],
                 value.calls, DurationUs(value.total), DurationUs(value.maximum));
         }
     }
@@ -153,10 +153,10 @@ std::size_t FormatFrame(char* buffer, std::size_t capacity, const Counters& valu
     for (unsigned index = 0; index < allocation_names.size(); ++index) {
         const auto& value = values.allocations[index];
         if (full_allocation_timing) {
-            append("%s\"%s\":{\"calls\":%llu,\"total_us\":%llu,\"max_us\":%llu}", index ? "," : "", allocation_names[index],
+            append("%s\"%s\":{\"calls\":%" PRIu64 ",\"total_us\":%" PRIu64 ",\"max_us\":%" PRIu64 "}", index ? "," : "", allocation_names[index],
                 value.calls, DurationUs(value.total), DurationUs(value.maximum));
         } else {
-            append("%s\"%s\":{\"calls\":%llu,\"total_us\":null,\"max_us\":null}", index ? "," : "", allocation_names[index], value.calls);
+            append("%s\"%s\":{\"calls\":%" PRIu64 ",\"total_us\":null,\"max_us\":null}", index ? "," : "", allocation_names[index], value.calls);
         }
     }
     append("%s", "}}\n");
@@ -168,7 +168,7 @@ NativeHostOperationScope::NativeHostOperationScope(const char* name, const char*
         std::uint64_t detail, const void* caller, bool enabled, NativeHostAllocationKind allocation) noexcept
     : name_(name), category_(category), detail_(detail), caller_(caller), enabled_(enabled), allocation_(allocation) {
     if (enabled_) {
-        const auto error = GetLastError(); const auto host_errno = errno;
+        kt::diagnostics::PreserveHostErrors preserve;
         category_index_ = CategoryIndex(category_);
         counts_only_ = !allocation_timing.AcquireFull() && category_index_ == 0;
         ++frame_counters.depth;
@@ -177,19 +177,18 @@ NativeHostOperationScope::NativeHostOperationScope(const char* name, const char*
             outer_ = frame_counters.timed_depth++ == 0;
             began_ = std::chrono::steady_clock::now();
         }
-        errno = host_errno; SetLastError(error);
     }
 }
 NativeHostOperationScope::~NativeHostOperationScope() noexcept {
     if (!enabled_) { return; }
-    const auto error = GetLastError(); const auto host_errno = errno;
+    kt::diagnostics::PreserveHostErrors preserve;
     --frame_counters.depth;
     if (began_submission_ != frame_counters.previous_submission && frame_counters.values.cross_boundary != UINT64_MAX) {
         ++frame_counters.values.cross_boundary;
     }
     if (counts_only_) {
         frame_counters.values.Add(0, Clock::duration::zero(), false, allocation_);
-        errno = host_errno; SetLastError(error); return;
+        return;
     }
     const auto finished = std::chrono::steady_clock::now();
     const auto completed = Microseconds(finished), began = Microseconds(began_);
@@ -201,11 +200,11 @@ NativeHostOperationScope::~NativeHostOperationScope() noexcept {
     }
     if (kt::diagnostics::TimingTraceEnabled() && completed >= began && completed-began >= 500 && category_index_ != 0) {
         // Static host labels only; no image registry lookup or synchronous I/O.
-        NativeLogf("{\"event\":\"native_host_wait_detail\",\"name\":\"%s\",\"category\":\"%s\",\"detail\":%llu,\"began_clock_us\":%llu,\"clock_us\":%llu,\"thread\":%lu,\"previous_submission\":%llu}\n",
-            name_,category_,detail_,began,completed,GetCurrentThreadId(),began_submission_);
+        NativeLogf("{\"event\":\"native_host_wait_detail\",\"name\":\"%s\",\"category\":\"%s\",\"detail\":%" PRIu64 ",\"began_clock_us\":%" PRIu64 ",\"clock_us\":%" PRIu64 ",\"thread\":%u,\"previous_submission\":%" PRIu64 "}\n",
+            name_,category_,detail_,began,completed,kt::diagnostics::HostThreadId(),began_submission_);
     }
     if (completed < began || completed - began < kThresholdUs) {
-        errno = host_errno; SetLastError(error); return;
+        return;
     }
     const std::string_view category(category_);
     const bool routine_wait = completed >= began && completed - began < 25000 &&
@@ -219,16 +218,15 @@ NativeHostOperationScope::~NativeHostOperationScope() noexcept {
             selected.failures.fetch_add(1, std::memory_order_relaxed);
         }
     }
-    errno = host_errno; SetLastError(error);
 }
 bool ConfigureNativeAllocationTiming(bool full) noexcept {
-    const auto error = GetLastError(); const auto host_errno = errno;
+    kt::diagnostics::PreserveHostErrors preserve;
     const bool configured = allocation_timing.Configure(full);
     if (configured) { std::printf("{\"event\":\"native_host_timing_configuration\",\"allocation_timing\":\"%s\",\"startup_only\":true}\n", full ? "full" : "counts"); }
-    errno = host_errno; SetLastError(error); return configured;
+    return configured;
 }
 void RecordNativeHostFrameTiming(std::uint64_t submission, std::uint64_t clock_us, std::uint64_t interval_us) noexcept {
-    const auto error = GetLastError(); const auto host_errno = errno;
+    kt::diagnostics::PreserveHostErrors preserve;
     const auto values = frame_counters.values;
     frame_counters.values = {};
     const auto previous = frame_counters.previous_clock;
@@ -240,20 +238,30 @@ void RecordNativeHostFrameTiming(std::uint64_t submission, std::uint64_t clock_u
     if (interval_us >= 25000) {
         char buffer[4096];
         const auto size = FormatFrame(buffer, sizeof(buffer), values, submission, clock_us, interval_us,
-            previous, previous_submission, frame_counters.depth, previous_active, GetCurrentThreadId(), allocation_timing.Full());
+            previous, previous_submission, frame_counters.depth, previous_active, kt::diagnostics::HostThreadId(), allocation_timing.Full());
         // Publish a whole record; no file I/O on the submitting thread.
         if (!size || !WriteNativeLog({buffer, size})) { frame_emission_failures.fetch_add(1, std::memory_order_relaxed); }
     }
-    errno = host_errno; SetLastError(error);
 }
 void PrintNativeHostTimingDiagnostics() noexcept {
-    const auto error = GetLastError(); const auto host_errno = errno;
-    std::printf("{\"event\":\"native_host_timing_diagnostics\",\"threshold_us\":%llu,\"work_thread_second_limit\":8,\"work_process_second_limit\":48,\"routine_wait_thread_second_limit\":2,\"routine_wait_process_second_limit\":16,\"long_wait_us\":25000,\"admitted\":%llu,\"emission_failures\":%llu,\"suppressed\":%llu,\"suppressed_not_yet_reported\":%llu,\"frame_emission_failures\":%llu,\"allocation_timing\":\"%s\",\"snapshot_only\":true}\n",
+    kt::diagnostics::PreserveHostErrors preserve;
+    std::printf("{\"event\":\"native_host_timing_diagnostics\",\"threshold_us\":%" PRIu64 ",\"work_thread_second_limit\":8,\"work_process_second_limit\":48,\"routine_wait_thread_second_limit\":2,\"routine_wait_process_second_limit\":16,\"long_wait_us\":25000,\"admitted\":%" PRIu64 ",\"emission_failures\":%" PRIu64 ",\"suppressed\":%" PRIu64 ",\"suppressed_not_yet_reported\":%" PRIu64 ",\"frame_emission_failures\":%" PRIu64 ",\"allocation_timing\":\"%s\",\"snapshot_only\":true}\n",
         kThresholdUs, budget.emitted.load() + routine_wait_budget.emitted.load(),
         budget.failures.load() + routine_wait_budget.failures.load(),
         budget.suppressed.load() + routine_wait_budget.suppressed.load(),
         budget.pending.load() + routine_wait_budget.pending.load(), frame_emission_failures.load(), allocation_timing.Full() ? "full" : "counts");
-    errno = host_errno; SetLastError(error);
+}
+
+namespace {
+kt::diagnostics::HostErrorState TimingTestError(int code) {
+    kt::diagnostics::HostErrorState result;
+    result.crt = code;
+#ifdef _WIN32
+    result.system = (code == EILSEQ) ? ERROR_INVALID_PARAMETER : ERROR_TIMEOUT;
+#endif
+    return result;
+}
+void SetTimingTestError(int code) { TimingTestError(code).Restore(); }
 }
 
 bool NativeHostTimingSelfTest() {
@@ -290,15 +298,15 @@ bool NativeHostTimingSelfTest() {
     }
     {
         const auto before = budget.emitted.load();
-        { NativeHostOperationScope scope("authored.disabled", "fixture", 0, nullptr, false); Sleep(10); }
+        { NativeHostOperationScope scope("authored.disabled", "fixture", 0, nullptr, false); std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
         check("disabled_scope_does_not_record", budget.emitted == before);
-        { NativeHostOperationScope scope("authored.wait", "fixture", 12000, nullptr); Sleep(12); errno = ERANGE; SetLastError(ERROR_TIMEOUT); }
-        const auto error = GetLastError(); const auto host_errno = errno;
-        check("slow_scope_preserves_completed_operation_error_state", error == ERROR_TIMEOUT && host_errno == ERANGE && budget.emitted > before);
+        { NativeHostOperationScope scope("authored.wait", "fixture", 12000, nullptr); std::this_thread::sleep_for(std::chrono::milliseconds(12)); SetTimingTestError(ERANGE); }
+        const kt::diagnostics::HostErrorState observed;
+        check("slow_scope_preserves_completed_operation_error_state", observed == TimingTestError(ERANGE) && budget.emitted > before);
     }
     {
         const auto before = budget.emitted.load(); bool caught{};
-        try { NativeHostOperationScope scope("authored.exception", "fixture", 0, nullptr); Sleep(12); throw std::runtime_error("authored timing unwind"); }
+        try { NativeHostOperationScope scope("authored.exception", "fixture", 0, nullptr); std::this_thread::sleep_for(std::chrono::milliseconds(12)); throw std::runtime_error("authored timing unwind"); }
         catch (const std::runtime_error&) { caught = true; }
         check("host_unwind_remains_safe_and_records_a_completed_scope", caught && budget.emitted > before);
     }
@@ -368,12 +376,12 @@ bool NativeHostTimingSelfTest() {
             frame_counters.values.Add(5, std::chrono::microseconds(1), true);
         }); worker.join();
         check("completed_operation_counters_are_thread_local", isolated && frame_counters.values.categories[5].calls == before);
-        errno = EDOM; SetLastError(ERROR_TIMEOUT);
+        SetTimingTestError(EDOM);
         RecordNativeHostFrameTiming(100, 1000000, 0);
-        const auto error = GetLastError(); const auto host_errno = errno;
+        const kt::diagnostics::HostErrorState observed;
         check("every_frame_resets_counters_without_changing_error_state", !frame_counters.values.outer.calls &&
             !frame_counters.values.categories[5].calls && frame_counters.previous_clock == 1000000 &&
-            frame_counters.previous_submission == 100 && error == ERROR_TIMEOUT && host_errno == EDOM);
+            frame_counters.previous_submission == 100 && observed == TimingTestError(EDOM));
         frame_counters.values.Add(1, std::chrono::microseconds(5000), true);
         frame_counters.values.Add(3, std::chrono::microseconds(10000), true);
         frame_counters.values.Add(0, std::chrono::microseconds(1200), true, NativeHostAllocationKind::Malloc);
@@ -395,20 +403,20 @@ bool NativeHostCountsOnlySelfTest(bool configure) {
     check(configure ? "counts_mode_configured_before_any_scope" : "counts_mode_is_default",
         configure ? ConfigureNativeAllocationTiming(false) : !allocation_timing.Full());
     RecordNativeHostFrameTiming(100, 1000000, 0);
-    errno = EDOM; SetLastError(ERROR_TIMEOUT);
+    SetTimingTestError(EDOM);
     bool constructor_preserved{};
     {
         NativeHostOperationScope scope("authored.counted_malloc", "allocation", 32, nullptr, true, NativeHostAllocationKind::Malloc);
-        constructor_preserved = errno == EDOM && GetLastError() == ERROR_TIMEOUT;
-        Sleep(10); // Deliberately long but not a duration sample in counts mode.
-        errno = EILSEQ; SetLastError(ERROR_INVALID_PARAMETER);
+        constructor_preserved = kt::diagnostics::HostErrorState{} == TimingTestError(EDOM);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10)); // Deliberately long but not a duration sample in counts mode.
+        SetTimingTestError(EILSEQ);
     }
-    const auto host_errno = errno; const auto error = GetLastError();
-    check("counts_scope_preserves_constructor_and_body_error_states", constructor_preserved && host_errno == EILSEQ && error == ERROR_INVALID_PARAMETER);
+    const kt::diagnostics::HostErrorState observed;
+    check("counts_scope_preserves_constructor_and_body_error_states", constructor_preserved && observed == TimingTestError(EILSEQ));
     {
         NativeHostOperationScope allocation("authored.counted_free", "allocation", 0, nullptr, true, NativeHostAllocationKind::FreeDelete);
         NativeHostOperationScope timed("authored.measured_inside_counted_scope", "fixture", 0, nullptr);
-        Sleep(1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     {
         NativeHostOperationScope disabled("authored.disabled", "allocation", 32, nullptr, false, NativeHostAllocationKind::New);
@@ -426,10 +434,10 @@ bool NativeHostCountsOnlySelfTest(bool configure) {
     }); worker.join();
     check("counts_mode_is_thread_local_and_disabled_scopes_are_ignored", isolated && !frame_counters.values.allocations[1].calls);
     check("mode_cannot_change_after_first_enabled_scope", !ConfigureNativeAllocationTiming(true) && !allocation_timing.Full());
-    errno = EDOM; SetLastError(ERROR_TIMEOUT);
+    SetTimingTestError(EDOM);
     RecordNativeHostFrameTiming(101, 1030000, 30000);
-    const auto reset_errno = errno; const auto reset_error = GetLastError();
-    check("counts_frame_emission_resets_and_preserves_errors", !frame_counters.values.Category(0).calls && reset_errno == EDOM && reset_error == ERROR_TIMEOUT);
+    const kt::diagnostics::HostErrorState observed_reset;
+    check("counts_frame_emission_resets_and_preserves_errors", !frame_counters.values.Category(0).calls && observed_reset == TimingTestError(EDOM));
     {
         NativeHostOperationScope across("authored.across_frame", "allocation", 16, nullptr, true, NativeHostAllocationKind::New);
         RecordNativeHostFrameTiming(200, 2000000, 0);

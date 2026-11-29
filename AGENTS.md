@@ -10,6 +10,54 @@ another historical narrative or one-off input script.
 
 ## Current objective
 
+The next release is v0.11.0. The [Windows and native Linux parity plan](docs/IMPLEMENTATION_PLAN.md#v0110-原生-linux-版与-windows-启动器对齐) lists the package, launcher and gameplay differences, the work order, and release acceptance checks.
+
+### v0.10.8 native Linux test baseline
+
+Build the native Linux package with `cmake --workflow --preset linux-public`.
+The full x86-64 archive built through `package-linux` on WSL Ubuntu 24.04. All 15 launcher entries
+ran and exited normally, including both arcade games with their upstream Linux releases installed.
+On Ubuntu 24.04 in WSL the four-game package passed all 30 native CTests,
+including local HTTP score/replay tests. Playable stage-one runs were verified for
+Guwange, ESPGaluda II, Futari (Ver 1.5, Black Label and Ver 1.01), and both the
+disc-base and TU 1.01 versions of SaiDaiOuJou. One disc-base
+launch stalled at the title with no guest audio callbacks and succeeded on restart. See
+[the Linux build guide](docs/LINUX.md) for game data, dependencies and commands.
+Ibara also builds from the original ISO with the Linux PS2 recompiler. The separate CPack archive
+passed the state-slot, GPU and GPU trace tests. From a fresh extraction on WSL, its launcher
+opened Arcade / Game Start / Normal, accepted movement and firing in stage one and exited cleanly.
+The two-title Ibara and DaiOuJou package also passed those three tests. DaiOuJou loaded its bundled
+SDL and game runtime from the extracted package, reached player-controlled Arcade stage one and exited normally.
+The Linux launcher also started the official DonPachi Recomp 0.9.0 and DoDonPachi Recomp
+0.3.0 Linux builds with their US and World ZIPs respectively. Both reached a player-controlled
+first stage and exited cleanly. Players install those external programs separately.
+The four-PS2 CPack archive also contains ESPGaluda and R-Type Final. Both reached player-controlled
+stage one on WSL and exited normally. ESPGaluda was repeated from a fresh four-game extraction using the archive’s SDL library.
+R-Type Final ran from a fresh four-game extraction, played its opening movie, created a pilot file
+and started the R-9A on Human difficulty. Four PS2 state, movie and Vulkan contracts passed.
+Native PS4 preparation passed on six player exports covering all five games and both Garegga regions.
+Ketsui X Arrange uses the pinned Xbox decoder on both systems and reopens its prepared cache.
+The native loader reserves low addresses and relocates all 35 main/module images from those six exports.
+All 29 original module initializers across these exports returned successfully on WSL.
+The six main programs executed through guest startup, dialog, storage, resource mounting, audio and
+Sony mspace creation on WSL. All six registered video buffers and submitted original GNM frames.
+The packaged GTK launcher opened Ketsui in an isolated WSL X11 session. All five PS4 games reached
+player-controlled first stages using the collection launch contract and the resident Vulkan renderer,
+including Japanese and Korean Garegga after the movie. From the full archive, all six PS4 data
+variants accepted input, produced original guest frames and closed normally. All 13 Ketsui X Arrange cues produced byte-identical WAVs with
+the packaged Xbox decoder; it is isolated from the system FFmpeg used for PS4 cutscenes.
+The shared allocator passed its 43 direct-memory
+cases and nine mspace cases on Windows and Linux.
+On Linux, the save store passed its existing 46 cases plus cross-process interruption and lock tests.
+The SDL audio output passed all 14 game-port checks on an isolated PulseAudio device, including blocked
+producer cancellation, draining, and 7.1 downmix. A captured test tone confirmed nonzero output.
+On WSL, the PS4 Vulkan renderer compiled guest shaders, rendered offscreen and presented a buffer through
+an SDL window on llvmpipe. All eleven PS4 CTests passed in WSL, including FFmpeg H.264/AAC decoding and playback. The PS4 libcurl client completed
+loopback leaderboard requests for the five game profiles and exercised replay upload, download and cancellation.
+The full archive packages four Xbox 360, four PS2 and five PS4 runtimes. The collection passed 30
+CTest cases. From a fresh extraction the eight Xbox/PS2 games and both separately installed arcade
+titles also produced game frames and closed normally. The first-stage checks above were performed in the respective per-platform packages.
+
 Windows build and packaging commands are maintained in [FOR_AGENT.md](FOR_AGENT.md#准备环境).
 Use the root Windows presets for the launcher, game targets, CTest and install.
 Historical build commands below refer to archived versions of the project.

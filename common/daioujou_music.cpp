@@ -1,6 +1,13 @@
 #include "common/daioujou_music.h"
 #include "common/verification_cache.h"
+#ifdef _WIN32
 #include <Windows.h>
+#else
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <fstream>
@@ -40,16 +47,39 @@ uint32_t ReadNumber(std::span<const unsigned char> data,size_t at,unsigned size,
 bool Magic(std::span<const unsigned char> data,std::string_view magic) {
   return data.size()>=magic.size() && std::equal(magic.begin(),magic.end(),data.begin());
 }
-// A write/delete-denying handle stays open through validation and reading.
+// Pin the bank while hashing or extracting it.
 class BankLock {
  public:
+#ifdef _WIN32
   explicit BankLock(const fs::path& path):handle_(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,
       nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr)) {
     Require(handle_!=INVALID_HANDLE_VALUE,"Cannot read X Arrange music bank");
   }
   ~BankLock(){CloseHandle(handle_);}
-  BankLock(const BankLock&)=delete;
+  void Verify() const {}
+  const fs::path& Path(const fs::path& original) const {return original;}
  private: HANDLE handle_;
+#else
+  explicit BankLock(const fs::path& path):handle_(open(path.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC)) {
+    if (handle_<0) throw std::runtime_error("Cannot read X Arrange music bank");
+    if (flock(handle_,LOCK_SH|LOCK_NB)!=0 || fstat(handle_,&original_)!=0 || !S_ISREG(original_.st_mode)) {
+      close(handle_);throw std::runtime_error("Cannot lock X Arrange music bank");
+    }
+  }
+  ~BankLock(){close(handle_);}
+  fs::path Path(const fs::path&) const {return fs::path("/proc/self/fd")/std::to_string(handle_);}
+  void Verify() const {
+    struct stat current{};
+    Require(fstat(handle_,&current)==0 && current.st_size==original_.st_size &&
+        current.st_ctim.tv_sec==original_.st_ctim.tv_sec && current.st_ctim.tv_nsec==original_.st_ctim.tv_nsec,
+        "X Arrange music bank changed during preparation");
+  }
+ private:
+  int handle_;
+  struct stat original_{};
+#endif
+ public:
+  BankLock(const BankLock&)=delete;
 };
 class WaveBank {
  public:
@@ -92,8 +122,7 @@ std::vector<unsigned char> WaveLoop(const ArrangeCue& cue) {
   return bytes;
 }
 void CheckNoLink(const fs::path& path) {
-  const auto flags=GetFileAttributesW(path.c_str());
-  Require(flags==INVALID_FILE_ATTRIBUTES || !(flags&FILE_ATTRIBUTE_REPARSE_POINT),
+  Require(!IsLinkedPath(path),
           "X Arrange music directory contains a linked path");
 }
 std::array<Extent,kCues.size()> ReadWaveBank(WaveBank& disc,Extent bank) {
@@ -149,7 +178,8 @@ ArrangeStatus InspectArrangeMusic(const fs::path& data,CheckLevel level,Verifica
       }
       if(level!=CheckLevel::Quick) {
         BankLock locked(path);
-        if(FileDigest(path,cache)!=bank.sha256) {result.state=ArrangeState::Invalid;return result;}
+        if(FileDigest(locked.Path(path),cache)!=bank.sha256) {result.state=ArrangeState::Invalid;return result;}
+        locked.Verify();
       }
     }
     result.state=ArrangeState::Ready;result.file.clear();
@@ -163,9 +193,9 @@ void ReadArrangeWaves(const fs::path& data,
   const auto sound=DataChild(directory,kBanks[0].name),wave=DataChild(directory,kBanks[1].name);
   CheckNoLink(sound);CheckNoLink(wave);
   BankLock sound_lock(sound),wave_lock(wave);
-  const auto inspected=InspectArrangeMusic(data,CheckLevel::Full,cache);
-  Require(inspected.state==ArrangeState::Ready,"X Arrange music banks changed during preparation");
-  WaveBank input(wave);
+  Require(FileDigest(sound_lock.Path(sound),cache)==kBanks[0].sha256 &&
+      FileDigest(wave_lock.Path(wave),cache)==kBanks[1].sha256,"X Arrange music banks changed during preparation");
+  WaveBank input(wave_lock.Path(wave));
   const auto tracks=ReadWaveBank(input,{0,kBanks[1].bytes});
   for(size_t index=0;index<kCues.size();++index) {
     const auto& cue=kCues[index];
@@ -179,5 +209,6 @@ void ReadArrangeWaves(const fs::path& data,
     bytes.insert(bytes.end(),loop.begin(),loop.end());
     consume(cue.name,bytes);
   }
+  sound_lock.Verify();wave_lock.Verify();
 }
 }

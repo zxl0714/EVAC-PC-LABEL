@@ -2,7 +2,12 @@
 #include "run_context.h"
 #include "common/stfs.h"
 #include <rex/system/xam/content_manager.h>
+#ifdef _WIN32
 #include <Windows.h>
+#else
+#include <unistd.h>
+#include <chrono>
+#endif
 #include <algorithm>
 #include <cstring>
 #include <fstream>
@@ -16,16 +21,14 @@ constexpr auto kType=rex::system::XContentType::kMarketplaceContent;
 void NoLinks(const fs::path& path,const fs::path& root) {
   for(auto current=path;current!=root;current=current.parent_path()) {
     if(current.empty() || !Within(current,root))throw std::runtime_error("DLC cache path escapes collection");
-    const auto attr=GetFileAttributesW(current.c_str());
-    if(attr!=INVALID_FILE_ATTRIBUTES && (attr&FILE_ATTRIBUTE_REPARSE_POINT))
+    if(IsLinkedPath(current))
       throw std::runtime_error("DLC cache contains a linked path");
   }
 }
 std::u16string DisplayName(const ContentPackage& package) {
   // Futari's DLC worker compares XCONTENT_DATA.display_name with wcscmp
   // (0x82192BA8 -> 0x8207AE18). A launcher label is not its native identity.
-  const auto wide=FromUtf8(package.native_name.empty()?package.name:package.native_name).native();
-  return {wide.begin(),wide.end()};
+  return FromUtf8(package.native_name.empty()?package.name:package.native_name).u16string();
 }
 XCONTENT_AGGREGATE_DATA Header(const ContentPackage& package) {
   XCONTENT_AGGREGATE_DATA data{};
@@ -77,7 +80,14 @@ fs::path PrepareContent(const Game& game,const GamePaths& paths,const fs::path& 
     return true;
   };
   if(valid(target))return target;
-  const auto staging=container/("prepare-"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(GetTickCount64()));
+#ifdef _WIN32
+  const auto process=GetCurrentProcessId();
+  const auto ticks=GetTickCount64();
+#else
+  const auto process=getpid();
+  const auto ticks=std::chrono::steady_clock::now().time_since_epoch().count();
+#endif
+  const auto staging=container/("prepare-"+std::to_string(process)+"-"+std::to_string(ticks));
   NoLinks(staging,paths.root);
   if(!fs::create_directory(staging))throw std::runtime_error("DLC preparation directory already exists");
   // A failed transaction is left as a diagnostic cache; it is never mounted.

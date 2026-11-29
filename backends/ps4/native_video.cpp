@@ -1,6 +1,11 @@
 #include "native_video.h"
+#ifdef _WIN32
 #include "common/window_geometry.h"
 #include "common/windows_fullscreen_cursor.h"
+#include <windows.h>
+#else
+#include "video/sdl_window.h"
+#endif
 #include "native_async_log.h"
 #include "native_diagnostics.h"
 #include "native_host_timing.h"
@@ -19,7 +24,8 @@
 #include "native_resident_gpu.h"
 #include "diagnostics/monotonic_clock.h"
 
-#include <windows.h>
+#include "diagnostics/timing_trace.h"
+#include <cinttypes>
 #include <algorithm>
 #include <atomic>
 #include <array>
@@ -45,6 +51,7 @@ constexpr int kBusy = static_cast<int>(0x80290009u);
 constexpr int kHandle = static_cast<int>(0x8029000bu);
 constexpr int kMemory = static_cast<int>(0x8029100cu);
 constexpr int kFatal = static_cast<int>(0x802900ffu);
+#ifdef _WIN32
 constexpr wchar_t kClass[] = L"KetsuiNativeVideo";
 constexpr UINT kFinish = WM_APP + 210;
 constexpr UINT kDeathLabelView = WM_APP + 211;
@@ -54,11 +61,13 @@ bool IsTimelineMarkerKey(UINT message, WPARAM key, LPARAM flags) noexcept {
     return message == WM_KEYDOWN && key == VK_F8 && !(flags & (1ll << 30));
 }
 
+#endif
+
 void RecordTimelineMarker() {
     static std::atomic<std::uint64_t> next_id{1};
     const auto id = next_id.fetch_add(1, std::memory_order_relaxed);
     const auto clock = kt::diagnostics::MonotonicMicroseconds();
-    NativeLogf("{\"event\":\"native_timeline_marker\",\"id\":%llu,\"clock_us\":%llu,\"source\":\"F8\"}\n", id, clock);
+    NativeLogf("{\"event\":\"native_timeline_marker\",\"id\":%" PRIu64 ",\"clock_us\":%" PRIu64 ",\"source\":\"F8\"}\n", id, clock);
 }
 
 // A virtual SDR output mode for the guest, independent of resized PC client
@@ -109,15 +118,21 @@ struct DisplayGroup {
     std::vector<DisplayBuffer> buffers;
 };
 
-struct WindowJob {
+struct WindowJob
+#ifndef _WIN32
+    : kt::video::SdlWindow
+#endif
+{
     NativeDisplaySettings display;
-    cave::FullscreenCursor cursor;
     std::array<std::atomic<std::uint64_t>, 16> buffer_labels{};
     std::shared_ptr<NativeDisplayClock> clock;
+#ifdef _WIN32
+    cave::FullscreenCursor cursor;
     HANDLE ready{}, quit{}, thread{};
     std::atomic<HWND> window{};
     HWND death_label_view{}; // UI thread; the parent owns its lifetime.
-    bool death_label_keys_active{}; // UI thread
+#endif
+    std::atomic<bool> death_label_keys_active{};
     std::mutex key_mutex;
     std::array<cave::DeathLabelKeyEvent,128> key_events{};
     unsigned key_count{};
@@ -138,13 +153,12 @@ struct WindowJob {
         job.key_count-=count;
         return count;
     }
-    std::atomic<unsigned> width{}, height{};
-    std::atomic<bool> fullscreen{}, quit_requested{}, renderer_active{};
-    std::atomic<bool> zero_extent_waiting{};
-    std::atomic<bool> startup_visible{true};
-    std::atomic<unsigned> toggles{};
-    std::atomic<DWORD> failure{};
+    std::atomic<bool> renderer_active{}, zero_extent_waiting{}, startup_visible{true};
     bool visible = true;
+#ifdef _WIN32
+    std::atomic<unsigned> width{}, height{}, toggles{};
+    std::atomic<bool> fullscreen{}, quit_requested{};
+    std::atomic<DWORD> failure{};
     WINDOWPLACEMENT saved{}; // UI-thread-only
     LONG_PTR saved_style{};
     ~WindowJob() {
@@ -152,6 +166,7 @@ struct WindowJob {
         if (quit) { CloseHandle(quit); }
         if (thread) { CloseHandle(thread); }
     }
+#endif
 };
 struct VideoState {
     NativeDisplaySettings display;
@@ -173,6 +188,7 @@ struct VideoState {
 };
 VideoState& State() { static VideoState state; return state; }
 
+#ifdef _WIN32
 bool ToggleFullscreen(HWND window, WindowJob& job) {
     if (!job.fullscreen.load()) {
         MONITORINFO monitor{};
@@ -390,23 +406,41 @@ DWORD WINAPI WindowThread(void* argument) noexcept {
     return 0;
 }
 
+#endif
+
+bool WaitForWindowClose(WindowJob& job, unsigned milliseconds) {
+#ifdef _WIN32
+    const auto result = WaitForSingleObject(job.quit, milliseconds);
+    if (result == WAIT_OBJECT_0) return true;
+    if (result != WAIT_TIMEOUT) throw std::runtime_error("Window close wait failed");
+    return false;
+#else
+    return job.WaitForClose(milliseconds);
+#endif
+}
+
 int Open(int user, int bus, int index, const void* parameter, bool visible, const void* caller) {
     if (bus != 0 || index != 0 || (user != 0xff && (user != 0x1000 || !NativeUserInitialized()))) { return kValue; }
     if (parameter) { UnsupportedApi("sceVideoOutOpen_parameter", reinterpret_cast<std::uintptr_t>(parameter), caller); }
     auto& state = State();
     std::lock_guard lock(state.mutex);
     if (state.active || state.stopping_handle || state.next == (std::numeric_limits<int>::max)()) { return kBusy; }
+#ifdef _WIN32
     static INIT_ONCE initialization = INIT_ONCE_STATIC_INIT;
     if (!InitOnceExecuteOnce(&initialization, RegisterWindow, nullptr, nullptr)) { return kFatal; }
+#endif
     auto job = std::make_shared<WindowJob>();
     job->display = state.display;
     job->visible = visible;
     job->startup_visible.store(!state.startup_hidden);
+#ifdef _WIN32
     job->ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     job->quit = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!job->ready || !job->quit) { return kMemory; }
+#endif
     job->clock = std::make_shared<NativeDisplayClock>(static_cast<unsigned>(state.next),
         kNativeProfile.vblank_numerator, kNativeProfile.vblank_denominator);
+#ifdef _WIN32
     auto argument = std::make_unique<std::shared_ptr<WindowJob>>(job);
     state.active = job;
     job->thread = CreateThread(nullptr, 0, WindowThread, argument.get(), 0, nullptr);
@@ -421,15 +455,33 @@ int Open(int user, int bus, int index, const void* parameter, bool visible, cons
         state.active.reset();
         return kFatal;
     }
+    const auto dpi = GetDpiForWindow(job->window.load());
+#else
+    if (!job->OpenSdl(state.display, visible, [raw = job.get()](unsigned key, bool down, unsigned buttons) {
+            if (raw->death_label_keys_active) raw->QueueKey(key, down, static_cast<std::uint16_t>(buttons));
+        }, RecordTimelineMarker)) return kFatal;
+    state.active = job;
+#endif
     state.handle = state.next++;
-    if (auto* resident = CurrentNativeResidentGpu()) { resident->SetWindow(job->window.load()); }
+    if (auto* resident = CurrentNativeResidentGpu()) {
+#ifdef _WIN32
+        resident->SetWindow(job->window.load());
+#else
+        resident->SetWindow(&job->surface);
+#endif
+    }
+#ifdef _WIN32
     std::printf("{\"event\":\"native_video_open\",\"handle\":%d,\"user\":%d,\"width\":%u,\"height\":%u,\"dpi\":%u,\"renderer\":false}\n",
-                state.handle, user, job->width.load(), job->height.load(), GetDpiForWindow(job->window.load()));
+                state.handle, user, job->width.load(), job->height.load(), dpi);
+#else
+    std::printf("{\"event\":\"native_video_open\",\"handle\":%d,\"user\":%d,\"width\":%u,\"height\":%u,\"host\":\"SDL\",\"renderer\":false}\n",
+                state.handle, user, job->width.load(), job->height.load());
+#endif
     TraceNativeApi("sceVideoOutOpen", static_cast<unsigned>(state.handle), caller);
     return state.handle;
 }
 
-int CloseLocked(VideoState& state, int handle, const void* caller) {
+int CloseLocked(VideoState& state, int handle, [[maybe_unused]] const void* caller) {
     if (!state.active || handle != state.handle) { return kHandle; }
     if (state.window_borrowed) { return kBusy; }
     const auto job = state.active;
@@ -441,16 +493,20 @@ int CloseLocked(VideoState& state, int handle, const void* caller) {
     for (auto& group : state.groups) { group.buffers.clear(); }
     state.surface_cache.clear();
     state.graphics.reset(); // surface/device gone before HWND destruction
+#ifdef _WIN32
     const auto window = job->window.load();
     if (window && !PostMessageW(window, kFinish, 0, 0)) { return kFatal; }
     const auto stopped = WaitForSingleObject(job->thread, 5000);
     if (stopped != WAIT_OBJECT_0) { UnsupportedApi("native_video_window_close_timeout", stopped, caller); }
     if (job->window.load()) { return kFatal; }
-    job->clock.reset();
     for (auto* owned : {&job->ready, &job->quit, &job->thread}) {
         if (*owned && !CloseHandle(*owned)) { return kFatal; }
         *owned = nullptr;
     }
+#else
+    if (!job->CloseSdl()) return kFatal;
+#endif
+    job->clock.reset();
     std::printf("{\"event\":\"native_video_close\",\"handle\":%d,\"quit_requested\":%s,\"fullscreen_toggles\":%u}\n",
                 handle, job->quit_requested.load() ? "true" : "false", job->toggles.load());
     state.closed = job; state.closed_handle = handle;
@@ -550,7 +606,7 @@ int RegisterBuffers(int handle, int first, void* const* addresses, int count, co
     published = std::move(pending);
     for (std::size_t index = 0; index < published.buffers.size(); ++index) {
         const auto& buffer = published.buffers[index];
-        std::printf("{\"event\":\"native_video_register_buffer\",\"slot\":%d,\"group\":%d,\"address\":\"0x%llx\",\"physical\":\"0x%llx\",\"bytes\":%llu,\"image\":%llu}\n",
+        std::printf("{\"event\":\"native_video_register_buffer\",\"slot\":%d,\"group\":%d,\"address\":\"0x%" PRIx64 "\",\"physical\":\"0x%" PRIx64 "\",\"bytes\":%" PRIu64 ",\"image\":%" PRIu64 "}\n",
                     first + static_cast<int>(index), available, reinterpret_cast<std::uintptr_t>(buffer.memory.address), buffer.memory.physical, layout.bytes, buffer.surface->id);
     }
     TraceNativeApi("sceVideoOutRegisterBuffers", static_cast<unsigned>(count), caller);
@@ -695,8 +751,10 @@ int KT_SYSV HideStartup() {
     state.startup_hidden = true;
     if (state.active) {
         state.active->startup_visible.store(false);
+#ifdef _WIN32
         const auto window = state.active->window.load();
         if (window && !InvalidateRect(window, nullptr, TRUE)) { UnsupportedApi("native_startup_invalidate", GetLastError(), caller); }
+#endif
     }
     TraceNativeApi("sceSystemServiceHideSplashScreen", 0, caller);
     return 0;
@@ -717,8 +775,10 @@ bool CompleteNativePresentationShutdown(int handle) {
         if (!handle && !state.closed) { return true; } // terminal-log fixture: no output ever existed
         if (!state.closed || state.closed_handle != handle || !state.closed->quit_requested.load()) { return false; }
         state.stopping_handle = handle;
-        return !state.closed->window.load() && !state.closed->clock &&
-            !state.closed->ready && !state.closed->quit && !state.closed->thread;
+#ifdef _WIN32
+        if (state.closed->ready || state.closed->quit || state.closed->thread) return false;
+#endif
+        return !state.closed->window.load() && !state.closed->clock;
     }
     if (handle != state.handle || !state.active->quit_requested.load()) { return false; }
     state.stopping_handle = handle; // deny reopening/registration throughout teardown
@@ -743,7 +803,11 @@ cave::DeathLabelResult RunNativeVideoDeathLabel(cave::DeathLabelHost request, ca
             return DeathLabelResult::Failed;
         job = state.active;
         if (job->quit_requested.load()) return DeathLabelResult::Closed;
+#ifdef _WIN32
         request.closeEvent = job->quit;
+#else
+        request.closeEvent = &job->quit_requested;
+#endif
         request.keyContext = job.get();
         request.readKeys = WindowJob::ReadKeys;
         request.vsync = job->display.vsync;
@@ -755,10 +819,18 @@ cave::DeathLabelResult RunNativeVideoDeathLabel(cave::DeathLabelHost request, ca
         state.window_borrowed = true;
         SilenceNativeAudio(true);
     }
+#ifdef _WIN32
     const HWND parent = job->window.load();
     request.window = reinterpret_cast<HWND>(SendMessageW(parent, kDeathLabelView, TRUE, 0));
     auto result = request.window ? run(&request) : DeathLabelResult::Failed;
     if (request.window) SendMessageW(parent, kDeathLabelView, FALSE, 0);
+#else
+    job->QueueKey(0, false);
+    job->death_label_keys_active = true;
+    request.window = job->window.load();
+    auto result = run(&request);
+    job->death_label_keys_active = false;
+#endif
     {
         std::lock_guard lock(state.mutex);
         SilenceNativeAudio(false);
@@ -840,8 +912,8 @@ NativeVideoResult PresentNativeVideoGpu(int handle, unsigned index, unsigned mod
         state.active->renderer_active.store(true);
         unsigned retries{}, zero_extent_polls{};
         kt::diagnostics::BackendPresentTiming backend_timing;
-        const auto began = GetTickCount64();
-        ULONGLONG stable_since{};
+        const auto began = (kt::diagnostics::MonotonicMicroseconds() / 1000);
+        std::uint64_t stable_since{};
         std::pair<unsigned, unsigned> retry_extent{};
         for (;;) {
             if (state.active->quit_requested.load()) { return unavailable("window_close_requested_during_present", NativeVideoResult::CloseRequested); }
@@ -861,7 +933,7 @@ NativeVideoResult PresentNativeVideoGpu(int handle, unsigned index, unsigned mod
             }
             if (result == kt::gfx::PresentStatus::OutOfDate) {
                 ++retries;
-                const auto now = GetTickCount64();
+                const auto now = (kt::diagnostics::MonotonicMicroseconds() / 1000);
                 if (!stable_since || extent != retry_extent) {
                     stable_since = now;
                     retry_extent = extent;
@@ -869,23 +941,20 @@ NativeVideoResult PresentNativeVideoGpu(int handle, unsigned index, unsigned mod
                 if (now - stable_since >= 2000) {
                     throw std::runtime_error("Swapchain remained out of date at an unchanged window size");
                 }
-                const auto wait = WaitForSingleObject(state.active->quit, 16);
-                if (wait == WAIT_OBJECT_0) { return unavailable("window_close_requested_during_resize", NativeVideoResult::CloseRequested); }
-                if (wait != WAIT_TIMEOUT) { throw std::runtime_error("Window resize/close wait failed"); }
+                if (WaitForWindowClose(*state.active, 16)) return unavailable("window_close_requested_during_resize", NativeVideoResult::CloseRequested);
             } else {
                 stable_since = 0;
                 if (!zero_extent_polls++) { std::puts("{\"event\":\"native_video_present_wait\",\"reason\":\"zero_surface_extent\",\"buffer_label_held\":true}"); }
                 // The UI thread remains live; restore or close wakes this wait.
                 // No label release, flip event, or game-frame success is issued.
                 state.active->zero_extent_waiting.store(true, std::memory_order_release);
-                const auto wait = WaitForSingleObject(state.active->quit, 25);
+                const bool closed = WaitForWindowClose(*state.active, 25);
                 state.active->zero_extent_waiting.store(false, std::memory_order_release);
-                if (wait == WAIT_OBJECT_0) { return unavailable("window_close_requested_while_minimized", NativeVideoResult::CloseRequested); }
-                if (wait != WAIT_TIMEOUT) { throw std::runtime_error("Window restore/close wait failed"); }
+                if (closed) return unavailable("window_close_requested_while_minimized", NativeVideoResult::CloseRequested);
             }
         }
         if (retries || zero_extent_polls) {
-            std::printf("{\"event\":\"native_video_present_recovered\",\"swapchain_retries\":%u,\"zero_extent_polls\":%u,\"elapsed_ms\":%llu,\"fence_completed\":true}\n", retries, zero_extent_polls, GetTickCount64() - began);
+            std::printf("{\"event\":\"native_video_present_recovered\",\"swapchain_retries\":%u,\"zero_extent_polls\":%u,\"elapsed_ms\":%" PRIu64 ",\"fence_completed\":true}\n", retries, zero_extent_polls, (kt::diagnostics::MonotonicMicroseconds() / 1000) - began);
         }
         const auto backend_completed=kt::diagnostics::MonotonicMicroseconds();
         // The resident callback overlaps GPU work. Report that intentional wait
@@ -907,8 +976,8 @@ NativeVideoResult PresentNativeVideoGpu(int handle, unsigned index, unsigned mod
             // physical scanout. The backend interval also includes its worker
             // handoff and any resize/minimize recovery; never silently remove
             // synchronization based on this combined interval alone.
-            NativeLogf("{\"event\":\"native_video_present_timing\",\"began_clock_us\":%llu,\"clock_us\":%llu,\"duration_us\":%llu,\"thread\":%lu,\"handle\":%d,\"buffer\":%u,\"lock_wait_us\":%llu,\"prepare_us\":%llu,\"display_clock_wait_us\":%llu,\"backend_present_us\":%llu,\"completion_us\":%llu,\"swapchain_retries\":%u,\"zero_extent_polls\":%u}\n",
-                present_began,completed_at,completed_at-present_began,GetCurrentThreadId(),handle,index,
+            NativeLogf("{\"event\":\"native_video_present_timing\",\"began_clock_us\":%" PRIu64 ",\"clock_us\":%" PRIu64 ",\"duration_us\":%" PRIu64 ",\"thread\":%u,\"handle\":%d,\"buffer\":%u,\"lock_wait_us\":%" PRIu64 ",\"prepare_us\":%" PRIu64 ",\"display_clock_wait_us\":%" PRIu64 ",\"backend_present_us\":%" PRIu64 ",\"completion_us\":%" PRIu64 ",\"swapchain_retries\":%u,\"zero_extent_polls\":%u}\n",
+                present_began,completed_at,completed_at-present_began,kt::diagnostics::HostThreadId(),handle,index,
                 locked_at-present_began,display_wait_began-locked_at,display_clock_wait_us,
                 backend_work_us,completed_at-backend_completed,retries,zero_extent_polls);
         }
@@ -962,6 +1031,13 @@ void ConfigureNativeUnpacedPresentation(bool enabled) {
     std::printf("{\"event\":\"native_presentation_pacing\",\"diagnostic_unpaced\":%s,\"software_flip_wait\":%s,\"guest_vblank_clock_preserved\":true,\"gpu_fences_preserved\":true}\n",
         enabled ? "true" : "false", enabled ? "false" : "true");
 }
+#ifndef _WIN32
+void CloseNativeVideoSessionWindow() {
+    auto& state = State();
+    std::lock_guard lock(state.mutex);
+    if (state.active && CloseLocked(state, state.handle, nullptr)) throw std::runtime_error("Cannot close the SDL video port");
+}
+#else
 bool VideoSelfTest() {
     bool passed = true;
     auto check = [&](const char* name, bool result) {
@@ -1191,6 +1267,8 @@ int DeathLabelWindowCheck(const wchar_t* gpu, const wchar_t* library, cave::Deat
     return result == cave::DeathLabelResult::Failed ? 2 : 0;
 }
 
+#endif
+
 int VideoDemo() {
     const auto handle = VideoOpen(0xff, 0, 0, nullptr);
     if (handle <= 0) { return 1; }
@@ -1198,7 +1276,7 @@ int VideoDemo() {
     { auto& state = State(); std::lock_guard lock(state.mutex); job = state.active; }
     std::puts("{\"event\":\"native_video_demo\",\"renderer\":false,\"controls\":\"Alt+Enter or F11; close window to finish\"}");
     std::fflush(stdout);
-    const auto quit = WaitForSingleObject(job->quit, 120000);
+    const bool quit = WaitForWindowClose(*job, 120000);
     const auto closed = VideoClose(handle);
-    return quit == WAIT_OBJECT_0 && closed == 0 ? 0 : 1;
+    return quit && closed == 0 ? 0 : 1;
 }

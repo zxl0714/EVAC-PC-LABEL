@@ -1,12 +1,27 @@
 #include "common/paths.h"
+#ifdef _WIN32
 #include <Windows.h>
 #include <bcrypt.h>
+#else
+#include <glib.h>
+#include <memory>
+#endif
 #include <array>
 #include <stdexcept>
 
 namespace cave {
+bool IsLinkedPath(const fs::path& path) {
+#ifdef _WIN32
+  const auto flags = GetFileAttributesW(path.c_str());
+  return flags != INVALID_FILE_ATTRIBUTES && (flags & FILE_ATTRIBUTE_REPARSE_POINT);
+#else
+  return fs::is_symlink(fs::symlink_status(path));
+#endif
+}
+
 std::wstring CollectionIdentity(const fs::path& requested) {
   const auto root=fs::canonical(requested);
+#ifdef _WIN32
   HANDLE directory=CreateFileW(root.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
                               nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr);
   if(directory==INVALID_HANDLE_VALUE)throw std::runtime_error("Cannot open collection identity");
@@ -31,26 +46,42 @@ std::wstring CollectionIdentity(const fs::path& requested) {
   std::wstring result;
   for(auto byte:hash) {result+=digits[byte>>4];result+=digits[byte&15];}
   return result;
+#else
+  const auto& path=root.native();
+  std::unique_ptr<char,decltype(&g_free)> digest(g_compute_checksum_for_data(G_CHECKSUM_SHA256,
+      reinterpret_cast<const guchar*>(path.data()),path.size()),g_free);
+  if(!digest)throw std::runtime_error("Cannot hash collection identity");
+  return std::wstring(digest.get(),digest.get()+64);
+#endif
 }
 fs::path FromUtf8(std::string_view text) {
   if (text.empty()) return {};
   if (text.size() > 32767 || text.find('\0') != text.npos) throw std::runtime_error("Invalid UTF-8 path");
+#ifdef _WIN32
   int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), int(text.size()), nullptr, 0);
   if (!count) throw std::runtime_error("Invalid UTF-8 text");
   std::wstring value(count, 0);
   if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), int(text.size()), value.data(), count) != count)
     throw std::runtime_error("UTF-8 conversion failed");
   return fs::path(value);
+#else
+  if (!g_utf8_validate(text.data(),text.size(),nullptr)) throw std::runtime_error("Invalid UTF-8 path");
+  return fs::path(text);
+#endif
 }
 std::string Utf8(const fs::path& path) {
   const auto& text = path.native();
   if (text.empty()) return {};
+#ifdef _WIN32
   int count = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), int(text.size()), nullptr, 0, nullptr, nullptr);
   if (!count) throw std::runtime_error("Invalid Unicode path");
   std::string value(count, 0);
   if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), int(text.size()), value.data(), count, nullptr, nullptr) != count)
     throw std::runtime_error("Unicode conversion failed");
   return value;
+#else
+  return text;
+#endif
 }
 fs::path Resolve(const fs::path& root, const fs::path& value) {
   if (value.empty()) throw std::runtime_error("Empty path");
@@ -63,7 +94,11 @@ bool Within(const fs::path& child, const fs::path& parent) {
   for (; b != parent.end(); ++a, ++b) {
     if (a == child.end()) return false;
     const auto& x = a->native(); const auto& y = b->native();
+#ifdef _WIN32
     if (CompareStringOrdinal(x.data(), int(x.size()), y.data(), int(y.size()), TRUE) != CSTR_EQUAL) return false;
+#else
+    if (x != y) return false;
+#endif
   }
   return true;
 }

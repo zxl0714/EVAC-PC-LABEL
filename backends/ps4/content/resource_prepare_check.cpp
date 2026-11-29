@@ -82,9 +82,13 @@ Json RunCache(const Json& request) {
         {"cacheMissReason",cache.miss_reason},{"receipt",cache.receipt},{"buildCalls",calls},{"guestExecution",false}};
 }
 }
+#ifdef _WIN32
 int wmain(int argc,wchar_t** argv) {
+#else
+int main(int argc,char** argv) {
+#endif
     try {
-        if (argc==3 && std::wstring_view(argv[1])==L"--cache-request") {
+        if (argc==3 && std::filesystem::path(argv[1])=="--cache-request") {
             const auto bytes=ReadPreparationInput(argv[2],256*1024);
             const auto result=RunCache(Json::parse(bytes.begin(),bytes.end()));
             std::puts(result.dump().c_str());return 0;

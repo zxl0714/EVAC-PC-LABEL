@@ -20,10 +20,10 @@ private:
 };
 struct WriteTrackerStats { std::uint64_t faults{}, arms{}, protected_bytes{}; bool enabled{}; };
 
-// Windows mapped-section write tracking. Callers register EVERY alias and use
+// Host shared-memory write tracking. Callers register EVERY alias and use
 // a never-reused allocation identity. Register/remove/protect operations must
 // bracket their mapping lifecycle; no access may race removal/unmapping.
-// Only explicitly registered, committed MEM_MAPPED views are protected.
+// Only explicitly registered shared mappings are protected.
 // No game input, clock, GPU state, or memory contents are modified.
 class WriteTracker {
     struct Impl;
@@ -34,11 +34,11 @@ public:
     WriteTracker(const WriteTracker&) = delete;
     WriteTracker& operator=(const WriteTracker&) = delete;
     View AddView(void* address, std::uint64_t bytes, std::uint64_t physical,
-                 std::uint64_t allocation_identity, unsigned windows_protection);
+                 std::uint64_t allocation_identity, unsigned host_protection);
     void RemoveView(const View& view);
-    bool ProtectView(const View& view, unsigned windows_protection);
+    bool ProtectView(const View& view, unsigned host_protection);
     // Validates logical RW permissions, not the temporary tracking protection.
-    // Ordinary, unregistered host memory retains Windows permission checks.
+    // Ordinary, unregistered host memory retains host permission checks.
     bool Writable(const void* address, std::uint64_t bytes) const;
     class HostWrite {
     public:
@@ -64,6 +64,9 @@ public:
     WriteTrackerStats Stats() const noexcept;
     // Also called before the probe's fail-fast handler. No locks, allocations,
     // logging, shared_ptr operations, or game callbacks occur on this path.
+#ifdef __linux__
+    static void SetResidentFaultHandler(bool (*callback)(void*, void*) noexcept);
+#endif
     static bool HandleWriteFault(void* address) noexcept;
 private:
     std::shared_ptr<Impl> impl_;

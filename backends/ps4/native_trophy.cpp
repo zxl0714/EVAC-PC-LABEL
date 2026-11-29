@@ -1,14 +1,20 @@
 #include "native_trophy.h"
+#include "common/crypto_digest.h"
 #include "native_content.h"
 #include "native_storage.h"
 #include "native_memory.h"
 #include "native_user.h"
 #include "native_diagnostics.h"
+#ifdef _WIN32
 #include <windows.h>
 #include <objbase.h>
 #include <xmllite.h>
 #include <shlwapi.h>
 #include <bcrypt.h>
+#else
+#include <expat.h>
+#include <charconv>
+#endif
 #include <algorithm>
 #include <array>
 #include <bitset>
@@ -31,11 +37,13 @@ constexpr int kUnsupportedConf=Error(25), kAbort=Error(7), kInvalidUser=Error(37
 constexpr int kModuleNotLoaded=static_cast<int>(0x805a1001u), kModuleBusy=static_cast<int>(0x80020010u);
 struct Failure { int code; };
 void Require(bool condition, int code) { if (!condition) { throw Failure{code}; } }
+#ifdef _WIN32
 template<class T> struct Com {
     T* value{};
     ~Com() { if (value) { value->Release(); } }
     T* operator->() const { return value; }
 };
+#endif
 struct Definition { bool present{}; char grade{}; std::int16_t parent=-1; };
 using Definitions=std::array<Definition,128>;
 struct Context {
@@ -95,6 +103,7 @@ std::vector<std::byte> Read(kt::content::ReadOnlyFile& file,std::uint64_t offset
     Require(file.ReadAt(offset,result)==result.size(),kInvalidTrp);
     return result;
 }
+#ifdef _WIN32
 int Attribute(IXmlReader* reader,const wchar_t* name,int fallback) {
     const auto found=reader->MoveToAttributeByName(name,nullptr);
     if(found==S_FALSE) { return fallback; }
@@ -108,7 +117,55 @@ int Attribute(IXmlReader* reader,const wchar_t* name,int fallback) {
     reader->MoveToElement();
     return negative ? -number : number;
 }
+#else
+struct TrophyXml {
+    XML_Parser parser{};
+    Definitions definitions{};
+    unsigned depth{}, nodes{}, count{};
+    bool root{};
+
+    TrophyXml() : parser(XML_ParserCreateNS(nullptr, '|')) {}
+    ~TrophyXml() { if (parser) XML_ParserFree(parser); }
+    void Reject() { XML_StopParser(parser, XML_FALSE); }
+    static void XMLCALL Start(void* user, const XML_Char* name, const XML_Char** attributes) {
+        auto& xml = *static_cast<TrophyXml*>(user);
+        if (xml.depth++ > 16 || ++xml.nodes > 10000) return xml.Reject();
+        std::string_view local(name);
+        const auto separator = local.rfind('|');
+        if (separator != local.npos) local.remove_prefix(separator + 1);
+        if (xml.depth == 1) {
+            if (xml.root || local != "trophyconf") return xml.Reject();
+            xml.root = true;
+        }
+        if (local != "trophy") return;
+        if (xml.depth != 2) return xml.Reject();
+        int id = -1, parent = -1;
+        std::string_view grade;
+        for (auto attr = attributes; *attr; attr += 2) {
+            const std::string_view key(attr[0]), value(attr[1]);
+            if (key == "ttype") grade = value;
+            if (key != "id" && key != "pid") continue;
+            auto& number = key == "id" ? id : parent;
+            if (value.empty() || value.size() > 4) return xml.Reject();
+            const auto end = value.data() + value.size();
+            const auto parsed = std::from_chars(value.data(), end, number);
+            if (parsed.ec != std::errc{} || parsed.ptr != end) return xml.Reject();
+        }
+        if (id < 0 || id >= 128 || parent < -1 || parent >= 128 || xml.definitions[id].present ||
+            grade.size() != 1 || std::string_view("PGSB").find(grade.front()) == grade.npos) return xml.Reject();
+        xml.definitions[id] = {true, grade.front(), static_cast<std::int16_t>(parent)};
+        ++xml.count;
+    }
+    static void XMLCALL End(void* user, const XML_Char*) {
+        --static_cast<TrophyXml*>(user)->depth;
+    }
+    static void XMLCALL Doctype(void* user, const XML_Char*, const XML_Char*, const XML_Char*, int) {
+        static_cast<TrophyXml*>(user)->Reject();
+    }
+};
+#endif
 Definitions ParseXml(std::span<const std::byte> bytes) {
+#ifdef _WIN32
     Com<IXmlReader> reader; Com<IStream> stream;
     Require(SUCCEEDED(CreateXmlReader(__uuidof(IXmlReader),reinterpret_cast<void**>(&reader.value),nullptr)),kUnsupportedConf);
     Require(SUCCEEDED(reader->SetProperty(XmlReaderProperty_DtdProcessing,DtdProcessing_Prohibit)),kUnsupportedConf);
@@ -135,6 +192,17 @@ Definitions ParseXml(std::span<const std::byte> bytes) {
         reader->MoveToElement(); ++count;
     }
     Require(status==S_FALSE && root && count,kUnsupportedConf);
+#else
+    TrophyXml xml;
+    Require(xml.parser != nullptr, Error(3));
+    XML_SetUserData(xml.parser, &xml);
+    XML_SetElementHandler(xml.parser, TrophyXml::Start, TrophyXml::End);
+    XML_SetStartDoctypeDeclHandler(xml.parser, TrophyXml::Doctype);
+    Require(bytes.size() <= INT_MAX &&
+            XML_Parse(xml.parser, reinterpret_cast<const char*>(bytes.data()), static_cast<int>(bytes.size()), XML_TRUE) == XML_STATUS_OK &&
+            xml.root && xml.count, kUnsupportedConf);
+    auto result = xml.definitions;
+#endif
     for(unsigned id=0;id<result.size();++id) {
         const auto& item=result[id];
         if(!item.present) { continue; }
@@ -159,7 +227,7 @@ Definitions LoadDefinitions(unsigned label) {
     for(unsigned i=0;i<count;++i) {
         const auto entry=std::span(table).subspan(i*64,64);
         const auto* text=reinterpret_cast<const char*>(entry.data());
-        const auto length=strnlen_s(text,32);
+        const auto length=strnlen(text,32);
         Require(length && length<32,kInvalidTrp);
         const std::string_view entry_name(text,length);
         Require(entry_name.find_first_of("/\\:")==std::string_view::npos,kInvalidTrp);
@@ -181,13 +249,16 @@ Definitions LoadDefinitions(unsigned label) {
     return ParseXml(*xml);
 }
 std::array<std::byte,32> DefinitionHash(const Definitions& definitions) {
-    std::array<UCHAR,512> bytes{};
+    std::array<unsigned char,512> bytes{};
     for(unsigned i=0;i<128;++i) {
-        bytes[i*4]=static_cast<UCHAR>(definitions[i].present); bytes[i*4+1]=static_cast<UCHAR>(definitions[i].grade);
-        bytes[i*4+2]=static_cast<UCHAR>(definitions[i].parent); bytes[i*4+3]=static_cast<UCHAR>(definitions[i].parent>>8);
+        bytes[i*4]=static_cast<unsigned char>(definitions[i].present); bytes[i*4+1]=static_cast<unsigned char>(definitions[i].grade);
+        bytes[i*4+2]=static_cast<unsigned char>(definitions[i].parent); bytes[i*4+3]=static_cast<unsigned char>(definitions[i].parent>>8);
     }
+    cave::Digest hash(cave::Digest::Sha256);
+    hash.Add(bytes.data(), static_cast<std::uint32_t>(bytes.size()));
+    const auto digest = hash.Finish<32>();
     std::array<std::byte,32> result{};
-    Require(BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,bytes.data(),static_cast<ULONG>(bytes.size()),reinterpret_cast<PUCHAR>(result.data()),32)>=0,Error(0));
+    std::memcpy(result.data(), digest.data(), result.size());
     return result;
 }
 std::uint32_t Checksum(std::span<const std::byte> data) {
@@ -291,7 +362,7 @@ int KT_SYSV RegisterContext(int context,int handle,std::uint64_t options) {
         candidate.mount=candidate.store->MountSlot("service-"+std::to_string(current.label),true,true,false,96,created);
         LoadProgress(candidate); candidate.registered=true;
         current=std::move(candidate);
-        std::printf("{\"event\":\"native_trophy_registered\",\"context\":%d,\"records\":%llu,\"online\":false}\n",context,current.records);
+        std::printf("{\"event\":\"native_trophy_registered\",\"context\":%d,\"records\":%llu,\"online\":false}\n",context,static_cast<unsigned long long>(current.records));
         return 0;
     });
 }

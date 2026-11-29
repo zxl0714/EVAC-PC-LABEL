@@ -1,6 +1,8 @@
 #include "native_content.h"
 #include "native_diagnostics.h"
+#ifdef _WIN32
 #include <windows.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -34,7 +36,7 @@ struct State {
     bool initialized = false;
 };
 State state;
-template<typename Function> __declspec(noinline) int Api(const void* caller, Function&& function) {
+template<typename Function> [[gnu::noinline]] int Api(const void* caller, Function&& function) {
     try { return function(); }
     catch (const std::bad_alloc&) { UnsupportedApi("native_content_allocation_failure", 0, caller); }
     catch (...) { UnsupportedApi("native_content_host_failure", 0, caller); }
@@ -152,7 +154,11 @@ void ConfigureNativeContent(const std::filesystem::path& app, const std::filesys
         const auto under = [](const auto& child, const auto& parent) {
             auto c = child.begin();
             for (auto p = parent.begin(); p != parent.end(); ++p, ++c) {
+#ifdef _WIN32
                 if (c == child.end() || _wcsicmp(c->c_str(), p->c_str()) != 0) { return false; }
+#else
+                if (c == child.end() || *c != *p) return false;
+#endif
             }
             return true;
         };
@@ -267,10 +273,12 @@ bool ContentSelfTest(const std::filesystem::path& app, const std::filesystem::pa
     check(overlay && overlay->Size() == 5 && overlay->ReadAt(0, std::span(bytes).first(5)) == 5 &&
           std::memcmp(bytes.data(), "patch", 5) == 0 && bytes.back() == std::byte{73}, "patch_file_wins_without_copying_or_writing_base");
     if (!overlay) { return false; }
+#ifdef _WIN32
     const auto writer = CreateFileW((patch / L"overlay.txt").c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     const auto denied = writer == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION;
     if (writer != INVALID_HANDLE_VALUE) { CloseHandle(writer); }
     check(denied, "active_read_only_content_handle_denies_a_writer");
+#endif
     auto base = OpenNativeContentFile("/app0/fallback.txt");
     check(base && base->Size() == 8 && base->ReadAt(0, std::span(bytes).first(8)) == 8 && std::memcmp(bytes.data(), "fallback", 8) == 0,
           "missing_patch_file_uses_base_file");

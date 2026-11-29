@@ -5,7 +5,7 @@ EVAC PC LABEL 使用统一启动器和公共配置，按游戏隔离适配、存
 
 Windows 构建覆盖启动器、四款 Xbox 360、五款 PS4 共用的运行时和四款 PS2 游戏。外部 Recomp 由作者分发。源码来自本仓库维护代码与固定开源依赖，不包含 ROM 或生成的游戏程序正文。程序包对应的提交见包内 SOURCE.txt。
 
-先读 [README](README.md) 和 [AGENTS.md](AGENTS.md)。实现计划、实际覆盖和技术分析分别在 [实施计划](docs/IMPLEMENTATION_PLAN.md)、[验收矩阵](docs/TEST_MATRIX.md) 与 [分析入口](docs/ANALYSIS.md)。调查过程留在这些文档中，本文件介绍如何接手开发。
+Windows 和 Linux 的依赖、编译命令和出包目录见[构建指南](docs/BUILDING.md)。先读 [README](README.md) 和 [AGENTS.md](AGENTS.md)。实现计划、实际覆盖和技术分析分别在 [实施计划](docs/IMPLEMENTATION_PLAN.md)、[验收矩阵](docs/TEST_MATRIX.md) 与 [分析入口](docs/ANALYSIS.md)。调查过程留在这些文档中，本文件介绍如何接手开发。
 
 新增游戏功能或 ROM 样本时，记录项目新增、解锁和扩展功能的实测结果。[ROM 功能兼容性矩阵](docs/ROM_COMPATIBILITY.md)
 
@@ -20,7 +20,7 @@ Windows 构建覆盖启动器、四款 Xbox 360、五款 PS4 共用的运行时�
 | games/<id>/ | 每游戏清单、代码生成声明、专属修复与诊断 |
 | third_party/rexglue/ | 维护的 Xbox 360 SDK 源码及固定子模块 |
 | third_party/ps4/ | 提取的图形组件、来源及许可证 |
-| cmake/、CMakePresets.json | Windows 构建、测试、安装和公开发行打包入口 |
+| cmake/、CMakePresets.json | Windows 和 Linux 的 CMake 构建、测试和打包入口 |
 | tools/collection/、tests/ | 数据准备、生成器、验证工具与回归测试 |
 | legacy/scripts/ | 已退役的通用 PowerShell 构建入口及对应的 CMake 命令 |
 | .local/one-off/<主题>/ | 本机的一次性迁入、现场调查及临时验收脚本，Git 忽略 |

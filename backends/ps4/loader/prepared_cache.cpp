@@ -1,6 +1,14 @@
 #include "prepared_cache.h"
+#ifdef _WIN32
 #include <Windows.h>
 #include <bcrypt.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/random.h>
+#include <unistd.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <set>
@@ -16,8 +24,18 @@ std::string GenericName(const fs::path& path) {
 }
 std::string Nonce() {
     std::array<unsigned char,16> bytes{};
+#ifdef _WIN32
     Require(BCryptGenRandom(nullptr,bytes.data(),static_cast<ULONG>(bytes.size()),BCRYPT_USE_SYSTEM_PREFERRED_RNG)>=0,
         "Cannot generate prepared cache identity");
+#else
+    std::size_t filled=0;
+    while (filled<bytes.size()) {
+        const auto count=getrandom(bytes.data()+filled,bytes.size()-filled,0);
+        if (count<0 && errno==EINTR) continue;
+        Require(count>0,"Cannot generate prepared cache identity");
+        filled+=static_cast<std::size_t>(count);
+    }
+#endif
     constexpr char digits[]="0123456789abcdef";std::string result;
     for (auto b:bytes) {result+=digits[b>>4];result+=digits[b&15];}return result;
 }
@@ -72,6 +90,7 @@ Json Validate(const fs::path& root,const fs::path& directory,const Json& recipe,
     return receipt;
 }
 struct Lock {
+#ifdef _WIN32
     HANDLE value{INVALID_HANDLE_VALUE};
     explicit Lock(const fs::path& file) {
         value=CreateFileW(file.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_ALWAYS,
@@ -79,13 +98,39 @@ struct Lock {
         Require(value!=INVALID_HANDLE_VALUE,"Another process is preparing this cache, or the cache cannot be locked");
     }
     ~Lock() {if (value!=INVALID_HANDLE_VALUE) CloseHandle(value);}
+#else
+    int value{-1};
+    explicit Lock(const fs::path& file) {
+        // Keep the lock file in place so all preparers lock the same inode.
+        value=open(file.c_str(),O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC,0600);
+        if (value<0) throw std::runtime_error("Cannot open prepared cache lock");
+        if (flock(value,LOCK_EX|LOCK_NB)!=0) {
+            close(value);
+            throw std::runtime_error("Another process is preparing this cache, or the cache cannot be locked");
+        }
+    }
+    ~Lock() {close(value);}
+#endif
 };
+void Publish(const fs::path& source,const fs::path& destination,bool replace) {
+#ifdef _WIN32
+    Require(MoveFileExW(source.c_str(),destination.c_str(),MOVEFILE_WRITE_THROUGH|(replace?MOVEFILE_REPLACE_EXISTING:0)),
+        "Cannot publish prepared cache");
+#else
+    const auto parent=destination.parent_path();
+    const int fd=open(parent.c_str(),O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+    if (fd<0) throw std::runtime_error("Cannot open prepared cache directory");
+    const int renamed=renameat2(AT_FDCWD,source.c_str(),AT_FDCWD,destination.c_str(),replace?0:RENAME_NOREPLACE);
+    const bool durable=renamed==0 && fsync(fd)==0;
+    close(fd);
+    Require(durable,"Cannot publish prepared cache");
+#endif
+}
 }
 void WritePreparedRelative(const fs::path& stage,std::string_view name,std::span<const std::uint8_t> bytes) {
     const auto output=Relative(stage,name);
     for (auto path=stage/FromUtf8(name);Within(path,stage) && path!=stage;path=path.parent_path()) {
-        const auto attributes=GetFileAttributesW(path.c_str());
-        Require(attributes==INVALID_FILE_ATTRIBUTES || !(attributes&FILE_ATTRIBUTE_REPARSE_POINT),"Prepared staging path is linked");
+        Require(!IsLinkedPath(path),"Prepared staging path is linked");
     }
     fs::create_directories(output.parent_path());WritePreparationFile(output,bytes);
 }
@@ -139,12 +184,12 @@ PreparedCache EnsurePreparedCache(const fs::path& requested_root,const fs::path&
     WritePreparedRelative(stage,"receipt.json",TextBytes(receipt.dump(2)+'\n'));
     (void)Validate(root,stage,recipe,key,files,sources);
     CheckPreparationPath(root,directory,sources,true,true);
-    Require(MoveFileExW(stage.c_str(),directory.c_str(),MOVEFILE_WRITE_THROUGH),"Cannot publish prepared generation");
+    Publish(stage,directory,false);
     const auto pending=container/(".active-"+nonce+".json");
     CheckPreparationPath(root,pending,sources,true);
     WritePreparationFile(pending,TextBytes(Json{{"format",1},{"recipeSha256",key},{"directory",Utf8(directory.filename())}}.dump(2)+'\n'));
     CheckPreparationPath(root,active,sources);
-    Require(MoveFileExW(pending.c_str(),active.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH),"Cannot activate prepared generation");
+    Publish(pending,active,true);
     return {directory,key,miss,false,receipt};
 }
 }

@@ -1,8 +1,10 @@
 #include "common/stfs.h"
+#include "common/crypto_digest.h"
 #include "common/paths.h"
+#ifdef _WIN32
 #include "common/windows_drive.h"
 #include <Windows.h>
-#include <bcrypt.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -14,29 +16,14 @@ namespace cave {
 namespace {
 constexpr uint32_t kBlock=4096, kEnd=0xFFFFFF, kMax=512*1024*1024;
 void Need(bool value,const char* message) {if(!value)throw std::runtime_error(message);}
-struct Digest {
-  BCRYPT_ALG_HANDLE algorithm{};
-  BCRYPT_HASH_HANDLE hash{};
-  explicit Digest(const wchar_t* name) {
-    Need(BCryptOpenAlgorithmProvider(&algorithm,name,nullptr,0)>=0,"Cannot initialize package hash");
-    if(BCryptCreateHash(algorithm,&hash,nullptr,0,nullptr,0,BCRYPT_HASH_REUSABLE_FLAG)<0) {
-      BCryptCloseAlgorithmProvider(algorithm,0);algorithm=nullptr;
-      throw std::runtime_error("Cannot initialize reusable package hash");
-    }
-  }
-  ~Digest(){if(hash)BCryptDestroyHash(hash);if(algorithm)BCryptCloseAlgorithmProvider(algorithm,0);}
-  void Add(const uint8_t* data,uint32_t size) {
-    Need(BCryptHashData(hash,const_cast<PUCHAR>(data),size,0)>=0,"Package hash failed");
-  }
-  template<size_t N> std::array<uint8_t,N> Finish() {
-    std::array<uint8_t,N> value{};
-    Need(BCryptFinishHash(hash,value.data(),ULONG(N),0)>=0,"Package hash finish failed");return value;
-  }
-};
 void NoLinks(fs::path path) {
   for(;!path.empty();) {
+#ifdef _WIN32
     const auto attr=GetFileAttributesW(path.c_str());
     Need(attr==INVALID_FILE_ATTRIBUTES || !(attr&FILE_ATTRIBUTE_REPARSE_POINT) || IsWineDriveRoot(path),"Linked package/cache path");
+#else
+    Need(!IsLinkedPath(path),"Linked package/cache path");
+#endif
     const auto parent=path.parent_path();if(parent==path)break;path=parent;
   }
 }
@@ -52,12 +39,18 @@ void SafeName(const std::string& name) {
 }
 }
 struct StfsPackage::Impl {
+#ifdef _WIN32
   HANDLE file{INVALID_HANDLE_VALUE},mapping{};
+#else
+  std::vector<uint8_t> contents;
+#endif
   const uint8_t* data{};
   uint32_t size{},first{},blocks{},title{};
   bool verified{};
   std::vector<StfsFile> files;
+#ifdef _WIN32
   ~Impl(){if(data)UnmapViewOfFile(data);if(mapping)CloseHandle(mapping);if(file!=INVALID_HANDLE_VALUE)CloseHandle(file);}
+#endif
   uint32_t Number(uint32_t at,uint32_t count,bool little=false) const {
     Need(at<=size && count<=size-at,"Truncated package");uint32_t result=0;
     for(uint32_t i=0;i<count;++i)result=(result<<8)|data[at+(little?count-i-1:i)];return result;
@@ -77,12 +70,23 @@ struct StfsPackage::Impl {
   void Load(const fs::path& source,bool verify,uint32_t content_type) {
     Need(content_type==2 || content_type==0xD0000 || content_type==kStfsTitleUpdate,"Unsupported content type");
     NoLinks(source);
+#ifdef _WIN32
     file=CreateFileW(source.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
     Need(file!=INVALID_HANDLE_VALUE,"Cannot read content package");
     LARGE_INTEGER length{};Need(GetFileSizeEx(file,&length) && length.QuadPart>=0x400 && length.QuadPart<=kMax,"Expected a content package up to 512 MiB");
     size=uint32_t(length.QuadPart);
     mapping=CreateFileMappingW(file,nullptr,PAGE_READONLY,0,0,nullptr);Need(mapping!=nullptr,"Cannot map DLC container");
     data=static_cast<const uint8_t*>(MapViewOfFile(mapping,FILE_MAP_READ,0,0,0));Need(data!=nullptr,"Cannot view DLC container");
+#else
+    std::ifstream input(source, std::ios::binary | std::ios::ate);
+    const auto length = input.tellg();
+    Need(length >= 0x400 && length <= kMax, "Expected a content package up to 512 MiB");
+    size = static_cast<uint32_t>(length);
+    contents.resize(size);
+    input.seekg(0);
+    Need(bool(input.read(reinterpret_cast<char*>(contents.data()), size)), "Cannot read content package");
+    data = contents.data();
+#endif
     Need(!std::memcmp(data,"LIVE",4) || !std::memcmp(data,"PIRS",4),"Expected a LIVE/PIRS content package; unpack ZIP/RAR first");
     auto header=Number(0x340,4);Need(header>=0x400 && header<=1024*1024 && header<=size,"Invalid package header");
     first=(header+4095)&~4095u;
@@ -91,7 +95,7 @@ struct StfsPackage::Impl {
     Need(Number(0x3A9,4)==0 && data[0x379]==0x24 && (data[0x37B]&1),"Unsupported STFS layout");
     blocks=Number(0x395,4);Need(blocks>0 && blocks<kMax/kBlock,"Package block count exceeds limit");(void)Offset(blocks-1);
     std::set<uint32_t> used;
-    Digest sha1(BCRYPT_SHA1_ALGORITHM),sha256(BCRYPT_SHA256_ALGORITHM);
+    Digest sha1(Digest::Sha1),sha256(Digest::Sha256);
     const auto check=[&](uint32_t block) {
       Need(used.insert(block).second,"Reused package block or cyclic chain");const auto at=Offset(block);
       if(verify) {sha1.Add(data+at,kBlock);const auto value=sha1.Finish<20>();Need(!std::memcmp(value.data(),data+HashOffset(block),20),"DLC block checksum mismatch");}
@@ -132,6 +136,7 @@ void StfsPackage::Extract(const fs::path& output)const {
   Need(fs::create_directory(output),"Cannot create DLC cache destination");
   for(const auto& entry:impl_->files) {
     const auto target=DataChild(output,entry.path);NoLinks(target);fs::create_directories(target.parent_path());
+#ifdef _WIN32
     HANDLE handle=CreateFileW(target.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
     Need(handle!=INVALID_HANDLE_VALUE,"Cannot create DLC cache file");
     try {
@@ -139,6 +144,18 @@ void StfsPackage::Extract(const fs::path& output)const {
       for(const auto at:entry.offsets){const auto amount=std::min(remaining,kBlock);DWORD written{};Need(WriteFile(handle,impl_->data+at,amount,&written,nullptr) && written==amount,"Cannot write DLC cache file");remaining-=amount;}
     } catch(...){CloseHandle(handle);throw;}
     CloseHandle(handle);
+#else
+    std::ofstream file;
+    file.exceptions(std::ios::badbit | std::ios::failbit);
+    file.open(target, std::ios::binary | std::ios::out | std::ios::noreplace);
+    auto remaining = entry.bytes;
+    for (const auto at : entry.offsets) {
+      const auto amount = std::min(remaining, kBlock);
+      file.write(reinterpret_cast<const char*>(impl_->data + at), amount);
+      remaining -= amount;
+    }
+    file.close();
+#endif
   }
 }
 }

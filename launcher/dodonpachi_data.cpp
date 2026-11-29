@@ -1,10 +1,17 @@
 #include "dodonpachi_data.h"
 #include "common/config_update.h"
+#include <algorithm>
 
 namespace cave::launcher {
+namespace {
+bool EqualAscii(std::string_view left, std::string_view right) {
+    auto lower=[](char c) { return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c; };
+    return std::ranges::equal(left, right, {}, lower, lower);
+}
+}
 fs::path FindDoDonPachiZip(const fs::path& data) {
     if (!fs::is_directory(data)) {
-        if (_wcsicmp(data.extension().c_str(), L".zip") == 0 && fs::is_regular_file(data))
+        if (EqualAscii(Utf8(data.extension()), ".zip") && fs::is_regular_file(data))
             return data;
         return {};
     }
@@ -29,15 +36,15 @@ void ConfigureDoDonPachi(LaunchSpec& launch) {
         edits.push_back({"files", "rom", path});
         // Upstream's --rom imports the selected ZIP even when a DAT already exists.
         // Later launches use the saved path and the game's normal DAT cache.
-        launch.arguments = {L"--rom", zip.native()};
-        const bool japanese = _wcsicmp(zip.filename().c_str(), L"ddonpachj.zip") == 0;
+        launch.arguments = {fs::path("--rom").native(), zip.native()};
+        const bool japanese = EqualAscii(Utf8(zip.filename()), "ddonpachj.zip");
         edits.push_back({"game", "version", japanese ? "japan" : "world"});
     } else {
         const bool world = fs::is_regular_file(program / "ddonpach.dat");
         const bool japan = fs::is_regular_file(program / "ddonpach_jpn.dat");
         if (world == japan) return;
         const auto* version = ini.Get("game", "version");
-        const bool selected_japan = version && _stricmp(version->text.c_str(), "japan") == 0;
+        const bool selected_japan = version && EqualAscii(version->text, "japan");
         if (selected_japan == japan) return;
         edits.push_back({"game", "version", japan ? "japan" : "world"});
     }

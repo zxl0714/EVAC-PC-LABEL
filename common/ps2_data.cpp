@@ -3,7 +3,6 @@
 #include "common/paths.h"
 #include "backends/ps2/iso_disc.h"
 #include "backends/ps2/disc_image.h"
-#include <Windows.h>
 #include <algorithm>
 #include <fstream>
 #include <stdexcept>
@@ -27,9 +26,10 @@ void InspectPs2Disc(const Game& game,const fs::path& directory,CheckLevel level,
   if(!fs::exists(directory)) {result.data_state=DataState::Missing;return;}
   std::vector<fs::path> candidates;
   auto add=[&](const fs::path& image) {
-    if(_wcsicmp(image.extension().c_str(),L".iso") && !ps2::DiscImage::IsChd(image))return;
-    const auto attributes=GetFileAttributesW(image.c_str());
-    if(attributes==INVALID_FILE_ATTRIBUTES || (attributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY)))
+    auto ext=image.extension().u8string();
+    for (auto& c:ext) if (c>=u8'A' && c<=u8'Z') c+=u8'a'-u8'A';
+    if(ext!=u8".iso" && ext!=u8".chd")return;
+    if(IsLinkedPath(image) || !fs::is_regular_file(image))
       throw std::runtime_error("The game disc image must be a regular file");
     candidates.push_back(DataChild(image.parent_path(),Utf8(image.filename())));
     if(candidates.size()>64)throw std::runtime_error("Select a single ISO or CHD, or a directory with fewer disc images");

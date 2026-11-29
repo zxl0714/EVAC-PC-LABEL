@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tomllib
 
 from build_receipt import verify_sdk
@@ -89,7 +90,7 @@ def execution_manifest(game, records, data, generated, source):
     return '\n'.join(lines)
 
 
-def registry_source(records, game_id, library_prefix=None):
+def registry_source(records, game_id, library_prefix=None, library_suffix='.dll'):
     if game_id not in SUPPORTED_GAMES:
         raise ValueError('Unsupported registry game')
     lines = ['// Generated module registry metadata; no translated program bodies.',
@@ -101,7 +102,7 @@ def registry_source(records, game_id, library_prefix=None):
     for name, item in records.items():
         if name != 'default':
             guest = relative(item['guest_path'])
-            lines += ['  {', f'    const auto library=cave::Utf8(root/"{library_prefix}_{name}.dll");',
+            lines += ['  {', f'    const auto library=cave::Utf8(root/"{library_prefix}_{name}{library_suffix}");',
                       f'    kernel_state->RegisterRecompiledModule("{Path(guest).name}","{guest}",library.c_str());', '  }']
     return '\n'.join(lines + ['}', ''])
 
@@ -119,16 +120,28 @@ def verify_generated_branches(generated, records):
         raise ValueError('Unresolved generated branches; fix source declarations: ' + ', '.join(failures[:16]))
 
 
-def generate(game_id, data, regenerate=False, title_update=None):
+def generate(game_id, data, regenerate=False, title_update=None, linux_sdk=None):
     game = next(game for game in load(ROOT / 'games/catalogue.json') if game['id'] == game_id)
     if game_id not in SUPPORTED_GAMES:
         raise ValueError('Unsupported game generator')
     data = Path(data).resolve(strict=True)
-    generated = ROOT / 'generated' / game_id
+    if linux_sdk is not None and sys.platform != 'linux':
+        raise ValueError('--linux-sdk requires a native Linux build host')
+    generated = ROOT / ('generated/linux' if linux_sdk else 'generated') / game_id
     reject_link(generated)
     if generated.is_relative_to(data) or data.is_relative_to(generated):
         raise ValueError('Generated outputs must stay separate from game inputs')
-    verify_sdk()
+    if linux_sdk:
+        linux_sdk = linux_sdk.resolve(strict=True)
+        executable = linux_sdk / 'bin/rexglue'
+        runtime = linux_sdk / 'lib/librexruntime.so'
+        version = subprocess.check_output([executable, '--version'], text=True).strip()
+        if version != '0.9.0.0':
+            raise ValueError(f'Expected the pinned ReXGlue 0.9.0.0 SDK, got {version}')
+    else:
+        verify_sdk()
+        executable = ROOT / '.deps/sdk-install/bin/rexglue.exe'
+        runtime = executable.parent / 'rexruntime.dll'
     base_inputs = verify_data(game, data)
     update = game['titleUpdate']
     if title_update is not None and not update:
@@ -140,13 +153,17 @@ def generate(game_id, data, regenerate=False, title_update=None):
     source = ROOT / 'games' / game_id / 'recomp'
     manifest = source / (game_id + '.toml')
     records = targets(tomllib.loads(manifest.read_text(encoding='utf-8')), game)
-    executable = ROOT / '.deps/sdk-install/bin/rexglue.exe'
-    inputs = [Path(__file__).resolve(), executable, executable.parent / 'rexruntime.dll',
+    inputs = [Path(__file__).resolve(), executable, runtime,
               ROOT / 'games/catalogue.json', ROOT / 'games' / game_id / 'data.json',
               *sorted(source.glob('*.toml'))]
     if update:
         inputs.append(Path(__file__).resolve().with_name('sdoj_title_update.py'))
-    hashes = {path.relative_to(ROOT).as_posix(): digest(path) for path in inputs}
+    def input_hashes():
+        return {('sdk/' + path.relative_to(linux_sdk).as_posix()
+                 if linux_sdk and path in (executable, runtime) else path.relative_to(ROOT).as_posix()):
+                digest(path) for path in inputs}
+
+    hashes = input_hashes()
     stamp_path = generated / 'generation.json'
     if not regenerate and stamp_path.exists():
         previous = json.loads(stamp_path.read_text(encoding='utf-8'))
@@ -201,7 +218,8 @@ def generate(game_id, data, regenerate=False, title_update=None):
             verify_generated_branches(directory, declared)
             # Consolidate metadata from the isolated runs without modifying translated bodies.
             (directory / 'default/module_registry.cpp').write_text(
-                registry_source(declared, game_id, prefix), encoding='utf-8', newline='\n')
+                registry_source(declared, game_id, prefix, '.so' if linux_sdk else '.dll'),
+                encoding='utf-8', newline='\n')
             (directory / 'default/dll_targets.cmake').write_text(
                 f'# Targets are maintained in games/{game_id}.\n', encoding='utf-8')
         outputs = []
@@ -214,9 +232,10 @@ def generate(game_id, data, regenerate=False, title_update=None):
                     old = old_outputs.get(path)
                     if old and old[0] == current_hash:
                         os.utime(path, ns=(old[1], old[2]))
-        if hashes != {path.relative_to(ROOT).as_posix(): digest(path) for path in inputs}:
+        if hashes != input_hashes():
             raise ValueError('Generation inputs changed while generating')
-        verify_sdk()
+        if not linux_sdk:
+            verify_sdk()
     finally:
         unchanged = base_inputs == verify_data(game, data)
         if update:
@@ -235,5 +254,6 @@ if __name__ == '__main__':
     parser.add_argument('--data-dir', type=Path, required=True)
     parser.add_argument('--regenerate', action='store_true')
     parser.add_argument('--title-update', type=Path, help='Separate verified disc TU 1.01 file for SDOJ')
+    parser.add_argument('--linux-sdk', type=Path, help='Native Linux ReXGlue SDK install prefix')
     args = parser.parse_args()
-    generate(args.game, args.data_dir, args.regenerate, args.title_update)
+    generate(args.game, args.data_dir, args.regenerate, args.title_update, args.linux_sdk)

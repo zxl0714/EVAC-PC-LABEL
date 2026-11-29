@@ -167,7 +167,7 @@ void EeScheduler::transferState(Archive& ar, EeSchedulerState& s, Clock::time_po
     bool deferred = s.m_deferredVBlank.has_value();
     ar.Field(deferred);
     if (deferred) {
-        if constexpr (std::is_same_v<Archive, StateReader>) s.m_deferredVBlank.emplace();
+        if constexpr (std::is_same_v<Archive, StateReader>) s.m_deferredVBlank = ScheduledEvent{};
         timed(*s.m_deferredVBlank);
     }
     ar.Fields(s.m_pendingScanoutTick, s.m_previousDispfb2, s.m_eventSequence, s.m_invocationSequence,

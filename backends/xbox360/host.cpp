@@ -2,8 +2,13 @@
 #include "diagnostics/crash_reporter.h"
 #include "input/configured_input.h"
 #include "common/catalogue.h"
+#ifdef _WIN32
 #include "common/window_geometry.h"
 #include "common/windows_fullscreen_cursor.h"
+#include "common/windows_drive.h"
+#include <rex/ui/d3d12/adapter_info.h>
+#endif
+#include <chrono>
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
 #include <rex/system/gpu_plugin.h>
@@ -13,8 +18,6 @@
 #include <rex/system/xmemory.h>
 #include <rex/system/xam/user_profile.h>
 #include <rex/ui/keybinds.h>
-#include <rex/ui/d3d12/adapter_info.h>
-#include "common/windows_drive.h"
 #include <cstdio>
 #include <stdexcept>
 
@@ -44,7 +47,7 @@ fs::path FindRoot() {
     auto candidate=rex::filesystem::GetExecutableFolder();
     for (int level=0;level<5 && !candidate.empty();++level,candidate=candidate.parent_path())
         if (fs::is_regular_file(candidate/"user-data/config.ini") || fs::is_regular_file(candidate/"config.ini") ||
-            fs::is_regular_file(candidate/"games/catalogue.json"))
+            fs::is_regular_file(candidate/"games/catalogue.json") || fs::is_regular_file(candidate/"evac-pc-label"))
             return fs::canonical(candidate);
     throw std::runtime_error("Cannot find collection root; specify --collection_root");
 }
@@ -52,7 +55,7 @@ class Shortcuts final : public rex::ui::WindowInputListener {
 public:
     explicit Shortcuts(rex::ui::Window* window):window_(window) {
         window_->AddInputListener(this,128);
-        window_->SetCursorAutoHideDelayMs(kFullscreenCursorIdleMs);
+        window_->SetCursorAutoHideDelayMs(2000);
         ApplyCursorVisibility();
     }
     ~Shortcuts() override {window_->RemoveInputListener(this);}
@@ -65,8 +68,13 @@ public:
             REXLOG_INFO("DISPLAY fullscreen={} persistence=this-run-only",window_->IsFullscreen());
             event.set_handled(true);
         } else if (event.virtual_key()==Key::kF8) {
+#ifdef _WIN32
             LARGE_INTEGER now{};QueryPerformanceCounter(&now);
             REXLOG_INFO("USER_MARKER key=F8 qpc={}",now.QuadPart);
+#else
+            const auto now=std::chrono::steady_clock::now().time_since_epoch();
+            REXLOG_INFO("USER_MARKER key=F8 monotonic_us={}",std::chrono::duration_cast<std::chrono::microseconds>(now).count());
+#endif
             rex::FlushLogging();event.set_handled(true);
         }
     }
@@ -119,11 +127,13 @@ void CollectionApp::OnConfigurePaths(rex::PathConfig& paths) {
     paths.update_data_root.clear();paths.config_path.clear(); // Never read/save a second TOML.
 }
 void CollectionApp::OnPostInitLogging() {
+#ifdef _WIN32
     const bool requested=REXCVAR_GET(host_timer_precision);
     if (requested) timer_resolution_.Enable();
     REXLOG_INFO("HOST_TIMING timer_period_ms=1 requested={} active={} guest_clock_scale=unchanged",requested,timer_resolution_.Active());
     if (!StartCrashReporter(run_->directory,game_,run_->source_build))
         throw std::runtime_error("Cannot start the crash writer; check runtime files");
+#endif
     REXLOG_INFO("Collection diagnostics ready; game={} report={} configuration=root-INI community={}",
         game_,cave::Utf8(run_->directory),run_->settings.community_enabled?"configured":"disabled");
 }
@@ -134,6 +144,7 @@ void CollectionApp::OnPreSetup(rex::RuntimeConfig& config) {
     config.gpu_plugin="xenos";
     std::string selected=backend;
     if (backend=="auto") {
+#ifdef _WIN32
         selected="d3d12";
         if (const auto adapter=rex::ui::d3d12::QuerySelectedAdapter()) {
             REXLOG_INFO("Xenos DXGI selection vendor={:04X} device={:04X} luid={:016X}",
@@ -147,6 +158,9 @@ void CollectionApp::OnPreSetup(rex::RuntimeConfig& config) {
                 selected="vulkan";
             }
         }
+#else
+        selected="vulkan";
+#endif
     }
     REXLOG_INFO("Xenos graphics backend requested={} selected={}",backend,selected);
     config.graphics=rex::system::LoadGpuPlugin(config.gpu_plugin,selected);
@@ -155,6 +169,7 @@ void CollectionApp::OnPreSetup(rex::RuntimeConfig& config) {
         Flag("vulkan_allow_present_mode_mailbox","false");
         Flag("vulkan_allow_present_mode_fifo_relaxed","false");
     }
+#ifdef _WIN32
     if (backend=="auto" && selected=="vulkan") {
         // The SDK's presentation setup is idempotent. Try the device/presenter
         // before binding the guest MMIO or starting any command processor.
@@ -164,6 +179,7 @@ void CollectionApp::OnPreSetup(rex::RuntimeConfig& config) {
             config.graphics=rex::system::LoadGpuPlugin(config.gpu_plugin,"d3d12");
         }
     }
+#endif
     if (!config.graphics) throw std::runtime_error("Cannot load the Xenos GPU plugin for "+backend);
     Flag("vsync",run_->settings.vsync?"true":"false");
     Flag("amd_anti_lag",run_->settings.amd_anti_lag?"true":"false");
@@ -173,16 +189,22 @@ void CollectionApp::OnPreSetup(rex::RuntimeConfig& config) {
     OnGamePreSetup(config);
 }
 void CollectionApp::OnCreateDialogs(rex::ui::ImGuiDrawer*) {
+#ifdef _WIN32
     if(!window()->IsFullscreen())
         cave::FitGameWindow(static_cast<HWND>(window()->GetNativeWindowHandle()),
                             run_->settings.window_width,run_->settings.window_height);
+#endif
     window()->SetTitle("EVAC PC LABEL — "+std::string(cave::FindGame(game_).DisplayName()));
     rex::ui::UnregisterBind("bind_settings");shortcuts_=std::make_unique<Shortcuts>(window());
 }
 void CollectionApp::OnPostLoadXexImage() {
     auto module=runtime()->kernel_state()->GetExecutableModule();
+#ifdef _WIN32
     CrashModule("default.xex","main-loaded",reinterpret_cast<uint64_t>(runtime()->memory()->virtual_membase()),
                 module->xex_module()->base_address(),module->xex_module()->image_size());
+#else
+    REXLOG_INFO("Loaded default.xex base={:08X} size={}",module->xex_module()->base_address(),module->xex_module()->image_size());
+#endif
 }
 void CollectionApp::OnPostSetup() {
     if (run_->settings.community_enabled) {
@@ -205,7 +227,9 @@ void CollectionApp::StopGame() {
         rex::system::xam::SetCommunityService(nullptr);community_->Stop();community_.reset();
     }
     if (game_started_) {game_started_=false;OnGameStop();}
+#ifdef _WIN32
     timer_resolution_.Reset();
+#endif
 }
 void CollectionApp::OnShutdown() {StopGame();shortcuts_.reset();}
 bool CollectionApp::OnWindowCloseRequested() {

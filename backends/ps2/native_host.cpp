@@ -20,13 +20,18 @@
 #include "../ps4/input/sdl_gamepad.h"
 #include "ps2_runtime.h"
 #include "runtime/ee_scheduler.h"
+#ifdef _WIN32
 #include <Windows.h>
 #include "../../common/windows_timer_resolution.h"
+#include "../../tools/latency/test_pad.h"
+#else
+#include <glib.h>
+#endif
+#include "../../common/virtual_key.h"
 #include "common/settings.h"
 #include "frame_trace.h"
 #include <optional>
 #include "input_trace.h"
-#include "../../tools/latency/test_pad.h"
 #include <atomic>
 #include <chrono>
 #include <iostream>
@@ -69,7 +74,9 @@ public:
     explicit Input(const NativeHostOptions& options) {
         // The established process-local test pad is opt-in and requires both
         // fresh diagnostic traces. It never sends Windows/controller input.
+#ifdef _WIN32
         if(input_trace::Enabled() && evac_latency::Initialize())evac_latency::InitializeTestPad();
+#endif
         bool swap_players=false;
         if(options.gameId.empty())
             bindings[0]=options.keyboardConfig.empty()?kt::input::DefaultKeyboardBindings():kt::input::LoadKeyboardConfig(options.keyboardConfig);
@@ -117,6 +124,7 @@ public:
     HostPadState Read(unsigned port) override {
         if(port>=held.size())return {};
         HostPadState state;
+#ifdef _WIN32
         if(!port && evac_latency::test_pad) {
             const auto sample=evac_latency::ReadTestPad();
             constexpr std::array<uint16_t,16> masks{
@@ -124,6 +132,7 @@ public:
             for(unsigned i=0;i<masks.size();++i)if(sample.buttons&(1u<<i))state.buttons|=masks[i];
             return state;
         }
+#endif
         std::lock_guard lock(mutex);
         if(!focused)return {};
         state.buttons=held[port];
@@ -139,15 +148,24 @@ public:
     }
 };
 std::wstring Wide(const char* value) {
+#ifdef _WIN32
     const int size=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value,-1,nullptr,0);
     if(!size)throw std::invalid_argument("Invalid UTF-8 window title");
     std::wstring result(size,L'\0');MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value,-1,result.data(),size);
     result.pop_back();return result;
+#else
+    if (!g_utf8_validate(value,-1,nullptr)) throw std::invalid_argument("Invalid UTF-8 window title");
+    std::wstring result;
+    for (auto p=value; *p; p=g_utf8_next_char(p)) result.push_back(g_utf8_get_char(p));
+    return result;
+#endif
 }
 }
 class NativeHost::Impl {
 public:
+#ifdef _WIN32
     cave::ScopedTimerResolution timerResolution;
+#endif
     NativeHostOptions options;
     std::unique_ptr<GsDisplay> display;
     std::shared_ptr<GsCommandQueue> queue;
@@ -201,6 +219,7 @@ void NativeHost::Configure(NativeHostOptions options) {
 void NativeHost::Initialize(const char* title) {
     StartupTrace("host-init-begin");
     if(impl->display)throw std::logic_error("PS2 host is already initialized");
+#ifdef _WIN32
     // Window presets are physical client pixels, as in the other runtimes.
     // Set this before SDL or Vulkan creates any native window; desktop bitmap
     // scaling would otherwise enlarge 1280x720 to 1920x1080 at 150% DPI.
@@ -215,6 +234,7 @@ void NativeHost::Initialize(const char* title) {
     // Scope the request to this interactive host, including failed startup.
     if(impl->options.timerPrecision)impl->timerResolution.Enable();
     std::cerr<<"[ps2-host] timer_resolution_ms="<<(impl->timerResolution.Active()?1:0)<<'\n';
+#endif
     auto input=impl->options.existingPad?nullptr:std::make_shared<Input>(impl->options);
     auto display=std::make_unique<GsDisplay>(impl->options.width,impl->options.height,Wide(title),impl->options.vsync,
         impl->options.reflex,impl->options.amdAntiLag,impl->options.existingWindow,impl->options.closeEvent,
@@ -223,7 +243,7 @@ void NativeHost::Initialize(const char* title) {
     if(impl->options.trackFieldBlits)display->Device().EnableFieldBlitTracking();
     auto queue=std::make_shared<GsCommandQueue>(8u*1024u*1024u,2048,display->Device().Completions());
     display->SetKeyHandler([this,weak=std::weak_ptr<Input>(input)](unsigned key,bool down){
-        if(key==VK_F8 && down)std::cerr<<"[ps2-marker] qpc_us="<<frame_trace::Stamp()<<'\n';
+        if(key==cave::key::F1+7 && down)std::cerr<<"[ps2-marker] qpc_us="<<frame_trace::Stamp()<<'\n';
         if(auto owner=weak.lock()) {
             const auto buttons=owner->Key(key,down);
             if (impl->activeMenu) impl->activeMenu->Key(key,down,buttons);

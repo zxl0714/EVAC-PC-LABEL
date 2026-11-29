@@ -1,9 +1,9 @@
 #pragma once
+#include "pcm_output.h"
 #include <cstdint>
 #include <memory>
 
 namespace kt::audio {
-struct Configuration { unsigned frames, channels; bool floating; bool standard8 = false; float master_gain = 1.0f; };
 struct Snapshot {
     std::uint64_t stream_id{};
     std::uint64_t submitted_frames{}, written_frames{}, consumed_frames{}, underruns{};
@@ -14,12 +14,14 @@ struct Snapshot {
     long failure{};
 };
 struct Port;
-class WasapiEngine {
+inline constexpr long kOutputAborted = static_cast<std::int32_t>(0x80004004u);
+inline constexpr long kOutputNoMemory = static_cast<std::int32_t>(0x8007000eu);
+class OutputEngine {
 public:
-    WasapiEngine();
-    ~WasapiEngine();
-    WasapiEngine(const WasapiEngine&) = delete;
-    WasapiEngine& operator=(const WasapiEngine&) = delete;
+    OutputEngine();
+    ~OutputEngine();
+    OutputEngine(const OutputEngine&) = delete;
+    OutputEngine& operator=(const OutputEngine&) = delete;
     long ReadyResult() const;
     std::shared_ptr<Port> Open(Configuration configuration, long& result);
     static long Submit(const std::shared_ptr<Port>& port, const void* data);
@@ -31,5 +33,4 @@ private:
     struct Implementation;
     std::unique_ptr<Implementation> impl_;
 };
-bool AudioConversionSelfTest();
 }

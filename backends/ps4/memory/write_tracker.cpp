@@ -1,5 +1,12 @@
 #include "write_tracker.h"
-#include <windows.h>
+#include "host_pages.h"
+#include <cstdlib>
+#include <immintrin.h>
+#ifndef _WIN32
+#include <cerrno>
+#include <csignal>
+#include <ucontext.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -25,7 +32,8 @@ std::atomic<std::uint64_t> next_identity{1};
 std::atomic<std::atomic<bool>*> test_restore_entered{}, test_restore_release{};
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free && std::atomic<void*>::is_always_lock_free);
 bool Overlaps(std::uint64_t a, std::uint64_t n, std::uint64_t b, std::uint64_t m) { return a < b + m && b < a + n; }
-bool Protection(unsigned value) { return value == PAGE_READWRITE || value == PAGE_READONLY || value == PAGE_NOACCESS; }
+bool Protection(unsigned value) { return value == host::ReadWrite || value == host::ReadOnly || value == host::NoAccess; }
+#ifdef _WIN32
 LONG CALLBACK FaultHandler(EXCEPTION_POINTERS* info) {
     if (info->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION &&
         info->ExceptionRecord->NumberParameters >= 2 && info->ExceptionRecord->ExceptionInformation[0] == 1 &&
@@ -38,6 +46,39 @@ __declspec(noinline) bool TryAuthoredWrite(unsigned char* address) {
     __try { AuthoredWriteTrackerFaultStore(address); return true; }
     __except(GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) { return false; }
 }
+#else
+struct sigaction previous_fault{};
+using ResidentFaultHandler = bool (*)(void*, void*) noexcept;
+std::atomic<ResidentFaultHandler> resident_fault{};
+std::atomic<unsigned> resident_fault_calls{};
+void FaultHandler(int signal, siginfo_t* info, void* context) {
+    const int saved_errno = errno;
+    const auto& machine = static_cast<ucontext_t*>(context)->uc_mcontext;
+    // Dispatch data faults through the resident GPU before releasing write-tracker pages.
+    if (info->si_code == SEGV_ACCERR && !(machine.gregs[REG_ERR] & 16) && resident_fault.load()) {
+        resident_fault_calls.fetch_add(1);
+        const auto callback = resident_fault.load();
+        const bool handled = callback && callback(context, info->si_addr);
+        resident_fault_calls.fetch_sub(1);
+        if (handled) { errno = saved_errno; return; }
+    }
+    if (info->si_code == SEGV_ACCERR && (machine.gregs[REG_ERR] & 2) &&
+        WriteTracker::HandleWriteFault(info->si_addr)) {
+        errno = saved_errno;
+        return;
+    }
+    errno = saved_errno;
+    if (previous_fault.sa_handler == SIG_IGN && info->si_code <= 0) return;
+    if (previous_fault.sa_handler == SIG_DFL || previous_fault.sa_handler == SIG_IGN) {
+        struct sigaction action{};
+        action.sa_handler = SIG_DFL;
+        sigemptyset(&action.sa_mask);
+        sigaction(signal, &action, nullptr);
+        raise(signal);
+    } else if (previous_fault.sa_flags & SA_SIGINFO) previous_fault.sa_sigaction(signal, info, context);
+    else previous_fault.sa_handler(signal);
+}
+#endif
 }
 struct WatchedView {
     std::uintptr_t address{};
@@ -87,7 +128,7 @@ struct WriteTracker::Impl {
                 if (view->address > cursor) { next_view = std::min(next_view, view->address); }
             }
             if (owned) {
-                if (owned->protection.load() != PAGE_READWRITE) { return false; }
+                if (owned->protection.load() != host::ReadWrite) { return false; }
                 const auto next = std::min(end, owned->address + owned->bytes);
                 if (output) {
                     const auto begin = (owned->physical + cursor - owned->address) & ~(page - 1);
@@ -96,13 +137,9 @@ struct WriteTracker::Impl {
                 }
                 cursor = next; continue;
             }
-            MEMORY_BASIC_INFORMATION info{};
-            if (!VirtualQuery(reinterpret_cast<void*>(cursor), &info, sizeof(info)) || info.State != MEM_COMMIT ||
-                (info.Protect & (PAGE_GUARD | PAGE_NOACCESS)) ||
-                !(info.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) { return false; }
-            const auto base = reinterpret_cast<std::uintptr_t>(info.BaseAddress);
-            if (info.RegionSize > UINTPTR_MAX - base || base + info.RegionSize <= cursor) { return false; }
-            cursor = std::min(next_view, base + info.RegionSize);
+            host::Region region;
+            if (!host::Query(cursor, region) || !host::Contains(region, cursor) || !region.writable) return false;
+            cursor = std::min(next_view, region.end);
         }
         return true;
     }
@@ -130,12 +167,11 @@ struct WriteTracker::Impl {
             if (auto* entered = test_restore_entered.load()) {
                 auto* release = test_restore_release.load();
                 entered->store(true);
-                while (release && !release->load()) { YieldProcessor(); }
+                while (release && !release->load()) { _mm_pause(); }
             }
         }
-        DWORD previous{};
-        const bool restored = VirtualProtect(reinterpret_cast<void*>(view.address + begin - view.physical),
-            static_cast<SIZE_T>(end - begin), PAGE_READWRITE, &previous) != 0;
+        const bool restored = host::Protect(reinterpret_cast<void*>(view.address + begin - view.physical),
+            static_cast<std::size_t>(end - begin), host::ReadWrite) != 0;
         // A normal observer can re-arm after the first invalidation but before
         // this protection call finishes. Invalidate again after the page is
         // writable, or that observer could retain a proof for unguarded bytes.
@@ -146,9 +182,9 @@ struct WriteTracker::Impl {
             // contract. Recheck after applying the latest published contract.
             for (;;) {
                 const auto protection = view.protection.load();
-                if (protection == PAGE_READWRITE) { break; }
-                if (!VirtualProtect(reinterpret_cast<void*>(view.address + begin - view.physical),
-                    static_cast<SIZE_T>(end - begin), protection, &previous)) { return false; }
+                if (protection == host::ReadWrite) { break; }
+                if (!host::Protect(reinterpret_cast<void*>(view.address + begin - view.physical),
+                    static_cast<std::size_t>(end - begin), protection)) { return false; }
                 if (view.protection.load() == protection) { break; }
             }
         }
@@ -158,22 +194,21 @@ struct WriteTracker::Impl {
         for (std::size_t i = 0; i < view_limit; ++i) {
             auto* view = published_views[i].load();
             if (!view || !view->active.load() || address < view->address || address - view->address >= view->bytes ||
-                view->protection.load() != PAGE_READWRITE || !view->ever_armed.load()) { continue; }
+                view->protection.load() != host::ReadWrite || !view->ever_armed.load()) { continue; }
             const auto physical = view->physical + address - view->address;
             for (std::size_t j = 0; j < range_limit; ++j) {
                 auto* range = published_ranges[j].load();
                 if (range && range->active.load() && range->allocation == view->allocation &&
                     physical >= range->guard_start && physical - range->guard_start < range->guard_bytes) {
                     if (!Restore(*view, range->guard_start, range->guard_bytes, true)) { return false; }
-                    if (view->protection.load() != PAGE_READWRITE) { return false; }
+                    if (view->protection.load() != host::ReadWrite) { return false; }
                     faults.fetch_add(1); return true;
                 }
             }
             // A fault may have been queued just before normal-path retirement
             // restored the page. Retry only an owned, now-writable page.
-            MEMORY_BASIC_INFORMATION info{};
-            if (VirtualQuery(reinterpret_cast<void*>(address), &info, sizeof(info)) &&
-                info.State == MEM_COMMIT && info.Protect == PAGE_READWRITE) {
+            host::Region region;
+            if (host::Query(address, region) && host::Contains(region, address) && region.protection == host::ReadWrite) {
                 Invalidate(view->allocation, physical & ~(page - 1), page);
                 faults.fetch_add(1); return true;
             }
@@ -185,7 +220,7 @@ struct WriteTracker::Impl {
         enabled.store(false);
         for (auto& range : ranges) { if (range) { range->generation.fetch_add(1); range->armed.store(false); } }
         for (auto& view : views) {
-            if (view && view->active.load() && view->ever_armed.load() && view->protection.load() == PAGE_READWRITE) {
+            if (view && view->active.load() && view->ever_armed.load() && view->protection.load() == host::ReadWrite) {
                 if (!Restore(*view, view->physical, view->bytes)) { throw std::runtime_error("Cannot retire a tracked view's page protections"); }
             }
         }
@@ -193,30 +228,57 @@ struct WriteTracker::Impl {
     }
     bool ValidateView(std::uintptr_t address, std::uint64_t bytes, unsigned protection) {
         for (auto cursor = address; cursor < address + bytes;) {
-            MEMORY_BASIC_INFORMATION info{};
-            if (!VirtualQuery(reinterpret_cast<void*>(cursor), &info, sizeof(info)) || info.State != MEM_COMMIT ||
-                info.Type != MEM_MAPPED || info.Protect != protection) { return false; }
-            const auto end = reinterpret_cast<std::uintptr_t>(info.BaseAddress) + info.RegionSize;
-            if (end <= cursor) { return false; } cursor = std::min(address + bytes, end);
+            host::Region region;
+            if (!host::Query(cursor, region) || !host::Contains(region, cursor) ||
+                !region.shared || region.protection != protection) return false;
+            cursor = std::min(address + bytes, region.end);
         }
         return true;
     }
 };
 
+#ifdef __linux__
+void WriteTracker::SetResidentFaultHandler(bool (*callback)(void*, void*) noexcept) {
+    if (callback) {
+        ResidentFaultHandler expected{};
+        if (!resident_fault.compare_exchange_strong(expected, callback)) throw std::logic_error("GPU memory handler already registered");
+    } else {
+        resident_fault.store(nullptr);
+        while (resident_fault_calls.load()) std::this_thread::yield();
+    }
+}
+#endif
 WriteTracker::WriteTracker(std::size_t views, std::size_t ranges) : impl_(std::make_shared<Impl>()) {
     if (!views || views > max_views || !ranges || ranges > max_ranges) { throw std::invalid_argument("Invalid write-tracker bounds"); }
     impl_->view_limit = views; impl_->range_limit = ranges;
     void* expected{};
     if (!active_tracker.compare_exchange_strong(expected, impl_.get())) { throw std::runtime_error("Only one process write tracker may be active"); }
+#ifdef _WIN32
     impl_->handler = AddVectoredExceptionHandler(1, FaultHandler);
     if (!impl_->handler) { active_tracker.store(nullptr); throw std::runtime_error("Cannot install mapped-memory write tracker"); }
+#else
+    struct sigaction action{};
+    sigemptyset(&action.sa_mask);
+    action.sa_sigaction = FaultHandler;
+    action.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    if (sigaction(SIGSEGV, &action, &previous_fault) != 0) {
+        active_tracker.store(nullptr);
+        throw std::runtime_error("Cannot install mapped-memory write tracker");
+    }
+#endif
 }
 WriteTracker::~WriteTracker() {
     try { Disable(); }
-    catch (...) { std::fputs("Write-tracker protection retirement failed\n", stderr); TerminateProcess(GetCurrentProcess(), 22); }
+    catch (...) { std::fputs("Write-tracker protection retirement failed\n", stderr); std::_Exit(22); }
     active_tracker.store(nullptr);
+#ifdef _WIN32
     RemoveVectoredExceptionHandler(impl_->handler);
-    while (active_handlers.load()) { SwitchToThread(); }
+#else
+    struct sigaction current{};
+    if (sigaction(SIGSEGV, nullptr, &current) == 0 && (current.sa_flags & SA_SIGINFO) &&
+        current.sa_sigaction == FaultHandler) sigaction(SIGSEGV, &previous_fault, nullptr);
+#endif
+    while (active_handlers.load()) { std::this_thread::yield(); }
     for (auto& view : impl_->views) { if (view) { view->active.store(false); } }
 }
 WriteTracker::View WriteTracker::AddView(void* raw, std::uint64_t bytes, std::uint64_t physical, std::uint64_t allocation, unsigned protection) {
@@ -246,7 +308,7 @@ void WriteTracker::RemoveView(const View& view) {
     auto& state = *impl_; std::lock_guard lock(state.mutex);
     if (!view || view->owner != state.identity || !view->active.load()) { return; }
     state.Invalidate(view->allocation, view->physical, view->bytes);
-    if (view->ever_armed.load() && view->protection.load() == PAGE_READWRITE && !state.Restore(*view, view->physical, view->bytes)) {
+    if (view->ever_armed.load() && view->protection.load() == host::ReadWrite && !state.Restore(*view, view->physical, view->bytes)) {
         throw std::runtime_error("Cannot restore a removed tracked view");
     }
     view->active.store(false); state.published_views[view->slot].store(nullptr);
@@ -256,8 +318,8 @@ bool WriteTracker::ProtectView(const View& view, unsigned protection) {
     auto& state = *impl_; std::lock_guard lock(state.mutex);
     if (!view || view->owner != state.identity || !view->active.load() || !Protection(protection)) { return false; }
     state.Invalidate(view->allocation, view->physical, view->bytes);
-    const auto old = view->protection.exchange(protection); DWORD previous{};
-    if (VirtualProtect(reinterpret_cast<void*>(view->address), static_cast<SIZE_T>(view->bytes), protection, &previous)) { return true; }
+    const auto old = view->protection.exchange(protection);
+    if (host::Protect(reinterpret_cast<void*>(view->address), static_cast<std::size_t>(view->bytes), protection)) { return true; }
     view->protection.store(old); state.Invalidate(view->allocation, view->physical, view->bytes); return false;
 }
 bool WriteTracker::Writable(const void* address, std::uint64_t bytes) const {
@@ -313,7 +375,7 @@ WriteStamp WriteTracker::Track(std::uint64_t allocation, std::uint64_t physical,
     for (const auto& view : state.views) {
         if (view && view->active.load() && view->allocation == allocation && physical >= view->physical &&
             physical - view->physical < view->bytes && bytes <= view->bytes - (physical - view->physical) &&
-            view->protection.load() != PAGE_NOACCESS) { readable = true; break; }
+            view->protection.load() != host::NoAccess) { readable = true; break; }
     }
     if (!readable) { return {}; }
     std::shared_ptr<WatchedRange> selected;
@@ -331,7 +393,7 @@ WriteStamp WriteTracker::Track(std::uint64_t allocation, std::uint64_t physical,
             if (slot == state.range_limit) { return {}; }
             auto old = state.ranges[slot];
             for (const auto& view : state.views) {
-                if (view && view->active.load() && view->allocation == old->allocation && view->protection.load() == PAGE_READWRITE &&
+                if (view && view->active.load() && view->allocation == old->allocation && view->protection.load() == host::ReadWrite &&
                     Overlaps(view->physical, view->bytes, old->guard_start, old->guard_bytes) && !state.Restore(*view, old->guard_start, old->guard_bytes)) {
                     state.DisableLocked(); return {};
                 }
@@ -352,12 +414,12 @@ WriteStamp WriteTracker::Track(std::uint64_t allocation, std::uint64_t physical,
         // again merely because a later observer re-arms the same range.
         selected->generation.fetch_add(1); selected->armed.store(true);
         for (const auto& view : state.views) {
-            if (!view || !view->active.load() || view->allocation != allocation || view->protection.load() != PAGE_READWRITE ||
+            if (!view || !view->active.load() || view->allocation != allocation || view->protection.load() != host::ReadWrite ||
                 !Overlaps(view->physical, view->bytes, selected->guard_start, selected->guard_bytes)) { continue; }
             const auto begin = std::max(view->physical, selected->guard_start);
             const auto end = std::min(view->physical + view->bytes, selected->guard_start + selected->guard_bytes);
-            view->ever_armed.store(true); DWORD previous{};
-            if (!VirtualProtect(reinterpret_cast<void*>(view->address + begin - view->physical), static_cast<SIZE_T>(end - begin), PAGE_READONLY, &previous)) {
+            view->ever_armed.store(true);
+            if (!host::Protect(reinterpret_cast<void*>(view->address + begin - view->physical), static_cast<std::size_t>(end - begin), host::ReadOnly)) {
                 state.DisableLocked(); return {};
             }
             state.protected_bytes.fetch_add(end - begin);
@@ -382,7 +444,7 @@ bool WriteTrackerPublicationRaceSelfTest(WriteTracker& tracker, unsigned char* a
     test_restore_release.store(&release); test_restore_entered.store(&entered);
     std::thread writer([&] { *static_cast<volatile unsigned char*>(address) = original ^ 0xff; });
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while (!entered.load() && std::chrono::steady_clock::now() < deadline) { SwitchToThread(); }
+    while (!entered.load() && std::chrono::steady_clock::now() < deadline) { std::this_thread::yield(); }
     bool captured_valid{}; unsigned char captured{}; WriteStamp during;
     if (entered.load()) {
         during = tracker.Track(allocation, physical, 4096);
@@ -393,6 +455,7 @@ bool WriteTrackerPublicationRaceSelfTest(WriteTracker& tracker, unsigned char* a
     return entered.load() && captured_valid && captured == original && !during.Unchanged() &&
         *static_cast<volatile unsigned char*>(address) == (original ^ 0xff);
 }
+#ifdef _WIN32
 bool WriteTrackerProtectionRaceSelfTest(WriteTracker& tracker, const WriteTracker::View& view, unsigned char* address) {
     const auto proof = tracker.Track(1, 0, 4096);
     if (!proof.Unchanged()) { return false; }
@@ -400,13 +463,14 @@ bool WriteTrackerProtectionRaceSelfTest(WriteTracker& tracker, const WriteTracke
     test_restore_release.store(&release); test_restore_entered.store(&entered);
     std::thread writer([&] { write_succeeded = TryAuthoredWrite(address); });
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while (!entered.load() && std::chrono::steady_clock::now() < deadline) { SwitchToThread(); }
-    const bool protected_now = entered.load() && tracker.ProtectView(view, PAGE_NOACCESS);
+    while (!entered.load() && std::chrono::steady_clock::now() < deadline) { std::this_thread::yield(); }
+    const bool protected_now = entered.load() && tracker.ProtectView(view, host::NoAccess);
     release.store(true); writer.join();
     test_restore_entered.store(nullptr); test_restore_release.store(nullptr);
     MEMORY_BASIC_INFORMATION info{};
-    const bool correct = protected_now && !write_succeeded && VirtualQuery(address, &info, sizeof(info)) && info.Protect == PAGE_NOACCESS;
-    const bool restored = tracker.ProtectView(view, PAGE_READWRITE);
+    const bool correct = protected_now && !write_succeeded && VirtualQuery(address, &info, sizeof(info)) && info.Protect == host::NoAccess;
+    const bool restored = tracker.ProtectView(view, host::ReadWrite);
     return correct && restored;
 }
+#endif
 }

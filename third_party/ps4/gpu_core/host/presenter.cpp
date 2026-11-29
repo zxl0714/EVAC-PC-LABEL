@@ -16,7 +16,7 @@
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/texture_cache/image.h"
 #include "video_core/texture_cache/texture_cache.h"
-#include <Windows.h>
+#include "presentation_window.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -56,7 +56,7 @@ struct Surface {
 } // namespace
 struct Presenter::Impl {
   const Vulkan::Instance &instance;
-  HWND window;
+  Frontend::WindowSystemInfo window;
   Vulkan::Scheduler &scheduler;
   Vulkan::Runtime &runtime;
   VideoCore::TextureCache &cache;
@@ -132,13 +132,13 @@ struct Presenter::Impl {
        Vulkan::Scheduler &scheduler_, Vulkan::Runtime &runtime_,
        VideoCore::TextureCache &cache_, bool vsync_, bool shared_present_queue)
       : instance{instance_},
-        window{static_cast<HWND>(window_.GetWindowInfo().render_surface)},
+        window{window_.GetWindowInfo()},
         scheduler{scheduler_}, runtime{runtime_}, cache{cache_},
         surface{instance.GetInstance(), window_}, reflex{instance.GetDevice()}, vsync{vsync_},
         copy_timeline{scheduler.GetWorkSemaphore()->Handle()},
         output_queue{shared_present_queue ? instance.GetGraphicsQueue()
                                           : instance.GetPresentQueue()} {
-    Require(window && IsWindow(window), "Presenter needs a live window");
+    Require(window.render_surface != nullptr, "Presenter needs a live window");
     std::fprintf(stderr, "gpu_runtime_present_completion: %s\n",
                  instance.HasPresentFences() ? "maintenance1_fence" : "image_acquire_compatibility");
     Require(Checked(instance.GetPhysicalDevice().getSurfaceSupportKHR(
@@ -635,14 +635,14 @@ struct Presenter::Impl {
     RuntimePresentResult result{.status = RuntimePresentStatus::ZeroExtent,
                                 .completed_presents = presents};
     (void)Stats(); // surface failures propagate to the owning game worker
-    RECT client{};
-    Require(IsWindow(window) && GetClientRect(window, &client),
+    unsigned client_width{}, client_height{};
+    Require(WindowSize(window, client_width, client_height),
             "Presentation window no longer exists");
-    if (IsIconic(window) || client.right <= 0 || client.bottom <= 0) {
+    if (!client_width || !client_height) {
       return result;
     }
-    result.width = static_cast<u32>(client.right);
-    result.height = static_cast<u32>(client.bottom);
+    result.width = client_width;
+    result.height = client_height;
     const auto device = instance.GetDevice();
     const auto prepared_at = kt::diagnostics::MonotonicMicroseconds();
     u32 frame_index{};
@@ -687,9 +687,9 @@ struct Presenter::Impl {
   bool PresentSnapshot(u32& snapshot_index) {
     for (unsigned retry = 0; retry < 2; ++retry) {
       const auto began = kt::diagnostics::MonotonicMicroseconds();
-      RECT client{};
-      if (!IsWindow(window) || !GetClientRect(window, &client) ||
-          IsIconic(window) || client.right <= 0 || client.bottom <= 0)
+      unsigned client_width{}, client_height{};
+      if (!WindowSize(window, client_width, client_height) ||
+          !client_width || !client_height)
         return false;
       const auto caps = Checked(
           instance.GetPhysicalDevice().getSurfaceCapabilitiesKHR(surface.value),
@@ -697,9 +697,9 @@ struct Presenter::Impl {
       auto size = caps.currentExtent;
       if (size.width == UINT32_MAX) {
         size = {
-            std::clamp(static_cast<u32>(client.right),
+            std::clamp(client_width,
                        caps.minImageExtent.width, caps.maxImageExtent.width),
-            std::clamp(static_cast<u32>(client.bottom),
+            std::clamp(client_height,
                        caps.minImageExtent.height, caps.maxImageExtent.height)};
       }
       if (!size.width || !size.height)
@@ -906,7 +906,7 @@ struct Presenter::Impl {
             "\"recorded_clock_us\":%llu,\"submitted_clock_us\":%llu,\"queued_"
             "clock_us\":%llu,\"clock_us\":%llu}\n",
             snapshot.sequence, snapshot.copy_tick, index, frame_index,
-            GetCurrentThreadId(), began, retired_at, acquired_at, recorded_at,
+            HostThreadId(), began, retired_at, acquired_at, recorded_at,
             submitted_at, queued_at, gpu_completed_at);
       }
       return true;
@@ -1018,7 +1018,7 @@ struct Presenter::Impl {
                 "\"copy_tick\":%llu,\"slot\":%u,\"thread\":%lu,\"began_clock_"
                 "us\":%llu,\"submitted_clock_us\":%llu,\"paced_clock_us\":%llu,"
                 "\"copied_clock_us\":%llu,\"clock_us\":%llu}\n",
-                presents, result.tick, frame_index, GetCurrentThreadId(), began,
+                presents, result.tick, frame_index, HostThreadId(), began,
                 submitted_at, paced_at, copied_at, completed_at);
     }
     return result;

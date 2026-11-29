@@ -11,13 +11,19 @@
 
 namespace cave::ps2 {
 bool DiscImage::IsChd(const std::filesystem::path& path) {
-  return _wcsicmp(path.extension().c_str(),L".chd")==0;
+  auto ext=path.extension().u8string();
+  for (auto& c:ext) if (c>=u8'A' && c<=u8'Z') c+=u8'a'-u8'A';
+  return ext==u8".chd";
 }
 
 class DiscImage::Buffer final : public std::streambuf {
  public:
   explicit Buffer(const std::filesystem::path& path)
+#ifdef _WIN32
       : file_(_wfopen(path.c_str(),L"rb"),std::fclose), chd_(nullptr,chd_close) {
+#else
+      : file_(std::fopen(path.c_str(),"rb"),std::fclose), chd_(nullptr,chd_close) {
+#endif
     if(!file_)throw std::runtime_error("Cannot open disc image");
     if(!IsChd(path)) {
       size=std::filesystem::file_size(path);
@@ -67,7 +73,13 @@ class DiscImage::Buffer final : public std::streambuf {
     const auto base=int64_t(dir==std::ios_base::end?size:dir==std::ios_base::cur?position_:0);
     if(offset < -base || offset>int64_t(size)-base)return pos_type(-1);
     const uint64_t next=base+offset;
-    if(!chd_ && next!=position_ && _fseeki64(file_.get(),next,SEEK_SET))return pos_type(-1);
+    if (!chd_ && next!=position_) {
+#ifdef _WIN32
+      if (_fseeki64(file_.get(),next,SEEK_SET)) return pos_type(-1);
+#else
+      if (fseeko(file_.get(),static_cast<off_t>(next),SEEK_SET)) return pos_type(-1);
+#endif
+    }
     position_=next;
     return pos_type(next);
   }

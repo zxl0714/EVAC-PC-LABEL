@@ -1,5 +1,9 @@
 #include <rex/ppc.h>
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
 #if defined(FUTARI_AUDIO_DIAGNOSTIC_BUILD)
 #include <rex/system/thread_state.h>
 #endif
@@ -10,8 +14,12 @@
 namespace {
 void Emit(uint32_t code,PPCRegister& a,PPCRegister& b,PPCRegister& c,PPCRegister& d) {
 #if defined(FUTARI_AUDIO_DIAGNOSTIC_BUILD)
-  using Sink=void(__cdecl*)(uint32_t,uint32_t,uint32_t,uint32_t,uint32_t);
+  using Sink=void(*)(uint32_t,uint32_t,uint32_t,uint32_t,uint32_t);
+#ifdef _WIN32
   static const auto sink=reinterpret_cast<Sink>(GetProcAddress(GetModuleHandleW(nullptr),"FutariAudioGuestEvent"));
+#else
+  static const auto sink=reinterpret_cast<Sink>(dlsym(RTLD_DEFAULT,"FutariAudioGuestEvent"));
+#endif
   if(sink) {
     sink(code,a.u32,b.u32,c.u32,d.u32);
     if(code>=10 && code<15) {

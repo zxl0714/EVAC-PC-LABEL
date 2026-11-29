@@ -11,9 +11,15 @@ using sdoj::performance::TickPending;
 unsigned checks{};
 void Check(bool yes) {++checks;if(!yes)throw std::runtime_error("tick wait check");}
 double CpuMs() {
+#ifdef _WIN32
     FILETIME c{},e{},k{},u{};GetThreadTimes(GetCurrentThread(),&c,&e,&k,&u);
     return (((std::uint64_t(k.dwHighDateTime)<<32)|k.dwLowDateTime)+
         ((std::uint64_t(u.dwHighDateTime)<<32)|u.dwLowDateTime))/10000.;
+#else
+    timespec t{};
+    if(clock_gettime(CLOCK_THREAD_CPUTIME_ID,&t))throw std::runtime_error("Cannot read thread CPU time");
+    return t.tv_sec*1000.+t.tv_nsec/1e6;
+#endif
 }
 int main() {
     try {
@@ -65,7 +71,7 @@ int main() {
                 auto before=CpuMs();ready=true;
                 for(unsigned tick=0;tick<60;++tick)while(ticks.load()==tick) {
                     if(park)wait.Wait([&]{return ticks.load()==tick;},500);
-                    else SwitchToThread();
+                    else std::this_thread::yield();
                 }
                 return CpuMs()-before;
             });

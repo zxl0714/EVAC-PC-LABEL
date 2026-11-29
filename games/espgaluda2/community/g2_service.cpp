@@ -6,11 +6,6 @@
 #include "community/replay_format.h"
 #include "common/nickname.h"
 #include <rex/logging.h>
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <Windows.h>
-#include <bcrypt.h>
 #include <algorithm>
 #include <array>
 #include <charconv>

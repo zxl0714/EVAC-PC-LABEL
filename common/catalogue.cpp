@@ -5,9 +5,10 @@
 #include "common/ps2_data.h"
 #include "common/ps4_program.h"
 #include "backends/ps4/content/sfo.h"
-#include "catalogue_generated.h"
+#ifdef _WIN32
 #include <Windows.h>
 #include <bcrypt.h>
+#endif
 #include <array>
 #include <algorithm>
 #include <fstream>
@@ -16,11 +17,7 @@
 #include <stdexcept>
 
 namespace cave {
-std::span<const Game> Catalogue() { return detail::kCatalogue; }
-const Game& FindGame(std::string_view id) {
-  for (const auto& game : Catalogue()) if (game.id == id) return game;
-  throw std::runtime_error("Unknown game ID: " + std::string(id));
-}
+#ifdef _WIN32
 std::string Sha256(const fs::path& file) { return Sha256Range(file,0,fs::file_size(file)); }
 std::string Sha256Range(const fs::path& file,uint64_t offset,uint64_t bytes) {
   std::ifstream input(file,std::ios::binary);
@@ -58,20 +55,7 @@ std::string Sha256Range(std::istream& stream,uint64_t size,uint64_t offset,uint6
   for (auto byte : hash) { output += digits[byte >> 4]; output += digits[byte & 15]; }
   return output;
 }
-std::string_view Name(DataState state) {
-  switch (state) {
-    case DataState::Missing: return "missing_data";
-    case DataState::Incomplete: return "incomplete_data";
-    case DataState::Unsupported: return "unsupported_version";
-    case DataState::Unverified: return "needs_verification";
-    case DataState::Verified: return "verified";
-    case DataState::Unknown: return "unknown_layout";
-    case DataState::Invalid: return "invalid_path";
-    case DataState::Nested: return "nested_data";
-    case DataState::RawDisc: return "raw_disc_image";
-  }
-  return "unknown";
-}
+#endif
 namespace {
 std::string_view RootEntry(const Game& game) {
   for(const auto& file:game.files)
@@ -94,13 +78,10 @@ std::vector<std::string> NestedRoots(const fs::path& root,std::string_view entry
     for(;!error && iterator!=end;iterator.increment(error)) {
       if(++examined>512)return finish();
       const auto& item=*iterator;
-      const auto attributes=GetFileAttributesW(item.path().c_str());
-      if(attributes==INVALID_FILE_ATTRIBUTES || (attributes&FILE_ATTRIBUTE_REPARSE_POINT) ||
-         !(attributes&FILE_ATTRIBUTE_DIRECTORY))continue;
+      std::error_code status_error;
+      if(!item.is_directory(status_error) || IsLinkedPath(item.path()))continue;
       const auto raw_candidate=item.path()/FromUtf8(entry);
-      const auto candidate_attributes=GetFileAttributesW(raw_candidate.c_str());
-      if(candidate_attributes!=INVALID_FILE_ATTRIBUTES &&
-         !(candidate_attributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))) {
+      if(fs::is_regular_file(raw_candidate,status_error) && !IsLinkedPath(raw_candidate)) {
         const auto candidate=DataChild(root,Utf8(raw_candidate.lexically_relative(root)));
         result.push_back(Utf8(candidate.parent_path()));
       }
@@ -111,9 +92,9 @@ std::vector<std::string> NestedRoots(const fs::path& root,std::string_view entry
   return finish();
 }
 bool IsIsoFile(const fs::path& path) {
-  const auto extension=path.extension().native();
-  return extension.size()==4 && CompareStringOrdinal(extension.data(),4,L".iso",4,TRUE)==CSTR_EQUAL &&
-         fs::is_regular_file(path);
+  auto extension=path.extension().native();
+  for(auto& c:extension)if(c>='A' && c<='Z')c+=('a'-'A');
+  return extension==fs::path(".iso").native() && fs::is_regular_file(path);
 }
 void ReportPs4Disc(Inspection& result,const fs::path& path) {
   result.data_state=DataState::RawDisc;
@@ -243,6 +224,7 @@ std::string_view Ps4OverlayVersion(const fs::path& data,const kt::content::Sfo& 
   }
   return {};
 }
+#ifdef _WIN32
 std::vector<RuntimeIssue> InspectRuntime(const Game& game, const fs::path& root) {
   std::vector<RuntimeIssue> result;
   for (auto relative : game.runtime_files) {
@@ -270,7 +252,8 @@ std::string RuntimeDiagnostic(const Game& game, const fs::path& root) {
     result += issue.kind + " | Windows=" + std::to_string(issue.error) + " | " + Utf8(DataChild(root, issue.path)) + "\n";
   return result;
 }
-Inspection Inspect(const Game& game, const fs::path& collection_root, const fs::path& data_dir, CheckLevel level,
+#endif
+Inspection InspectData(const Game& game, const fs::path& collection_root, const fs::path& data_dir, CheckLevel level,
                    VerificationCache* cache, TitleUpdateInput title_update) {
   Inspection result;
   result.game = game.id;
@@ -394,12 +377,7 @@ Inspection Inspect(const Game& game, const fs::path& collection_root, const fs::
       }
     }
     }
-    for (const auto& issue : InspectRuntime(game, paths.root)) result.missing_runtime.push_back(issue.path);
-    if (!game.integrated) { result.state = "not_integrated"; result.reason = "Collection backend not integrated"; }
-    else if (result.data_state != DataState::Verified && result.data_state != DataState::Unverified)
-      result.state = Name(result.data_state);
-    else if (!result.missing_runtime.empty()) result.state = "missing_runtime";
-    else result.state = result.data_state == DataState::Verified ? "ready" : "needs_verification";
+    result.state = Name(result.data_state);
     if (result.reason.empty()) result.reason = result.state;
   } catch (const std::exception& error) {
     result.state = "invalid_path";
@@ -408,115 +386,24 @@ Inspection Inspect(const Game& game, const fs::path& collection_root, const fs::
   }
   return result;
 }
-fs::path ContentRelativePath(const ContentPackage& package, const DataFile& file) {
-  const auto prefix=std::string(package.directory)+"/";
-  if (!file.path.starts_with(prefix)) throw std::runtime_error("Content manifest file is outside its package");
-  return FromUtf8(file.path.substr(prefix.size()));
-}
-std::vector<ContentInspection> InspectContent(const Game& game, const fs::path& requested, CheckLevel level,VerificationCache* cache) {
-  std::vector<ContentInspection> results;
-  for (const auto& package : game.content) {
-    ContentInspection result;
-    result.id = package.id; result.name = package.name;
-    try {
-      if (requested.empty() || !fs::exists(requested)) { results.push_back(std::move(result)); continue; }
-      const auto source = fs::canonical(requested);
-      if (!fs::is_directory(source)) throw std::runtime_error("DLC source must be a directory");
-      auto less = [](const fs::path& a, const fs::path& b) {
-        return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_LESS_THAN;
-      };
-      const auto unlinked=[&](const fs::path& path) {
-        for(auto current=path;current!=source;current=current.parent_path()) {
-          if(current.empty() || !Within(current,source))throw std::runtime_error("DLC path escapes source");
-          const auto attributes=GetFileAttributesW(current.c_str());
-          if(attributes!=INVALID_FILE_ATTRIBUTES && (attributes&FILE_ATTRIBUTE_REPARSE_POINT))
-            throw std::runtime_error("Linked DLC file or directory");
-        }
-      };
-      const auto canonical=FromUtf8(package.directory);
-      std::vector<fs::path> candidates;
-      std::set<fs::path,decltype(less)> seen(less);
-      const auto add=[&](fs::path path) {path=path.lexically_normal();if(seen.insert(path).second)candidates.push_back(std::move(path));};
-      add(source/canonical);
-      add(source/FromUtf8(package.package_name));add(source);
-      // Fixed-depth discovery covers extracted STFS folders and Xbox content
-      // trees without searching the drive or relying on a container's filename.
-      const auto title=canonical.parent_path().parent_path().filename();
-      const std::array parents{source,source/"00000002",source/title/"00000002",source/canonical.parent_path()};
-      for(const auto& parent:parents) {
-        unlinked(parent);
-        if(!fs::is_directory(parent))continue;
-        unsigned count=0;
-        for(const auto& entry:fs::directory_iterator(parent)) {
-          if(++count>64)throw std::runtime_error("Too many DLC folders; select a more specific DLC directory");
-          const auto attributes=GetFileAttributesW(entry.path().c_str());
-          if(attributes!=INVALID_FILE_ATTRIBUTES && !(attributes&FILE_ATTRIBUTE_REPARSE_POINT) &&
-             (entry.is_directory() || entry.is_regular_file()))add(entry.path());
-        }
-      }
-      unsigned best_present=0;
-      for(const auto& directory:candidates) {
-        unlinked(directory);
-        if(fs::is_regular_file(directory)) {
-          auto candidate=InspectStfs(package,directory,level);
-          if(candidate.state==DataState::Verified || candidate.state==DataState::Unverified){result=std::move(candidate);break;}
-          if(candidate.state!=DataState::Missing && result.state==DataState::Missing)result=std::move(candidate);
-          continue;
-        }
-        if(!fs::is_directory(directory))continue;
-        unsigned present=0;
-        for(const auto& expected:package.files) {
-          const auto file=directory/ContentRelativePath(package,expected);unlinked(file);
-          if(fs::is_regular_file(file))++present;
-        }
-        if(!present && directory!=source/canonical)continue;
-        ContentInspection candidate;candidate.id=package.id;candidate.name=package.name;candidate.directory=directory;
-        std::set<fs::path,decltype(less)> expected_paths(less);
-        for(const auto& expected:package.files) {
-          ++candidate.files_checked;
-          auto relative=ContentRelativePath(package,expected);
-          const auto file=DataChild(directory,Utf8(relative));
-          expected_paths.insert(relative.make_preferred());
-          if(!fs::is_regular_file(file)) {candidate.problems.push_back("missing: "+Utf8(file));continue;}
-          if(fs::file_size(file)!=expected.bytes) {candidate.problems.push_back("size: "+Utf8(file));continue;}
-          if(level==CheckLevel::Full) {
-            ++candidate.hashes_checked;
-            if(FileDigest(file,cache)!=expected.sha256 || fs::file_size(file)!=expected.bytes)candidate.problems.push_back("sha256: "+Utf8(file));
-          }
-        }
-        unsigned entries=0;
-        for(const auto& entry:fs::recursive_directory_iterator(directory)) {
-          if(++entries>1024)throw std::runtime_error("Too many files in DLC payload directory");
-          unlinked(entry.path());
-          if(!entry.is_directory() && !expected_paths.contains(entry.path().lexically_relative(directory).make_preferred()))
-            candidate.problems.push_back("unexpected: "+Utf8(entry.path()));
-        }
-        candidate.state=candidate.problems.empty()?(level==CheckLevel::Full?DataState::Verified:DataState::Unverified):DataState::Incomplete;
-        if(candidate.problems.empty()) {result=std::move(candidate);break;}
-        if(result.state==DataState::Missing || present>best_present) {result=std::move(candidate);best_present=present;}
-      }
-      if(result.state==DataState::Missing && !package.files.empty()) {
-        // Bounded structural hints for extra extraction wrappers. These paths
-        // are not accepted or mounted until the player selects and verifies one.
-        unsigned entries=0;
-        for(auto it=fs::recursive_directory_iterator(source);it!=fs::recursive_directory_iterator() && entries<256;++it,++entries) {
-          const auto attributes=GetFileAttributesW(it->path().c_str());
-          if(attributes==INVALID_FILE_ATTRIBUTES || (attributes&FILE_ATTRIBUTE_REPARSE_POINT)) {it.disable_recursion_pending();continue;}
-          if(it.depth()>=5)it.disable_recursion_pending();
-          if(!it->is_directory() || seen.contains(it->path().lexically_normal()))continue;
-          const auto marker=it->path()/ContentRelativePath(package,package.files.front());
-          unlinked(marker);
-          if(!fs::is_regular_file(marker))continue;
-          result.state=DataState::Nested;result.directory=it->path();
-          result.problems.push_back("Set [game."+std::string(game.id)+"] dlc_dir to: "+Utf8(it->path()));
-          break;
-        }
-      }
-    } catch (const std::exception& error) {
-      result.state = DataState::Invalid; result.problems.push_back(error.what());
+#ifdef _WIN32
+Inspection Inspect(const Game& game,const fs::path& root,const fs::path& data,CheckLevel level,
+                   VerificationCache* cache,TitleUpdateInput title_update) {
+  auto result=InspectData(game,root,data,level,cache,title_update);
+  if(game.coming_soon || game.files.empty() || result.data_state==DataState::Invalid)return result;
+  try {
+    for(const auto& issue:InspectRuntime(game,fs::absolute(root)))result.missing_runtime.push_back(issue.path);
+    if(!game.integrated) {
+      result.state="not_integrated";result.reason="Collection backend not integrated";
+    } else if(result.data_state==DataState::Verified || result.data_state==DataState::Unverified) {
+      result.state=!result.missing_runtime.empty()?"missing_runtime":
+          result.data_state==DataState::Verified?"ready":"needs_verification";
+      if(result.reason==Name(result.data_state))result.reason=result.state;
     }
-    results.push_back(std::move(result));
+  } catch(const std::exception& error) {
+    result.state="invalid_path";result.data_state=DataState::Invalid;result.reason=error.what();
   }
-  return results;
+  return result;
 }
+#endif
 }  // namespace cave

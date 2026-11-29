@@ -8,8 +8,18 @@
 #include "native_np.h"
 #include "native_np_score.h"
 
+#ifdef _WIN32
 #include <windows.h>
 #include <commctrl.h>
+#else
+#include <gtk/gtk.h>
+#include <condition_variable>
+#include <future>
+#include <functional>
+#endif
+#include <chrono>
+#include <cstring>
+#include <thread>
 
 #include <algorithm>
 #include <array>
@@ -21,6 +31,8 @@
 #include <new>
 #include <string>
 #include <utility>
+#include <vector>
+#include <stdexcept>
 
 #define KT_SYSV __attribute__((sysv_abi))
 
@@ -35,8 +47,10 @@ constexpr int kNull = CommonError(13), kFatal = CommonError(14), kUnsupported = 
 constexpr int kInvalidModule = static_cast<int>(0x805a1000u);
 constexpr int kModuleNotLoaded = static_cast<int>(0x805a1001u);
 constexpr int kModuleBusy = static_cast<int>(0x80020010u);
+#ifdef _WIN32
 constexpr UINT kRefresh = WM_APP + 100, kFinish = WM_APP + 101;
 constexpr wchar_t kClass[] = L"KetsuiNativeDialog";
+#endif
 
 // ABI layout facts, kept independent of any emulator's C++ types.
 struct BaseParam { std::uint64_t size; unsigned char reserved[36]; U32 magic; };
@@ -131,14 +145,20 @@ struct Session;
 struct Job {
     Session* session{};
     Display display;
-    HANDLE ready{}, thread{};
-    HWND window{}, label{}, progress{};
     bool failed{};
     Result outcome{0, 1, 0, {}};
+#ifdef _WIN32
+    HANDLE ready{}, thread{};
+    HWND window{}, label{}, progress{};
     ~Job() {
         if (thread) { CloseHandle(thread); }
         if (ready) { CloseHandle(ready); }
     }
+#else
+    GtkWidget *window{}, *label{}, *progress{};
+    bool ready{}, finished{};
+    std::condition_variable changed;
+#endif
 };
 struct Session {
     const unsigned id;
@@ -154,7 +174,9 @@ Session save_session{0xa0, "libSceSaveDataDialog", 0, 0, false, {}};
 Session profile_session{0xb2, "libSceNpProfileDialog", 0, 0, false, {}};
 bool common_initialized{};
 bool hidden_dialog_test{}; // set only by the standalone native UI self-test
+#ifdef _WIN32
 INIT_ONCE ui_once = INIT_ONCE_STATIC_INIT;
+#endif
 
 template <typename Function> int Api(Function&& function) noexcept {
     try { return function(); }
@@ -168,10 +190,18 @@ bool Utf8(const char* text, std::wstring& result) {
     while (size < 16384 && text[size]) { ++size; }
     if (size == 16384) { return false; }
     if (!size) { result.clear(); return true; }
+#ifdef _WIN32
     const auto count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, static_cast<int>(size), nullptr, 0);
     if (!count) { return false; }
     result.resize(static_cast<std::size_t>(count));
     return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, static_cast<int>(size), result.data(), count) == count;
+#else
+    glong units{};
+    std::unique_ptr<gunichar, decltype(&g_free)> converted(g_utf8_to_ucs4(text, size, nullptr, &units, nullptr), g_free);
+    if (!converted) return false;
+    result.assign(converted.get(), converted.get() + units);
+    return true;
+#endif
 }
 
 int Describe(const MessageParam* param, Display& display) {
@@ -293,6 +323,7 @@ Result ButtonOutcome(const Display& display, unsigned button) {
     return {0, 0, button, {}};
 }
 
+#ifdef _WIN32
 void FinishWindow(HWND window, Job* job, Result result) {
     {
         std::lock_guard lock(gate);
@@ -451,6 +482,121 @@ DWORD WINAPI WindowThread(void* raw) noexcept {
     return 0;
 }
 
+bool DialogUiAvailable() { return InitOnceExecuteOnce(&ui_once, PrepareUi, nullptr, nullptr) != FALSE; }
+bool WaitForFinish(const std::shared_ptr<Job>& job) { return WaitForSingleObject(job->thread, 5000) == WAIT_OBJECT_0; }
+bool PostClose(const std::shared_ptr<Job>& job) { return PostMessageW(job->window, kFinish, 0, 0) != 0; }
+bool PostRefresh(const std::shared_ptr<Job>& job) { return PostMessageW(job->window, kRefresh, 0, 0) != 0; }
+#else
+bool DialogUiAvailable() {
+    // GTK owns its event loop on one thread for the entire game process.
+    static const bool initialized = [] {
+        std::promise<bool> ready;
+        auto started = ready.get_future();
+        std::thread([result = std::move(ready)]() mutable {
+            const bool okay = gtk_init_check(nullptr, nullptr);
+            result.set_value(okay);
+            if (okay) gtk_main();
+        }).detach();
+        return started.get();
+    }();
+    return initialized;
+}
+
+bool PostDialogAction(std::function<void()> action) {
+    auto task = std::make_unique<std::function<void()>>(std::move(action));
+    const auto source = g_idle_add_full(G_PRIORITY_DEFAULT, [](gpointer data) -> gboolean {
+        try { (*static_cast<std::function<void()>*>(data))(); }
+        catch (...) { UnsupportedApi("native_dialog_window_failure", 0, nullptr); }
+        return G_SOURCE_REMOVE;
+    }, task.get(), [](gpointer data) { delete static_cast<std::function<void()>*>(data); });
+    if (!source) return false;
+    task.release();
+    return true;
+}
+
+std::string WindowText(const std::wstring& text) {
+    if (text.empty()) return {};
+    const std::vector<gunichar> units(text.begin(), text.end());
+    std::unique_ptr<char, decltype(&g_free)> converted(g_ucs4_to_utf8(units.data(), units.size(), nullptr, nullptr, nullptr), g_free);
+    if (!converted) throw std::runtime_error("Invalid dialog text");
+    return converted.get();
+}
+
+void FinishWindow(Job& job, Result outcome) {
+    // Only the GTK thread destroys widgets. Publish the guest result after destruction.
+    GtkWidget* window;
+    {
+        std::lock_guard lock(gate);
+        window = std::exchange(job.window, nullptr);
+    }
+    if (!window) return;
+    gtk_widget_destroy(window);
+    std::lock_guard lock(gate);
+    job.outcome = outcome;
+    if (job.session->job.get() == &job) job.session->status = 3;
+    job.finished = true;
+    job.changed.notify_all();
+}
+
+bool CreateWindowFor(const std::shared_ptr<Job>& job) {
+    return PostDialogAction([job] {
+        const auto& d = job->display;
+        auto* window = gtk_dialog_new();
+        gtk_window_set_title(GTK_WINDOW(window), d.profile ? "Profile" : d.error ? "Error" :
+                             job->session == &save_session ? "Save data" : "Message");
+        gtk_window_set_default_size(GTK_WINDOW(window), 480, 200);
+        auto* box = gtk_dialog_get_content_area(GTK_DIALOG(window));
+        gtk_container_set_border_width(GTK_CONTAINER(box), 16);
+        auto* label = gtk_label_new(WindowText(d.message).c_str());
+        gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
+        gtk_container_add(GTK_CONTAINER(box), label);
+        if (d.mode == 2) {
+            job->progress = gtk_progress_bar_new();
+            gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(job->progress), d.value / 100.0);
+            gtk_container_add(GTK_CONTAINER(box), job->progress);
+        }
+        if (!d.first.empty()) gtk_dialog_add_button(GTK_DIALOG(window), WindowText(d.first).c_str(), 1);
+        if (!d.second.empty()) gtk_dialog_add_button(GTK_DIALOG(window), WindowText(d.second).c_str(), 2);
+        if (d.default_button) gtk_dialog_set_default_response(GTK_DIALOG(window), d.default_button);
+        gtk_window_set_deletable(GTK_WINDOW(window), d.cancel || d.error || d.profile);
+        g_signal_connect(window, "response", G_CALLBACK(+[](GtkDialog*, gint response, gpointer data) {
+            auto& item = *static_cast<Job*>(data);
+            if (response == 1 || response == 2) FinishWindow(item, ButtonOutcome(item.display, response));
+            else if (item.display.cancel || item.display.error || item.display.profile) FinishWindow(item, {0, 1, 0, {}});
+        }), job.get());
+        g_signal_connect(window, "delete-event", G_CALLBACK(+[](GtkWidget*, GdkEvent*, gpointer data) -> gboolean {
+            auto& item = *static_cast<Job*>(data);
+            if (item.display.cancel || item.display.error || item.display.profile) FinishWindow(item, {0, 1, 0, {}});
+            return TRUE;
+        }), job.get());
+        if (!hidden_dialog_test) gtk_widget_show_all(window);
+        std::lock_guard lock(gate);
+        job->window = window;
+        job->label = label;
+        job->ready = true;
+        job->changed.notify_all();
+    });
+}
+
+bool WaitForFinish(const std::shared_ptr<Job>& job) {
+    std::unique_lock lock(gate);
+    return job->changed.wait_for(lock, std::chrono::seconds(5), [&] { return job->finished; });
+}
+
+bool PostClose(const std::shared_ptr<Job>& job) {
+    return PostDialogAction([job] { FinishWindow(*job, {0, 0, 0, {}}); });
+}
+
+bool PostRefresh(const std::shared_ptr<Job>& job) {
+    return PostDialogAction([job] {
+        std::lock_guard lock(gate);
+        if (!job->window) return;
+        gtk_label_set_text(GTK_LABEL(job->label), WindowText(job->display.message).c_str());
+        if (job->progress) gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(job->progress), job->display.value / 100.0);
+    });
+}
+#endif
+
 Session* Module(unsigned id) {
     return id == message_session.id ? &message_session : id == error_session.id ? &error_session :
            id == save_session.id ? &save_session : id == profile_session.id ? &profile_session : nullptr;
@@ -485,7 +631,7 @@ int KT_SYSV ModuleLoad(unsigned id) {
     if (!Module(id)) { UnsupportedApi("sceSysmoduleLoadModule", id, __builtin_return_address(0)); }
     return Api([&] {
         std::lock_guard lock(gate);
-        if (!InitOnceExecuteOnce(&ui_once, PrepareUi, nullptr, nullptr)) { return kMemory; }
+        if (!DialogUiAvailable()) { return kMemory; }
         auto& session = *Module(id);
         if (session.references == 0xffffffffu) { return kMemory; }
         ++session.references;
@@ -558,33 +704,48 @@ int Open(Session& session, Display display) {
     session.changing = true;
     const auto previous = session.job;
     lock.unlock();
-    if (previous && WaitForSingleObject(previous->thread, 5000) != WAIT_OBJECT_0) {
+    if (previous && !WaitForFinish(previous)) {
         lock.lock(); session.changing = false; return kFatal;
     }
     lock.lock();
     // Allocate everything that can throw before publishing the running state.
     std::shared_ptr<Job> job;
+#ifdef _WIN32
     std::unique_ptr<std::shared_ptr<Job>> argument;
+#endif
     try {
         job = std::make_shared<Job>();
         job->session = &session;
         job->display = std::move(display);
+#ifdef _WIN32
         argument = std::make_unique<std::shared_ptr<Job>>(job);
+#endif
     } catch (...) { session.changing = false; throw; }
+#ifdef _WIN32
     job->ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!job->ready) { session.changing = false; return kMemory; }
+#endif
     session.job = job;
     session.status = 2;
+#ifdef _WIN32
     job->thread = CreateThread(nullptr, 0, WindowThread, argument.get(), 0, nullptr);
     if (!job->thread) {
         session.job.reset(); session.status = 1; session.changing = false; return kMemory;
     }
     argument.release();
     lock.unlock();
-    const auto ready = WaitForSingleObject(job->ready, 5000);
+    const bool ready = WaitForSingleObject(job->ready, 5000) == WAIT_OBJECT_0;
     lock.lock();
+#else
+    try {
+        if (!CreateWindowFor(job)) throw std::bad_alloc();
+    } catch (...) {
+        session.job.reset(); session.status = 1; session.changing = false; throw;
+    }
+    const bool ready = job->changed.wait_for(lock, std::chrono::seconds(5), [&]{ return job->ready; });
+#endif
     session.changing = false;
-    if (ready != WAIT_OBJECT_0) {
+    if (!ready) {
         UnsupportedApi("native_dialog_window_creation_timeout", session.id, nullptr);
     }
     if (job->failed) { session.status = 1; return kFatal; }
@@ -597,7 +758,7 @@ int Close(Session& session) {
     std::lock_guard lock(gate);
     if (session.changing) { return kBusy; }
     if (session.status != 2 || !session.job || !session.job->window) { return kNotRunning; }
-    return PostMessageW(session.job->window, kFinish, 0, 0) ? 0 : kFatal;
+    return PostClose(session.job) ? 0 : kFatal;
 }
 
 int Terminate(Session& session) {
@@ -606,11 +767,11 @@ int Terminate(Session& session) {
     if (!session.status) { return kNotInitialized; }
     session.changing = true;
     const auto job = session.job;
-    if (session.status == 2 && job && job->window && !PostMessageW(job->window, kFinish, 0, 0)) {
+    if (session.status == 2 && job && job->window && !PostClose(job)) {
         session.changing = false; return kFatal;
     }
     lock.unlock();
-    const bool joined = !job || WaitForSingleObject(job->thread, 5000) == WAIT_OBJECT_0;
+    const bool joined = !job || WaitForFinish(job);
     lock.lock();
     session.changing = false;
     if (!joined) { return kFatal; }
@@ -697,7 +858,7 @@ int Progress(Session& session, unsigned target, unsigned value, const char* text
         } else if (operation == 1) {
             job.display.value = std::min(100u, job.display.value + std::min(100u, value));
         } else { job.display.value = value; }
-        return PostMessageW(job.window, kRefresh, 0, 0) ? 0 : kFatal;
+        return PostRefresh(session.job) ? 0 : kFatal;
     });
 }
 int KT_SYSV ProgressSetValue(unsigned target, unsigned value) { return Progress(message_session, target, value, nullptr, 0); }
@@ -902,18 +1063,33 @@ bool ProfileDialogSelfTest() {
     ProfileResult answer{};
     check("not_finished", result(&answer) == kNotFinished && close() == kNotRunning);
     const auto wait_finished = [&] {
-        const auto end = GetTickCount64() + 3000;
-        while (status() == 2 && GetTickCount64() < end) { Sleep(1); }
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (status() == 2 && std::chrono::steady_clock::now() < end) { std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
         return status() == 3;
     };
     for (unsigned round = 0; round != 4; ++round) {
         check("open_account", open(&param) == 0 && status() == 2 && open(&param) == kState);
+#ifdef _WIN32
         HWND window{};
         { std::lock_guard lock(gate); if (profile_session.job) { window = profile_session.job->window; } }
         if (round == 0) { check("api_close", close() == 0); }
         else if (round == 1) { PostMessageW(window, WM_COMMAND, MAKEWPARAM(1, BN_CLICKED), 0); }
         else if (round == 2) { PostMessageW(window, WM_COMMAND, MAKEWPARAM(IDCANCEL, BN_CLICKED), 0); }
         else { PostMessageW(window, WM_CLOSE, 0, 0); }
+#else
+        std::shared_ptr<Job> job;
+        { std::lock_guard lock(gate); job = profile_session.job; }
+        if (round == 0) check("api_close", close() == 0);
+        else PostDialogAction([job, round] {
+            if (round == 3) {
+                GdkEvent* event = gdk_event_new(GDK_DELETE);
+                gboolean handled{};
+                g_signal_emit_by_name(job->window, "delete-event", event, &handled);
+                gdk_event_free(event);
+            }
+            else gtk_dialog_response(GTK_DIALOG(job->window), round == 1 ? 1 : GTK_RESPONSE_CANCEL);
+        });
+#endif
         check("finished", wait_finished() && result(&answer) == 0 && answer.result == 0 &&
               answer.action == (round >= 2 ? 1u : 0u) && answer.cookie == param.cookie);
     }
@@ -948,8 +1124,8 @@ int DialogDemo(std::wstring_view kind) {
         if (!opened && param.mode == 2) { opened = ProgressSetValue(0, 75); }
     }
     if (opened) { std::fprintf(stderr, "dialog_demo_open_error=0x%x\n", static_cast<unsigned>(opened)); return 1; }
-    const auto start = GetTickCount64();
-    while ((error ? ErrorStatus() : MessageStatus()) == 2 && GetTickCount64() - start < 180000) { Sleep(20); }
+    const auto start = std::chrono::steady_clock::now();
+    while ((error ? ErrorStatus() : MessageStatus()) == 2 && std::chrono::steady_clock::now() - start < std::chrono::minutes(3)) { std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
     Result result{};
     const bool finished = (error ? ErrorStatus() : MessageStatus()) == 3;
     if (!error && finished && MessageResult(&result)) { return 1; }

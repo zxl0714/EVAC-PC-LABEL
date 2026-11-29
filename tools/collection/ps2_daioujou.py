@@ -7,7 +7,7 @@ from pathlib import Path
 
 from analysis_paths import private_output
 from project import ROOT, digest, reject_link, write_json_new
-from ps2_codegen import equivalence_path, generate, refresh_tool, tree_identity, verify_equivalence
+from ps2_codegen import native_tool, equivalence_path, generate, refresh_tool, tree_identity, verify_equivalence
 from ps2_compact import POLICY as COMPACT_POLICY
 from ps2_disc import Iso9660, inspect as inspect_disc
 from ps2_game import config_text, read_map
@@ -15,7 +15,7 @@ from ps2_game import config_text, read_map
 
 GAME = 'daioujou-ps2'
 METADATA = ROOT / 'games' / GAME / 'analysis/manifest.json'
-TOOL = ROOT / 'out/ps2-tools/bin/ps2_recomp.exe'
+TOOL = native_tool()
 PROGRAMS = {'boot': 'SLPS_252.33', 'death': 'DEATH.ELF', 'gallery': 'GALLERY.ELF'}
 
 

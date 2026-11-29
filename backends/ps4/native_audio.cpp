@@ -3,10 +3,10 @@
 #include "native_diagnostics.h"
 #include "native_time.h"
 #include "native_user.h"
-#include "audio/wasapi_engine.h"
-#include <windows.h>
+#include "audio/output_engine.h"
 #include <array>
 #include <chrono>
+#include <cinttypes>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -24,7 +24,7 @@ constexpr int Error(unsigned code) { return static_cast<int>(0x80260000u | code)
 constexpr int kNotOpened = Error(1), kPort = Error(3), kPointer = Error(4), kFull = Error(5), kSize = Error(6);
 constexpr int kFormat = Error(7), kRate = Error(8), kVolume = Error(9), kType = Error(10), kMemory = Error(13);
 constexpr int kAlready = Error(14), kNotInit = Error(15), kResource = Error(17), kFlag = Error(19), kArgument = Error(21);
-using Engine = kt::audio::WasapiEngine;
+using Engine = kt::audio::OutputEngine;
 std::atomic<bool> host_silent{};
 struct AudioPort { std::shared_ptr<kt::audio::Port> host; unsigned frames, channels; };
 struct AudioState {
@@ -36,19 +36,19 @@ struct AudioState {
 };
 // Lifetime precedes main; the Windows worker is stopped before CRT teardown.
 AudioState state;
-template<typename Function> __declspec(noinline) int Api(const void* caller, Function&& function) {
+template<typename Function> [[gnu::noinline]] int Api(const void* caller, Function&& function) {
     try { return function(); }
     catch (const std::bad_alloc&) { return kMemory; }
     catch (...) { UnsupportedApi("native_audio_host_exception", 0, caller); }
 }
-int HostResult(long result) { return result == E_ABORT ? kNotOpened : result == E_OUTOFMEMORY ? kMemory : FAILED(result) ? kResource : 0; }
+int HostResult(long result) { return result == kt::audio::kOutputAborted ? kNotOpened : result == kt::audio::kOutputNoMemory ? kMemory : result < 0 ? kResource : 0; }
 int Initialize(const void* caller) {
     return Api(caller, [&] {
         std::lock_guard lock(state.mutex);
         if (state.engine) { return kAlready; }
         auto candidate = std::make_shared<Engine>();
         const auto result = candidate->ReadyResult();
-        if (FAILED(result)) { return HostResult(result); }
+        if (result < 0) { return HostResult(result); }
         state.engine = std::move(candidate);
         TraceNativeApi("sceAudioOutInit", 0, caller);
         return 0;
@@ -78,7 +78,7 @@ int Open(int user, int type, int index, unsigned frames, unsigned rate, unsigned
         if (state.ports.size() >= 16 || state.next == (std::numeric_limits<int>::max)()) { return kFull; }
         long result{};
         auto port = state.engine->Open({frames, channels, floating, format == 6 || format == 7, state.master_volume}, result);
-        if (!port) { return result == E_ABORT ? kResource : HostResult(result); }
+        if (!port) { return result == kt::audio::kOutputAborted ? kResource : HostResult(result); }
         const auto handle = state.next;
         try { state.ports.emplace(handle, AudioPort{port, frames, channels}); }
         catch (...) { (void)Engine::Close(port); throw; }
@@ -94,7 +94,7 @@ int Output(int handle, const void* data, const void* caller) {
         static constexpr std::array<float,2048*8> silence{};
         const auto* samples = data && host_silent.load(std::memory_order_relaxed) ? silence.data() : data;
         const auto result = Engine::Submit(port.host, samples);
-        if (FAILED(result)) { return HostResult(result); }
+        if (result < 0) { return HostResult(result); }
         return data ? static_cast<int>(port.frames * port.channels) : 0;
     });
 }
@@ -119,7 +119,7 @@ int Close(int handle, const void* caller) {
         }
         const auto result = Engine::Close(port.host);
         const auto status = Engine::Inspect(port.host);
-        std::printf("{\"event\":\"native_audio_close\",\"handle\":%d,\"submitted_frames\":%llu,\"written_frames\":%llu,\"consumed_frames\":%llu,\"underruns\":%llu}\n",
+        std::printf("{\"event\":\"native_audio_close\",\"handle\":%d,\"submitted_frames\":%" PRIu64 ",\"written_frames\":%" PRIu64 ",\"consumed_frames\":%" PRIu64 ",\"underruns\":%" PRIu64 "}\n",
             handle, status.submitted_frames, status.written_frames, status.consumed_frames, status.underruns);
         return HostResult(result);
     });
@@ -157,7 +157,7 @@ bool AudioSelfTest() {
     check(Output(1, nullptr, nullptr) == kNotInit && Close(1, nullptr) == kNotInit, "before_initialization");
     check(kt::audio::AudioConversionSelfTest(), "pcm_float_per_channel_gain_and_finite_clamping");
     const auto initialized = Initialize(nullptr);
-    check(initialized == 0 && Initialize(nullptr) == kAlready, "real_wasapi_endpoint_initialized");
+    check(initialized == 0 && Initialize(nullptr) == kAlready, "real_audio_endpoint_initialized");
     if (initialized) { return false; }
     check(Open(0xff, 0, 0, 1, 48000, 1, nullptr) == kSize && Open(0xff, 0, 0, 256, 44100, 1, nullptr) == kRate &&
           Open(0xff, 0, 0, 256, 48000, 255, nullptr) == kFormat, "invalid_configuration_not_published");

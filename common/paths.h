@@ -3,6 +3,7 @@
 
 namespace cave {
 fs::path Resolve(const fs::path& root, const fs::path& value);
+bool IsLinkedPath(const fs::path& path);
 bool Within(const fs::path& child, const fs::path& parent);
 fs::path DataChild(const fs::path& root, std::string_view relative);
 // Stable across path aliases/case and shared by per-installation coordination.

@@ -63,7 +63,13 @@ std::uint32_t Load(std::uint8_t* base,std::uint32_t address) {
     return __builtin_bswap32(*reinterpret_cast<volatile std::uint32_t*>(base+address));
 }
 }
-extern "C" __declspec(dllexport) bool GuwangeCoreLowLatency() {
+extern "C"
+#ifdef _WIN32
+__declspec(dllexport)
+#else
+__attribute__((visibility("default")))
+#endif
+bool GuwangeCoreLowLatency() {
     return post_swap_wait && enabled.load(std::memory_order_acquire);
 }
 // The outer completion callback still paces at 60 Hz. This fixed 3 ms sleep

@@ -20,7 +20,11 @@ void Wait(std::uint8_t* base, std::uint64_t expected) {
     if (!enabled.load(std::memory_order_acquire)) return;
     waits.fetch_add(1, std::memory_order_relaxed);
     if (!futari::performance::WaitCounter(word, __builtin_bswap64(expected))) {
+#ifdef _WIN32
         const auto error = GetLastError();
+#else
+        const auto error = errno;
+#endif
         if (enabled.exchange(false, std::memory_order_acq_rel))
             REXLOG_WARN("FUTARI_COUNTER_WAIT fallback=original_poll error={} waits={}",
                 error, waits.load(std::memory_order_relaxed));

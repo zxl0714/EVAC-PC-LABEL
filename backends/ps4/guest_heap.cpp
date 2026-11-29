@@ -6,10 +6,12 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <thread>
 
+#ifdef _WIN32
 GuestHeap::GuestHeap() : heap_(HeapCreate(0, 0, 0)) {
     if (!heap_) {
         throw std::runtime_error("Cannot create the private game heap");
@@ -20,6 +22,17 @@ GuestHeap::GuestHeap() : heap_(HeapCreate(0, 0, 0)) {
 GuestHeap::~GuestHeap() {
     HeapDestroy(heap_);
 }
+
+void* GuestHeap::AllocateBlock(std::size_t bytes) noexcept { return HeapAlloc(heap_, 0, bytes); }
+bool GuestHeap::FreeBlock(void* block) noexcept { return HeapFree(heap_, 0, block) != 0; }
+#else
+GuestHeap::GuestHeap() = default;
+GuestHeap::~GuestHeap() {
+    for (const auto& [pointer, allocation] : allocations_) std::free(allocation.base);
+}
+void* GuestHeap::AllocateBlock(std::size_t bytes) noexcept { return std::malloc(bytes); }
+bool GuestHeap::FreeBlock(void* block) noexcept { std::free(block); return true; }
+#endif
 
 void* GuestHeap::Allocate(std::size_t size) noexcept {
     return AllocateAligned(size, 16);
@@ -32,7 +45,7 @@ void* GuestHeap::AllocateZeroed(std::size_t count,std::size_t size) noexcept {
     return pointer;
 }
 void* GuestHeap::AllocateAligned(std::size_t size, std::size_t alignment) noexcept {
-    // No Windows user allocation can span more than the signed address range.
+    // No user allocation can span more than the signed address range.
     // Reject this before asking the OS, without an overflowing size calculation.
     const auto maximum = static_cast<std::size_t>((std::numeric_limits<std::ptrdiff_t>::max)());
     if (!alignment || (alignment & (alignment - 1)) || alignment > maximum) { return nullptr; }
@@ -43,7 +56,7 @@ void* GuestHeap::AllocateAligned(std::size_t size, std::size_t alignment) noexce
     }
     try {
         std::lock_guard lock(mutex_);
-        void* base = HeapAlloc(heap_, 0, payload + alignment - 1);
+        void* base = AllocateBlock(payload + alignment - 1);
         if (!base) {
             return nullptr;
         }
@@ -51,10 +64,10 @@ void* GuestHeap::AllocateAligned(std::size_t size, std::size_t alignment) noexce
         auto* pointer = reinterpret_cast<void*>((address + alignment - 1) & ~(alignment - 1));
         try {
             if (!allocations_.emplace(pointer, Allocation{base, size, alignment}).second) {
-                HeapFree(heap_, 0, base); return nullptr;
+                FreeBlock(base); return nullptr;
             }
         } catch (...) {
-            HeapFree(heap_, 0, base);
+            FreeBlock(base);
             return nullptr;
         }
         return pointer;
@@ -70,7 +83,7 @@ bool GuestHeap::Release(void* pointer) noexcept {
     try {
         std::lock_guard lock(mutex_);
         const auto allocation = allocations_.find(pointer);
-        if (allocation == allocations_.end() || !HeapFree(heap_, 0, allocation->second.base)) {
+        if (allocation == allocations_.end() || !FreeBlock(allocation->second.base)) {
             return false;
         }
         allocations_.erase(allocation);

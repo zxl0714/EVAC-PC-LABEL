@@ -1,6 +1,6 @@
+#include "../../../backends/xbox360/platform/module_symbols.h"
 #include "input_trace_policy.h"
 #include <rex/ppc.h>
-#include <windows.h>
 
 namespace {
 using Sink = void (*)(std::uint32_t, std::uint32_t, std::uint32_t);
@@ -9,10 +9,10 @@ struct Bridge {
     Sink sink;
     Sink render;
     Sink latency;
-    explicit Bridge(unsigned id) : module(id), sink(reinterpret_cast<Sink>(
-        GetProcAddress(GetModuleHandleW(nullptr), "SdojCoreInputEvent"))), render(reinterpret_cast<Sink>(
-        GetProcAddress(GetModuleHandleW(nullptr), "SdojRenderEvent"))), latency(reinterpret_cast<Sink>(
-        GetProcAddress(GetModuleHandleW(nullptr), "SdojLatencyEvent"))) {
+    explicit Bridge(unsigned id) : module(id),
+        sink(cave::xbox360::HostFunction<Sink>("SdojCoreInputEvent")),
+        render(cave::xbox360::HostFunction<Sink>("SdojRenderEvent")),
+        latency(cave::xbox360::HostFunction<Sink>("SdojLatencyEvent")) {
         // This object is local to the loaded game DLL. Re-loading that DLL
         // resets the host observer rather than pairing against an old scene.
         if (sink) sink(module, 0, 0);

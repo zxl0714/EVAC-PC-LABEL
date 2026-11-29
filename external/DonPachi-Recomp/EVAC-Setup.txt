@@ -1,5 +1,9 @@
 DonPachi Recomp · CapsLock4284
 
+Linux: Extract the Linux x64 release here so donpachi sits next to this guide. Install the system SDL2 runtime.
+Linux：将 Linux x64 版解压至本目录，让 donpachi 与本说明位于同一层，并安装系统的 SDL2 运行库。
+Linux 版は donpachi がこの説明書と同じ場所に来るように展開し、システムの SDL2 をインストールしてください。
+
 从下面的官方发布页下载 Windows ZIP，把其中所有文件解压到本目录。
 这里应能直接看到 donpachi.exe。
 https://github.com/CapsLock4284/DonPachi-Recomp/releases/latest

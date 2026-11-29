@@ -4,7 +4,8 @@
 #include "native_storage.h"
 #include "native_memory.h"
 #include "memory/direct_fixture.h"
-#include <windows.h>
+#include <cinttypes>
+#include "content/utf8.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -103,7 +104,7 @@ bool PathLog(const char* api, std::string_view path, int flags = 0) {
     if (index == 128) { std::puts("{\"event\":\"native_file_trace_limit\",\"kind\":\"request\",\"limit\":128}"); }
     return false;
 }
-template<typename Function> __declspec(noinline) auto Api(const void* caller, Function&& function) -> decltype(function()) {
+template<typename Function> [[gnu::noinline]] auto Api(const void* caller, Function&& function) -> decltype(function()) {
     try { return function(); }
     catch (const PathError& error) { return error.code; }
     catch (const kt::save::Failure& error) { return SaveFileError(error.error); }
@@ -119,7 +120,7 @@ int Path(const char* input, std::string_view& output) {
     if (size > 255) { return kNameTooLong; }
     output = {input, size};
     if (output.empty() || output[0] != '/') { return kInvalid; }
-    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, input, static_cast<int>(size), nullptr, 0)) { return kInvalid; }
+    if (!kt::content::ValidUtf8(output)) return kInvalid;
     return 0;
 }
 std::unique_ptr<kt::content::ReadOnlyFile> Node(std::string_view path) {
@@ -207,7 +208,7 @@ std::int64_t Read(int fd, void* output, std::uint64_t count, std::int64_t offset
         if (!positional) { descriptor->position += static_cast<std::int64_t>(received); }
         const auto read_index = read_log_count.fetch_add(1, std::memory_order_relaxed);
         if (read_index < 64) {
-            std::printf("{\"event\":\"native_file_read\",\"fd\":%d,\"offset\":%lld,\"requested\":%llu,\"received\":%zu,\"positional\":%s}\n",
+            std::printf("{\"event\":\"native_file_read\",\"fd\":%d,\"offset\":%" PRId64 ",\"requested\":%" PRIu64 ",\"received\":%zu,\"positional\":%s}\n",
                 fd, at, count, received, positional ? "true" : "false");
         }
         else if (read_index == 64) { std::puts("{\"event\":\"native_file_trace_limit\",\"kind\":\"read\",\"limit\":64}"); }
@@ -225,7 +226,7 @@ std::int64_t Write(int fd, const void* input, std::uint64_t count, const void* c
             {static_cast<const std::byte*>(input), static_cast<std::size_t>(count)}, end);
         if (end > INT64_MAX) { return kOverflow; } descriptor->position = static_cast<std::int64_t>(end);
         const auto index = write_log_count.fetch_add(1, std::memory_order_relaxed);
-        if (index < 64) { std::printf("{\"event\":\"native_file_write\",\"fd\":%d,\"requested\":%llu,\"written\":%zu,\"position\":%llu,\"save_mount\":true}\n", fd, count, written, end); }
+        if (index < 64) { std::printf("{\"event\":\"native_file_write\",\"fd\":%d,\"requested\":%" PRIu64 ",\"written\":%zu,\"position\":%" PRIu64 ",\"save_mount\":true}\n", fd, count, written, end); }
         return static_cast<std::int64_t>(written);
     });
 }
@@ -293,7 +294,7 @@ int KT_SYSV KernelFstat(int fd, FileStat* output) { return Fstat(fd, output); }
 void PrintNativeFileDiagnostics() {
     const auto requests = path_log_count.load(std::memory_order_relaxed), reads = read_log_count.load(std::memory_order_relaxed);
     if (!requests && !reads) { return; }
-    std::printf("{\"event\":\"native_file_diagnostics\",\"requests\":%llu,\"successful_reads\":%llu,\"request_details_omitted\":%llu,\"read_details_omitted\":%llu}\n",
+    std::printf("{\"event\":\"native_file_diagnostics\",\"requests\":%" PRIu64 ",\"successful_reads\":%" PRIu64 ",\"request_details_omitted\":%" PRIu64 ",\"read_details_omitted\":%" PRIu64 "}\n",
         requests, reads, requests > 128 ? requests - 128 : 0, reads > 64 ? reads - 64 : 0);
 }
 std::uint64_t ResolveFileImport(std::string_view identifier, std::string_view library, std::string_view module) {

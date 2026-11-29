@@ -3,7 +3,8 @@
 #include "native_user.h"
 #include "native_memory.h"
 #include "ketsui_version.h"
-#include <windows.h>
+#include "diagnostics/host_error_state.h"
+#include "memory/host_read.h"
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -59,8 +60,8 @@ std::uint64_t Add(std::uint64_t address,std::size_t count) {
     Require(address && count <= (std::numeric_limits<std::uint64_t>::max)()-address); return address+count;
 }
 void Read(std::uint64_t address,void* target,std::size_t bytes) {
-    (void)Add(address,bytes); SIZE_T copied{};
-    Require(ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(address),target,bytes,&copied) && copied==bytes);
+    (void)Add(address,bytes);
+    Require(kt::memory::ReadHostBytes(reinterpret_cast<const void*>(address),target,bytes)==bytes);
 }
 template<class T> T Value(std::uint64_t address,std::size_t offset=0) { T result{}; Read(Add(address,offset),&result,sizeof(result)); return result; }
 std::string Text(std::uint64_t object) {
@@ -120,7 +121,7 @@ void Register(std::uint64_t group,const NativeCommunityRoundHandle& round) {
         const auto slot=std::find_if(bindings.begin(),bindings.end(),[](const auto& b) { return !b.job; }); *slot={jobs[i],round};
     }
 }
-struct Errors { DWORD windows=GetLastError(); int crt=errno; void Restore() const { errno=crt; SetLastError(windows); } };
+using Errors = kt::diagnostics::HostErrorState;
 bool BindBackendIdentity(std::uint64_t backend,const Identity& identity) {
     if (!identity.ready) return true;
     Require(identity.account && ValidNicknameBytes(identity.nickname) && identity.account==AccountId(identity.nickname));
@@ -130,7 +131,7 @@ bool BindBackendIdentity(std::uint64_t backend,const Identity& identity) {
         Require(CopyToNativeMemory(reinterpret_cast<void*>(Add(backend,0xb8)),&identity.account,8));
     return true;
 }
-__declspec(noinline) std::uint64_t BackendInitializedHost(std::uint64_t backend) {
+[[gnu::noinline]] std::uint64_t BackendInitializedHost(std::uint64_t backend) {
     const Errors incoming;
     try { BindBackendIdentity(backend,client->State()); }
     catch (...) { incoming.Restore(); return 0; }
@@ -139,7 +140,7 @@ __declspec(noinline) std::uint64_t BackendInitializedHost(std::uint64_t backend)
 std::uint64_t KT_SYSV BackendInitialized(std::uint64_t backend) { return BackendInitializedHost(backend); }
 // Windows exception handling and lease destruction stay in a host-ABI frame.
 // The game-facing adapters below only translate the calling convention.
-__declspec(noinline) std::uint64_t InitializeBackendHost(std::uint64_t backend,std::uint64_t config) {
+[[gnu::noinline]] std::uint64_t InitializeBackendHost(std::uint64_t backend,std::uint64_t config) {
     const Errors incoming;
     std::lock_guard lock(backend_gate);
     incoming.Restore();
@@ -286,6 +287,14 @@ std::size_t NativeCommunityRoundReplayBytes(const NativeCommunityRoundHandle& ro
     return round->submission.accepted.get().attachment_bytes;
 }
 namespace {
+Errors TestErrors(int crt, [[maybe_unused]] unsigned system) {
+    Errors result;
+    result.crt = crt;
+#ifdef _WIN32
+    result.system = system;
+#endif
+    return result;
+}
 std::uint64_t test_group{};
 std::array<std::uint64_t,5> test_arguments{};
 NativeCommunityRoundHandle test_seen;
@@ -296,9 +305,9 @@ struct TestProfile { unsigned label{}; bool present=true; };
 std::uint64_t KT_SYSV TestBackendInit(std::uint64_t backend,std::uint64_t config) {
     test_init_arguments={backend,config}; const auto loaded=static_cast<unsigned char>(test_module_loaded);
     std::memcpy(reinterpret_cast<void*>(image_base+kModuleLoaded),&loaded,1);
-    errno=ERANGE; SetLastError(103); return test_init_result;
+    TestErrors(ERANGE, 103).Restore(); return test_init_result;
 }
-std::uint64_t KT_SYSV TestBackendGetter(std::uint64_t backend) { const auto result=Value<std::uint64_t>(backend,0xa8)!=0; errno=EDOM; SetLastError(127); return result; }
+std::uint64_t KT_SYSV TestBackendGetter(std::uint64_t backend) { const auto result=Value<std::uint64_t>(backend,0xa8)!=0; TestErrors(EDOM, 127).Restore(); return result; }
 PsbValue KT_SYSV TestPsbRoot(std::uint64_t config) { return {config,0x51}; }
 std::uint64_t KT_SYSV TestPsbHas(const PsbValue* value,const char* key,int mode) {
     const auto present=value->value==0x51 && std::strcmp(key,"service_label")==0 && !mode &&
@@ -313,12 +322,12 @@ void KT_SYSV TestCopyProfile(std::uint64_t target,std::uint64_t config) {
     // the returned profile state after the original callback has returned.
     if (test_copy_failure || config!=test_init_arguments[1]) return;
     ++test_copied;
-    const std::uint64_t marker=0x600; std::memcpy(reinterpret_cast<void*>(target),&marker,8); errno=EDOM; SetLastError(117);
+    const std::uint64_t marker=0x600; std::memcpy(reinterpret_cast<void*>(target),&marker,8); TestErrors(EDOM, 117).Restore();
 }
 std::uint64_t KT_SYSV TestFactory(std::uint64_t a,std::uint64_t b,std::uint64_t c,std::uint64_t d,std::uint64_t e) {
-    test_arguments={a,b,c,d,e}; errno=ERANGE; SetLastError(103); return test_group;
+    test_arguments={a,b,c,d,e}; TestErrors(ERANGE, 103).Restore(); return test_group;
 }
-void KT_SYSV TestTick(std::uint64_t) { test_seen=CurrentNativeCommunityRound(); errno=EDOM; SetLastError(117); }
+void KT_SYSV TestTick(std::uint64_t) { test_seen=CurrentNativeCommunityRound(); TestErrors(EDOM, 117).Restore(); }
 void KT_SYSV TestDestroy(std::uint64_t) { ++test_destroyed; }
 template<class T> void Put(void* address,std::size_t offset,T value) { std::memcpy(static_cast<std::byte*>(address)+offset,&value,sizeof(value)); }
 }
@@ -387,7 +396,7 @@ bool NativeCommunityRoundsSelfTest(const std::filesystem::path& directory) {
     std::array<std::byte,0x40> group{}; Put(group.data(),0x28,one); test_group=reinterpret_cast<std::uint64_t>(group.data());
     const std::array<std::uint64_t,5> args{71,reinterpret_cast<std::uint64_t>(board_vector.data()),reinterpret_cast<std::uint64_t>(metadata.data()),reinterpret_cast<std::uint64_t>(stream.data()),83};
     const auto returned=Create(args[0],args[1],args[2],args[3],args[4]);
-    check(returned==test_group && test_arguments==args && errno==ERANGE && GetLastError()==103,"factory_forwards_all_five_sysv_arguments_return_and_error_state");
+    check(returned==test_group && test_arguments==args && Errors{}==TestErrors(ERANGE, 103),"factory_forwards_all_five_sysv_arguments_return_and_error_state");
     const auto a=For(one); check(a && !a->failed && For(two)==a && a->input.boards==std::vector<std::uint32_t>({0,1}),"each_created_job_is_bound_to_its_shared_round_object");
     raw[300]=std::byte{7}; check(a->input.record[300]==std::byte{} && a->input.record.size()==kReplayRecordSize,"capture_is_owned_not_a_borrowed_guest_record");
     {
@@ -416,7 +425,7 @@ bool NativeCommunityRoundsSelfTest(const std::filesystem::path& directory) {
             Put(names.data(),i*40+24,std::uint64_t{1});
         }
     }
-    Tick(one); check(test_seen==a && !CurrentNativeCommunityRound() && errno==EDOM && GetLastError()==117,"job_scope_is_exact_and_restored_after_the_original_tick");
+    Tick(one); check(test_seen==a && !CurrentNativeCommunityRound() && Errors{}==TestErrors(EDOM, 117),"job_scope_is_exact_and_restored_after_the_original_tick");
     Tick(19); check(test_seen==invalid && !CurrentNativeCommunityRound(),"unregistered_jobs_cannot_inherit_a_previous_round_scope");
     std::array<std::byte,64> comment{}; const std::array<std::byte,2> info{std::byte{1},std::byte{2}};
     check(BeginNativeCommunityRoundScore(a,0,9001,comment,info) && BeginNativeCommunityRoundScore(a,1,9001,comment,info) && a->input.record.empty(),"one_round_submission_owns_both_jobs_and_consumes_the_record_once");
@@ -471,7 +480,7 @@ bool NativeCommunityRoundsSelfTest(const std::filesystem::path& directory) {
     test_copy_failure=false;
     check(InitializeBackend(backend,profile_address)==1 && test_init_arguments==std::array<std::uint64_t,2>{backend,profile_address} &&
           test_copied==1 && Value<int>(base,kContext)>0 && Value<int>(base,kServiceLabel)==0 && Value<std::uint64_t>(backend,0xa8)==0x600 &&
-          !Value<std::uint64_t>(backend,0xb8) && !disabled->State().ready && !disabled->State().account && errno==ERANGE && GetLastError()==103,
+          !Value<std::uint64_t>(backend,0xb8) && !disabled->State().ready && !disabled->State().account && Errors{}==TestErrors(ERANGE, 103),
           "offline_backend_keeps_original_profile_copy_and_an_unbound_account_without_claiming_online");
     const auto local_context=Value<int>(base,kContext); test_init_result=1;
     check(InitializeBackend(backend,profile_address)==1 && test_copied==1 && Value<int>(base,kContext)==local_context,
@@ -481,7 +490,7 @@ bool NativeCommunityRoundsSelfTest(const std::filesystem::path& directory) {
     check(BindBackendIdentity(backend,Identity{}) && Value<std::uint64_t>(backend,0xb8)==verified.account,"going_offline_does_not_manufacture_or_rebind_an_account");
     check(rejects([&] { BindBackendIdentity(backend,{true,"Alice",7}); }) && Value<std::uint64_t>(backend,0xb8)==verified.account,
           "identity_mismatch_is_rejected_before_a_backend_write");
-    check(BackendInitialized(backend)==1 && errno==EDOM && GetLastError()==127,"backend_getter_keeps_the_original_local_state_and_error_contract");
+    check(BackendInitialized(backend)==1 && Errors{}==TestErrors(EDOM, 127),"backend_getter_keeps_the_original_local_state_and_error_contract");
     check(reinterpret_cast<OneId>(api("G0pE+RNCwfk"))(local_context)==0 && !NativeScoreContextsLive(),"the_original_context_teardown_api_releases_the_local_backend_context");
     Put(image.data(),kContext,0); test_init_result=0;
     Create(args[0],args[1],args[2],args[3],args[4]); check(For(one)==invalid && For(two)==invalid,"address_reuse_without_destruction_fails_closed_instead_of_aliasing_an_old_round");

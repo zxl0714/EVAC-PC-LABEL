@@ -2,7 +2,13 @@
 #include "backends/ps4/content/read_patches.h"
 #include "common/ini.h"
 #include "common/settings.h"
+#ifdef _WIN32
 #include <Windows.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 #include <fstream>
 #include <stdexcept>
 
@@ -25,11 +31,10 @@ std::string PreparationHash(std::span<const std::uint8_t> bytes) {
 void CheckPreparationPath(const fs::path& root,const fs::path& literal,std::span<const fs::path> sources,
                           bool require_new,bool allow_container) {
     if (!literal.is_absolute()) throw std::runtime_error("Prepared output requires an absolute path");
-    if (literal.relative_path().native().find(L':')!=std::wstring::npos) throw std::runtime_error("Prepared output cannot name an alternate data stream");
+    if (literal.relative_path().native().find(':')!=fs::path::string_type::npos) throw std::runtime_error("Prepared output cannot name an alternate data stream");
     for (const auto& part:literal) if (part==".." || part==".") throw std::runtime_error("Prepared output cannot contain relative components");
     for (auto current=literal;Within(current,root) && current!=root;current=current.parent_path()) {
-        const auto attributes=GetFileAttributesW(current.c_str());
-        if (attributes!=INVALID_FILE_ATTRIBUTES && (attributes&FILE_ATTRIBUTE_REPARSE_POINT))
+        if (IsLinkedPath(current))
             throw std::runtime_error("Prepared output cannot traverse a file/directory link");
     }
     const auto output=Resolve(root,literal);
@@ -57,6 +62,7 @@ void CheckPreparationPath(const fs::path& root,const fs::path& literal,std::span
 }
 void WritePreparationFile(const fs::path& path,std::span<const std::uint8_t> bytes) {
     if (bytes.size()>512ull*1024*1024) throw std::runtime_error("Oversized prepared output");
+#ifdef _WIN32
     const auto file=CreateFileW(path.c_str(),GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
     if (file==INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot create new prepared output");
     DWORD written{};
@@ -64,5 +70,21 @@ void WritePreparationFile(const fs::path& path,std::span<const std::uint8_t> byt
         written==bytes.size() && FlushFileBuffers(file);
     CloseHandle(file);
     if (!okay) {DeleteFileW(path.c_str());throw std::runtime_error("Cannot write prepared output");}
+#else
+    const int fd=open(path.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0600);
+    if (fd<0) throw std::runtime_error("Cannot create new prepared output");
+    std::size_t written=0;
+    while (written<bytes.size()) {
+        const auto count=write(fd,bytes.data()+written,bytes.size()-written);
+        if (count<0 && errno==EINTR) continue;
+        if (count<=0) break;
+        written+=static_cast<std::size_t>(count);
+    }
+    const bool flushed=written==bytes.size() && fsync(fd)==0;
+    if (close(fd)!=0 || !flushed) {
+        unlink(path.c_str());
+        throw std::runtime_error("Cannot write prepared output");
+    }
+#endif
 }
 }

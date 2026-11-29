@@ -8,7 +8,7 @@ import tomllib
 from project import ROOT, digest, reject_link
 from ps2_disc import Iso9660, inspect as inspect_disc
 from ps2_game import read_map, config_text
-from ps2_codegen import generate, tree_identity, refresh_tool, verify_equivalence
+from ps2_codegen import native_tool, generate, tree_identity, refresh_tool, verify_equivalence
 from ps2_compact import POLICY as COMPACT_POLICY
 
 METADATA = ROOT / 'games/ibara/analysis/manifest.json'
@@ -38,7 +38,7 @@ def analysis_sources(root=ROOT):
 
 def default_output():
     sources = [METADATA, Path(__file__), SDK, ROOT / 'tools/collection/ps2_codegen.py',
-               ROOT / 'tools/collection/ps2_compact.py', ROOT / 'out/ps2-tools/bin/ps2_recomp.exe']
+               ROOT / 'tools/collection/ps2_compact.py', native_tool()]
     identity = hashlib.sha256(''.join(digest(path) for path in sources).encode()).hexdigest()[:20]
     return ROOT / '.local/ps2/ibara' / identity
 
@@ -113,7 +113,7 @@ def generate_all(output, refresh=False, source_identities=None):
     if (compact.get('policy') != COMPACT_POLICY or compact.get('toolSha256') != digest(ROOT / 'tools/collection/ps2_compact.py') or
             compact.get('reportSha256') != digest(output / 'codegen-compact/report.json') or not report.get('staticEdges')):
         raise ValueError('Ibara static-code certification is incomplete')
-    tool = digest(ROOT / 'out/ps2-tools/bin/ps2_recomp.exe')
+    tool = digest(native_tool())
     identity = None
     if report.get('toolSha256') != tool:
         identity = refresh_tool(config, receipt) if refresh else verify_equivalence(config, receipt, tool)

@@ -13,11 +13,15 @@ function(ps2_configure_native_title target output generated definition)
   target_compile_definitions(${target} PRIVATE ${definition}=1)
   # The pinned generator emits SSE4.1 blend/min/extract intrinsics for VU0.
   # Select that fixed minimum; never inherit the build machine's CPU features.
-  target_compile_options(${target} PRIVATE /bigobj /clang:-msse4.1)
-  target_link_options(${target} PRIVATE /STACK:8388608
-    /MANIFEST:EMBED "/MANIFESTINPUT:${COLLECTION_ROOT}/common/windows.manifest")
-  if(NOT PS2_GAME_SYMBOLS)
-    target_link_options(${target} PRIVATE /DEBUG:NONE)
+  if(MSVC)
+    target_compile_options(${target} PRIVATE /bigobj /clang:-msse4.1)
+    target_link_options(${target} PRIVATE /STACK:8388608
+      /MANIFEST:EMBED "/MANIFESTINPUT:${COLLECTION_ROOT}/common/windows.manifest")
+    if(NOT PS2_GAME_SYMBOLS)
+      target_link_options(${target} PRIVATE /DEBUG:NONE)
+    endif()
+  else()
+    target_compile_options(${target} PRIVATE -msse4.1)
   endif()
   target_precompile_headers(${target} PRIVATE
     "${PS2_RUNTIME_INCLUDE}/ps2_runtime.h"
@@ -75,7 +79,7 @@ function(ps2_add_disc_program target prefix generated)
       target_compile_options(${prefix} PRIVATE /clang:-flto=thin)
     endif()
   endif()
-  target_compile_options(${prefix} PRIVATE /bigobj /clang:-msse4.1)
+  target_compile_options(${prefix} PRIVATE $<$<BOOL:${MSVC}>:/bigobj> "${ps2_sse41}")
   target_precompile_headers(${prefix} PRIVATE "${alias_header}"
     "${PS2_RUNTIME_INCLUDE}/ps2_runtime.h"
     "${generated}/ps2_recompiled_functions.h"
@@ -89,7 +93,7 @@ set(PS2_RTYPE_FINAL_BANKS "" CACHE FILEPATH "Private R-Type Final code bank mani
 set(PS2_RTYPE_FINAL_VU "" CACHE PATH "Private R-Type Final VU1 sources")
 set(PS2_RTYPE_FINAL_FFMPEG "" CACHE PATH "Windows FFmpeg SDK for R-Type Final movie playback")
 if(PS2_RTYPE_FINAL_GENERATED)
-  if(NOT PS2_RTYPE_FINAL_BANKS OR NOT PS2_RTYPE_FINAL_VU OR NOT PS2_RTYPE_FINAL_FFMPEG)
+  if(NOT PS2_RTYPE_FINAL_BANKS OR NOT PS2_RTYPE_FINAL_VU OR (WIN32 AND NOT PS2_RTYPE_FINAL_FFMPEG))
     message(FATAL_ERROR "R-Type Final requires the reviewed banks, VU1 sources and movie decoder SDK")
   endif()
   add_executable(ps2_rtype_final_probe)
@@ -115,7 +119,11 @@ if(PS2_RTYPE_FINAL_GENERATED)
   endif()
   add_library(ps2_rtype_final_vu OBJECT ${rtype_vu_sources})
   target_link_libraries(ps2_rtype_final_vu PRIVATE ps2_runtime)
-  target_compile_options(ps2_rtype_final_vu PRIVATE /clang:-O3 /clang:-msse4.1 /clang:-g0)
+  if(MSVC)
+    target_compile_options(ps2_rtype_final_vu PRIVATE /clang:-O3 /clang:-msse4.1 /clang:-g0)
+  else()
+    target_compile_options(ps2_rtype_final_vu PRIVATE -O3 -msse4.1 -g0)
+  endif()
   if(PS2_RUNTIME_THINLTO)
     target_compile_options(ps2_rtype_final_vu PRIVATE /clang:-flto=thin)
   endif()
@@ -140,35 +148,45 @@ if(PS2_RTYPE_FINAL_GENERATED)
   target_include_directories(ps2_rtype_final_movie PRIVATE "${movie_stubs}")
   target_link_libraries(ps2_rtype_final_movie PRIVATE ps2_runtime)
   target_include_directories(ps2_rtype_final_movie PRIVATE
-    "${RUNTIME}/src/lib" "${PS2_RTYPE_FINAL_FFMPEG}/include")
+    "${RUNTIME}/src/lib")
   target_compile_definitions(ps2_rtype_final_movie PRIVATE PS2X_HAS_FFMPEG=1)
   target_sources(ps2_rtype_final_probe PRIVATE $<TARGET_OBJECTS:ps2_rtype_final_movie>)
   set_source_files_properties("${COLLECTION_ROOT}/games/rtype-final/sdk_bindings.cpp"
     PROPERTIES COMPILE_DEFINITIONS EVAC_PS2_RTYPE_FINAL_MOVIES=1 SKIP_PRECOMPILE_HEADERS ON)
-  foreach(codec avcodec avutil swscale)
-    target_link_libraries(ps2_rtype_final_probe PRIVATE "${PS2_RTYPE_FINAL_FFMPEG}/bin/${codec}.lib")
-  endforeach()
-  set(decoder_sources "")
-  set(decoder_outputs "")
-  foreach(dll avcodec-61.dll avutil-59.dll swscale-8.dll)
-    list(APPEND decoder_sources "${PS2_RTYPE_FINAL_FFMPEG}/bin/${dll}")
-    list(APPEND decoder_outputs "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${dll}")
-  endforeach()
-  add_custom_command(OUTPUT ${decoder_outputs}
-    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
-    COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${decoder_sources} "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
-    DEPENDS ${decoder_sources} VERBATIM)
-  add_custom_target(ps2_rtype_final_movie_runtime DEPENDS ${decoder_outputs})
-  add_dependencies(ps2_rtype_final_probe ps2_rtype_final_movie_runtime)
+  add_library(ps2_movie_decoder INTERFACE)
+  if(WIN32)
+    target_include_directories(ps2_movie_decoder INTERFACE "${PS2_RTYPE_FINAL_FFMPEG}/include")
+    foreach(codec avcodec avutil swscale)
+      target_link_libraries(ps2_movie_decoder INTERFACE "${PS2_RTYPE_FINAL_FFMPEG}/bin/${codec}.lib")
+    endforeach()
+    set(decoder_sources "")
+    set(decoder_outputs "")
+    foreach(dll avcodec-61.dll avutil-59.dll swscale-8.dll)
+      list(APPEND decoder_sources "${PS2_RTYPE_FINAL_FFMPEG}/bin/${dll}")
+      list(APPEND decoder_outputs "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${dll}")
+    endforeach()
+    add_custom_command(OUTPUT ${decoder_outputs}
+      COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${decoder_sources} "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+      DEPENDS ${decoder_sources} VERBATIM)
+    add_custom_target(ps2_rtype_final_movie_runtime DEPENDS ${decoder_outputs})
+    add_dependencies(ps2_rtype_final_probe ps2_rtype_final_movie_runtime)
+  else()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavcodec libavutil libswscale)
+    target_link_libraries(ps2_movie_decoder INTERFACE PkgConfig::FFMPEG)
+  endif()
+  target_link_libraries(ps2_rtype_final_movie PRIVATE ps2_movie_decoder)
+  target_link_libraries(ps2_rtype_final_probe PRIVATE ps2_movie_decoder)
   add_executable(ps2_movie_state_contract "${COLLECTION_ROOT}/tests/ps2_movie_state_test.cpp"
     "${UPSTREAM}/ps2xTest/src/test_function_table.cpp")
   target_compile_definitions(ps2_movie_state_contract PRIVATE PS2X_HAS_FFMPEG=1)
   target_include_directories(ps2_movie_state_contract PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${movie_stubs}"
-    "${RUNTIME}/src/lib" "${PS2_RTYPE_FINAL_FFMPEG}/include")
-  target_link_libraries(ps2_movie_state_contract PRIVATE ps2_runtime
-    "${PS2_RTYPE_FINAL_FFMPEG}/bin/avcodec.lib" "${PS2_RTYPE_FINAL_FFMPEG}/bin/avutil.lib"
-    "${PS2_RTYPE_FINAL_FFMPEG}/bin/swscale.lib")
-  add_dependencies(ps2_movie_state_contract ps2_rtype_final_movie_runtime)
+    "${RUNTIME}/src/lib")
+  target_link_libraries(ps2_movie_state_contract PRIVATE ps2_runtime ps2_movie_decoder)
+  if(WIN32)
+    add_dependencies(ps2_movie_state_contract ps2_rtype_final_movie_runtime)
+  endif()
   add_test(NAME ps2_movie_state_contract COMMAND ps2_movie_state_contract
     "${COLLECTION_ROOT}/tests/fixtures/ps2-mpeg-open-gop.m2v")
 endif()
@@ -181,14 +199,16 @@ if(PS2_DAIOUJOU_GENERATED)
   ps2_configure_native_title(ps2_daioujou_runtime daioujou-ps2-runtime "${PS2_DAIOUJOU_GENERATED}" EVAC_PS2_DAIOUJOU
     "${COLLECTION_ROOT}/games/daioujou-ps2/sdk_bindings.cpp"
     "${COLLECTION_ROOT}/games/daioujou-ps2/hosted.cpp")
-  if(PS2_GAME_SYMBOLS)
+  if(MSVC AND PS2_GAME_SYMBOLS)
     target_link_options(ps2_daioujou_runtime PRIVATE /DEBUG:FULL /OPT:REF /OPT:ICF)
   endif()
   ps2_add_disc_program(ps2_daioujou_runtime ps2_daioujou_death "${PS2_DAIOUJOU_DEATH_GENERATED}")
   ps2_add_disc_program(ps2_daioujou_runtime ps2_daioujou_gallery "${PS2_DAIOUJOU_GALLERY_GENERATED}")
   add_executable(ps2_daioujou_probe "${COLLECTION_ROOT}/games/daioujou-ps2/main.cpp")
   target_link_libraries(ps2_daioujou_probe PRIVATE ps2_daioujou_runtime)
-  target_link_options(ps2_daioujou_probe PRIVATE /STACK:8388608
-    /MANIFEST:EMBED "/MANIFESTINPUT:${COLLECTION_ROOT}/common/windows.manifest")
+  if(MSVC)
+    target_link_options(ps2_daioujou_probe PRIVATE /STACK:8388608
+      /MANIFEST:EMBED "/MANIFESTINPUT:${COLLECTION_ROOT}/common/windows.manifest")
+  endif()
   set_target_properties(ps2_daioujou_probe PROPERTIES OUTPUT_NAME daioujou-ps2 PDB_NAME daioujou-ps2)
 endif()

@@ -1,3 +1,4 @@
+#include "../../../backends/xbox360/platform/module_symbols.h"
 #include "input_trace_policy.h"
 #include <rex/ppc.h>
 #include <rex/cvar.h>
@@ -110,7 +111,7 @@ void SdojInputPassEnd(PPCRegister& manager) {
     pass.active = false;
 }
 
-extern "C" __declspec(dllexport) void SdojCoreInputEvent(
+extern "C" CAVE_MODULE_EXPORT void SdojCoreInputEvent(
     std::uint32_t module, std::uint32_t phase, std::uint32_t block) {
     if (!REXCVAR_GET(sdoj_input_trace) || !CoreInputBlock(module) || phase > 2) return;
     // Never wait for a diagnostic observer on either guest thread.

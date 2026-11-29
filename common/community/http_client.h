@@ -11,6 +11,9 @@
 #include <nlohmann/json.hpp>
 
 namespace cave::community {
+// Transport-independent error values consumed by the Xbox game adapters.
+inline constexpr unsigned kHttpInvalidData = 13, kHttpInvalidParameter = 87,
+    kHttpBufferOverflow = 111, kHttpBusy = 170, kHttpFileTooLarge = 223, kHttpCancelled = 1223;
 struct HttpResult {
   unsigned status = 0, error = 0;
   nlohmann::json body;
@@ -39,7 +42,9 @@ class HttpClient final {
   std::deque<Job> jobs_;
   std::thread worker_;
   std::atomic<bool> stopping_{false};
+#ifdef _WIN32
   void* active_request_ = nullptr;
+#endif
 };
 
 bool ValidEndpoint(std::string_view endpoint);

@@ -605,7 +605,8 @@ template<uint32_t Address> struct Observe {
 }
 
 #ifdef EVAC_PS2_DAIOUJOU
-extern "C" __declspec(dllexport) int EvacDaioujouMain(int argc,char** argv) {
+#include "common/death_label_host.h"
+extern "C" EVAC_DEATH_LABEL_EXPORT int EvacDaioujouMain(int argc,char** argv) {
 #else
 int main(int argc,char** argv) {
 #endif
@@ -770,7 +771,7 @@ int main(int argc,char** argv) {
       cave::daioujou_ps2::DiscProgramResult result{};
       try {
         result=cave::daioujou_ps2::RunDiscProgram(configured,host,deathLabelSession,
-            !_wgetenv(L"EVAC_PS2_TEST_ORIGINAL_PAD_TIMING"),configureRuntime);
+            !std::getenv("EVAC_PS2_TEST_ORIGINAL_PAD_TIMING"),configureRuntime);
       } catch (const std::exception& error) {
         if (!host.RecoverPreviousProgram(error.what())) throw;
       }

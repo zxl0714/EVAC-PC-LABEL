@@ -1,5 +1,5 @@
 #pragma once
-#include "mf_reader.h"
+#include "reader.h"
 #include <array>
 #include <functional>
 
@@ -11,7 +11,7 @@ struct Delivery {
     std::uint64_t token{};
     bool more_due{};
 };
-// Decoder, pending samples and clock are accessed only on the MF MTA worker.
+// Decoder, pending samples and clock are accessed only on the media worker worker.
 // Requests retain immutable packets until the guest buffer copy is committed.
 class PlaybackSession {
 public:
@@ -49,5 +49,5 @@ private:
     std::uint64_t next_token_ = 1;
     bool looping_{};
 };
-bool PlaybackSessionSelfTest(std::shared_ptr<content::ReadOnlyFile> source);
+bool PlaybackSessionSelfTest(std::shared_ptr<content::ReadOnlyFile> source, std::uint64_t decoded_audio_frames);
 }

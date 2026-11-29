@@ -10,7 +10,9 @@
 #include "memory/direct_fixture.h"
 #include "graphics/pm4.h"
 #include "graphics/shader_binary.h"
-#include <windows.h>
+#include "memory/host_read.h"
+#include "diagnostics/timing_trace.h"
+#include <cinttypes>
 #include <array>
 #include <atomic>
 #include <cstdio>
@@ -41,12 +43,11 @@ struct SubmissionQueue {
     std::int64_t last_record_log_us{};
 };
 SubmissionQueue& Queue() { static SubmissionQueue queue; return queue; }
-// ReadProcessMemory copies untrusted metadata without turning a bad pointer
+// The host copies guest metadata without turning a bad pointer
 // into an access violation in the host. Command/shader payloads additionally
 // require a live CPU-readable direct-memory lease, not just a readable page.
 bool ReadMetadata(const void* source, void* output, std::size_t bytes) {
-    SIZE_T copied{};
-    return source && ReadProcessMemory(GetCurrentProcess(), source, output, bytes, &copied) && copied == bytes;
+    return source && kt::memory::ReadHostBytes(source, output, bytes) == bytes;
 }
 bool SnapshotDirect(std::uintptr_t address, std::span<std::uint32_t> output) {
     if (!address || address % 4 || output.empty()) { return false; }
@@ -66,10 +67,19 @@ bool ReadShaderMemory(void*, std::uint64_t address, void* output, std::size_t by
 }
 void PrintWords(const char* kind, unsigned index, std::uint64_t address, std::span<const std::uint32_t> words) {
     // One complete line even when other guest threads emit diagnostics.
+#ifdef _WIN32
     _lock_file(stdout);
-    std::printf("{\"event\":\"native_gnm_snapshot\",\"kind\":\"%s\",\"index\":%u,\"address\":\"0x%llx\",\"dwords\":%zu,\"gpu_executed\":false,\"words\":[", kind, index, address, words.size());
+#else
+    flockfile(stdout);
+#endif
+    std::printf("{\"event\":\"native_gnm_snapshot\",\"kind\":\"%s\",\"index\":%u,\"address\":\"0x%" PRIx64 "\",\"dwords\":%zu,\"gpu_executed\":false,\"words\":[", kind, index, address, words.size());
     for (std::size_t i = 0; i < words.size(); ++i) { std::printf(i ? ",%u" : "%u", words[i]); }
-    std::printf("]}\n"); _unlock_file(stdout);
+    std::printf("]}\n");
+#ifdef _WIN32
+    _unlock_file(stdout);
+#else
+    funlockfile(stdout);
+#endif
 }
 void InspectShader(const kt::gfx::pm4::Analysis& journal, unsigned low, const char* stage) {
     if (CurrentNativeResidentGpu()) { return; }
@@ -88,7 +98,7 @@ void InspectShader(const kt::gfx::pm4::Analysis& journal, unsigned low, const ch
         PrintWords(vertex ? "vertex_spirv" : "pixel_spirv", 0, address, compiled.spirv);
         PrintWords(vertex ? "vertex_flat_constants" : "pixel_flat_constants", 0, address, compiled.flat_constants);
         for (const auto& binding : compiled.buffers) {
-            std::printf("{\"event\":\"native_gnm_shader_buffer\",\"stage\":\"%s\",\"binding\":%u,\"address\":\"0x%llx\",\"bytes\":%llu,\"flat_constants\":%s,\"writable\":%s}\n",
+            std::printf("{\"event\":\"native_gnm_shader_buffer\",\"stage\":\"%s\",\"binding\":%u,\"address\":\"0x%" PRIx64 "\",\"bytes\":%" PRIu64 ",\"flat_constants\":%s,\"writable\":%s}\n",
                 vertex ? "vertex" : "pixel", binding.binding, binding.address, binding.bytes, binding.flat_constants ? "true" : "false", binding.writable ? "true" : "false");
         }
         std::printf("{\"event\":\"native_gnm_shader_conversion\",\"stage\":\"%s\",\"code_bytes\":%zu,\"metadata_offset\":%u,\"spirv_words\":%zu,\"buffer_bindings\":%u,\"image_bindings\":%u,\"sampler_bindings\":%u,\"converted\":true,\"gpu_executed\":false}\n",
@@ -99,7 +109,7 @@ void InspectShader(const kt::gfx::pm4::Analysis& journal, unsigned low, const ch
     }
 }
 enum class SubmitResult { Completed, CloseRequested };
-__declspec(noinline) SubmitResult SubmitAndFlip(std::uint32_t count, const std::uint32_t* const* dcb_addresses,
+[[gnu::noinline]] SubmitResult SubmitAndFlip(std::uint32_t count, const std::uint32_t* const* dcb_addresses,
     const std::uint32_t* dcb_sizes, const std::uint32_t* const* ccb_addresses, const std::uint32_t* ccb_sizes,
     std::uint32_t video, std::uint32_t buffer, std::uint32_t flip_mode, std::int64_t flip_argument, const void* caller,
     const char*& cancelled_stage) {
@@ -111,8 +121,8 @@ __declspec(noinline) SubmitResult SubmitAndFlip(std::uint32_t count, const std::
         auto log_started = Clock::now();
         static std::atomic<unsigned> observed{};
         const bool observe = observed.fetch_add(1, std::memory_order_relaxed) < 2;
-        NativeLogf("{\"event\":\"native_gnm_submit_inspect\",\"count\":%u,\"video\":%u,\"buffer\":%u,\"flip_mode\":%u,\"flip_argument\":\"0x%llx\",\"ccb_addresses_present\":%s,\"ccb_sizes_present\":%s,\"accepted\":false,\"gpu_executed\":false}\n",
-            count, video, buffer, flip_mode, static_cast<unsigned long long>(flip_argument), ccb_addresses ? "true" : "false", ccb_sizes ? "true" : "false");
+        NativeLogf("{\"event\":\"native_gnm_submit_inspect\",\"count\":%u,\"video\":%u,\"buffer\":%u,\"flip_mode\":%u,\"flip_argument\":\"0x%" PRIx64 "\",\"ccb_addresses_present\":%s,\"ccb_sizes_present\":%s,\"accepted\":false,\"gpu_executed\":false}\n",
+            count, video, buffer, flip_mode, static_cast<std::uint64_t>(flip_argument), ccb_addresses ? "true" : "false", ccb_sizes ? "true" : "false");
         diagnostic_log_us += micros(log_started, Clock::now());
         if (!count || count > kMaxSubmitStreams) { UnsupportedApi("native_gnm_submit_inspection_count", count, caller); }
         if (ccb_addresses || ccb_sizes) { UnsupportedApi("native_gnm_submit_ccb_inspection_pending", count, caller); }
@@ -186,10 +196,10 @@ __declspec(noinline) SubmitResult SubmitAndFlip(std::uint32_t count, const std::
             const auto completed_at = Clock::now();
             const auto interval = queue.last_present == Clock::time_point{} ? 0 : micros(queue.last_present, completed_at);
             log_started = Clock::now();
-            NativeLogf("{\"event\":\"native_gnm_frame_completed\",\"submission\":%llu,\"draws\":%u,\"snapshot_us\":%lld,\"queue_wait_us\":%lld,\"execute_us\":%lld,\"present_us\":%lld,\"total_us\":%lld,\"completion_interval_us\":%lld,\"completed_clock_us\":%lld,\"diagnostic_log_us\":%lld,\"previous_frame_log_us\":%lld,\"host_thread_id\":%lu,\"present_fence_completed\":true,\"present_stages\":{\"duration_us\":%llu,\"lock_wait_us\":%llu,\"prepare_us\":%llu,\"display_clock_wait_us\":%llu,\"backend_present_us\":%llu,\"completion_us\":%llu},\"backend_stages\":{\"completed\":%s,\"duration_us\":%llu,\"prepare_us\":%llu,\"retire_us\":%llu,\"acquire_us\":%llu,\"record_us\":%llu,\"submit_us\":%llu,\"queue_present_us\":%llu,\"gpu_wait_us\":%llu,\"present_wait_us\":%llu,\"finalize_us\":%llu,\"between_phases_us\":%llu},\"command_stages\":{\"duration_us\":%llu,\"draw_us\":%llu,\"acquire_us\":%llu,\"prefetch_us\":%llu,\"flush_us\":%llu,\"other_us\":%llu,\"acquires\":%u,\"prefetches\":%u}}\n",
+            NativeLogf("{\"event\":\"native_gnm_frame_completed\",\"submission\":%" PRIu64 ",\"draws\":%u,\"snapshot_us\":%" PRId64 ",\"queue_wait_us\":%" PRId64 ",\"execute_us\":%" PRId64 ",\"present_us\":%" PRId64 ",\"total_us\":%" PRId64 ",\"completion_interval_us\":%" PRId64 ",\"completed_clock_us\":%" PRId64 ",\"diagnostic_log_us\":%" PRId64 ",\"previous_frame_log_us\":%" PRId64 ",\"host_thread_id\":%u,\"present_fence_completed\":true,\"present_stages\":{\"duration_us\":%" PRIu64 ",\"lock_wait_us\":%" PRIu64 ",\"prepare_us\":%" PRIu64 ",\"display_clock_wait_us\":%" PRIu64 ",\"backend_present_us\":%" PRIu64 ",\"completion_us\":%" PRIu64 "},\"backend_stages\":{\"completed\":%s,\"duration_us\":%" PRIu64 ",\"prepare_us\":%" PRIu64 ",\"retire_us\":%" PRIu64 ",\"acquire_us\":%" PRIu64 ",\"record_us\":%" PRIu64 ",\"submit_us\":%" PRIu64 ",\"queue_present_us\":%" PRIu64 ",\"gpu_wait_us\":%" PRIu64 ",\"present_wait_us\":%" PRIu64 ",\"finalize_us\":%" PRIu64 ",\"between_phases_us\":%" PRIu64 "},\"command_stages\":{\"duration_us\":%" PRIu64 ",\"draw_us\":%" PRIu64 ",\"acquire_us\":%" PRIu64 ",\"prefetch_us\":%" PRIu64 ",\"flush_us\":%" PRIu64 ",\"other_us\":%" PRIu64 ",\"acquires\":%u,\"prefetches\":%u}}\n",
                 queue.completed, completion.draws, micros(started, snapshot_ready), micros(snapshot_ready, queue_ready), micros(queue_ready, executed_at),
                 micros(executed_at, completed_at), micros(started, completed_at), interval, micros(Clock::time_point{}, completed_at),
-                diagnostic_log_us, queue.last_record_log_us, GetCurrentThreadId(), present_timing.duration_us,
+                diagnostic_log_us, queue.last_record_log_us, kt::diagnostics::HostThreadId(), present_timing.duration_us,
                 present_timing.lock_wait_us, present_timing.prepare_us, present_timing.display_clock_wait_us,
                 present_timing.backend_present_us, present_timing.completion_us,
                 present_timing.backend.completed ? "true" : "false", present_timing.backend.duration_us,
@@ -233,13 +243,13 @@ int KT_SYSV SubmitDone() {
     // the guest frame barrier, not a fabricated GPU or scanout completion.
     ++queue.frames;
     if (queue.frames <= 4) {
-        std::printf("{\"event\":\"native_gnm_submit_done\",\"frames\":%llu,\"completed_submissions\":%llu,\"queue_idle\":true}\n", queue.frames, queue.completed);
+        std::printf("{\"event\":\"native_gnm_submit_done\",\"frames\":%" PRIu64 ",\"completed_submissions\":%" PRIu64 ",\"queue_idle\":true}\n", queue.frames, queue.completed);
     }
     return 0;
 }
 // One read-only journal of the first locally initialized command draft. This
 // observes construction, not submission, and never advances a GPU or a fence.
-__declspec(noinline) void ObserveDraft(std::uint32_t* last_command, std::uint32_t size) {
+[[gnu::noinline]] void ObserveDraft(std::uint32_t* last_command, std::uint32_t size) {
     const auto last = reinterpret_cast<std::uintptr_t>(last_command);
     if (!draft.start || last < draft.start || (last - draft.start) % 4) { return; }
     const auto previous = (last - draft.start) / 4;
@@ -262,10 +272,10 @@ __declspec(noinline) void ObserveDraft(std::uint32_t* last_command, std::uint32_
             for (std::size_t i = 0; i < body.size() && i < decoded.packet.body.size(); ++i) { body[i] = decoded.packet.body[i]; }
         }
     }
-    std::printf("{\"event\":\"native_gnm_draft_journal\",\"dwords\":%u,\"packets\":%u,\"register_writes\":%u,\"draws\":%u,\"waits\":%u,\"dma_transfers\":%u,\"complete\":%s,\"error\":%u,\"error_offset\":%u,\"error_header\":\"0x%x\",\"error_body_words\":%u,\"error_body_prefix\":[%u,%u,%u,%u,%u,%u],\"first_dma_source\":\"0x%llx\",\"first_dma_bytes\":%u,\"last_dma_source\":\"0x%llx\",\"last_dma_bytes\":%u,\"gpu_executed\":false}\n",
+    std::printf("{\"event\":\"native_gnm_draft_journal\",\"dwords\":%u,\"packets\":%u,\"register_writes\":%u,\"draws\":%u,\"waits\":%u,\"dma_transfers\":%u,\"complete\":%s,\"error\":%u,\"error_offset\":%u,\"error_header\":\"0x%x\",\"error_body_words\":%u,\"error_body_prefix\":[%u,%u,%u,%u,%u,%u],\"first_dma_source\":\"0x%" PRIx64 "\",\"first_dma_bytes\":%u,\"last_dma_source\":\"0x%" PRIx64 "\",\"last_dma_bytes\":%u,\"gpu_executed\":false}\n",
         count, journal.packets, journal.register_writes, journal.draws, journal.waits, journal.dma_transfers, journal.Complete() ? "true" : "false", static_cast<unsigned>(journal.error), journal.error_offset, header,
-        body_words, body[0], body[1], body[2], body[3], body[4], body[5], journal.first_dma ? journal.first_dma->source : 0ull,
-        journal.first_dma ? journal.first_dma->bytes : 0, journal.last_dma ? journal.last_dma->source : 0ull, journal.last_dma ? journal.last_dma->bytes : 0);
+        body_words, body[0], body[1], body[2], body[3], body[4], body[5], journal.first_dma ? journal.first_dma->source : 0,
+        journal.first_dma ? journal.first_dma->bytes : 0, journal.last_dma ? journal.last_dma->source : 0, journal.last_dma ? journal.last_dma->bytes : 0);
 }
 std::uint32_t KT_SYSV Hardware350(std::uint32_t* output, std::uint32_t capacity) {
     const auto caller = __builtin_return_address(0);
@@ -302,14 +312,14 @@ int KT_SYSV WaitFlip(std::uint32_t* output, std::uint32_t size, int handle, unsi
     }
     return 0;
 }
-__declspec(noinline) int VertexShaderImpl(std::uint32_t* output, std::uint32_t size, const std::uint32_t* registers, std::uint32_t modifier, bool update, const void* caller) {
+[[gnu::noinline]] int VertexShaderImpl(std::uint32_t* output, std::uint32_t size, const std::uint32_t* registers, std::uint32_t modifier, bool update, const void* caller) {
     if (!output || !registers || size < 29 || reinterpret_cast<std::uintptr_t>(output) % 4 || reinterpret_cast<std::uintptr_t>(registers) % 4) { return -1; }
     // Retain values for logging before any possible output/input alias writes.
     const auto address = static_cast<std::uint64_t>(registers[0]) << 8;
     if (!kt::gfx::pm4::WriteVertexShader({output, size}, {registers, 7}, modifier, update)) { return -1; }
     static std::atomic<unsigned> traced[2]{};
     if (traced[update].fetch_add(1, std::memory_order_relaxed) < 4) {
-        std::printf("{\"event\":\"native_gnm_shader_command\",\"stage\":\"vertex\",\"dwords\":29,\"shader_address\":\"0x%llx\",\"gpu_executed\":false}\n", address);
+        std::printf("{\"event\":\"native_gnm_shader_command\",\"stage\":\"vertex\",\"dwords\":29,\"shader_address\":\"0x%" PRIx64 "\",\"gpu_executed\":false}\n", address);
         TraceNativeApi(update ? "sceGnmUpdateVsShader" : "sceGnmSetVsShader", address, caller);
     }
     return 0;
@@ -320,13 +330,13 @@ int KT_SYSV VertexShader(std::uint32_t* output, std::uint32_t size, const std::u
 int KT_SYSV UpdateVertexShader(std::uint32_t* output, std::uint32_t size, const std::uint32_t* registers, std::uint32_t modifier) {
     return VertexShaderImpl(output, size, registers, modifier, true, __builtin_return_address(0));
 }
-__declspec(noinline) int PixelShader350Impl(std::uint32_t* output, std::uint32_t size, const std::uint32_t* registers, bool update, const void* caller) {
+[[gnu::noinline]] int PixelShader350Impl(std::uint32_t* output, std::uint32_t size, const std::uint32_t* registers, bool update, const void* caller) {
     if (!output || size < 40 || reinterpret_cast<std::uintptr_t>(output) % 4 || reinterpret_cast<std::uintptr_t>(registers) % 4) { return -1; }
     const auto address = registers ? static_cast<std::uint64_t>(registers[0]) << 8 : 0;
     if (!kt::gfx::pm4::WritePixelShader350({output, size}, registers ? std::span<const std::uint32_t>(registers, 12) : std::span<const std::uint32_t>{}, update)) { return -1; }
     static std::atomic<unsigned> traced[2]{};
     if (traced[update].fetch_add(1, std::memory_order_relaxed) < 4) {
-        std::printf("{\"event\":\"native_gnm_shader_command\",\"stage\":\"pixel\",\"dwords\":40,\"shader_address\":\"0x%llx\",\"gpu_executed\":false}\n", address);
+        std::printf("{\"event\":\"native_gnm_shader_command\",\"stage\":\"pixel\",\"dwords\":40,\"shader_address\":\"0x%" PRIx64 "\",\"gpu_executed\":false}\n", address);
         TraceNativeApi(update ? "sceGnmUpdatePsShader350" : "sceGnmSetPsShader350", address, caller);
     }
     return 0;
@@ -355,7 +365,7 @@ int KT_SYSV DrawIndex(std::uint32_t* output, std::uint32_t size, std::uint32_t c
     ObserveDraft(output, size);
     static std::atomic<unsigned> traced{};
     if (traced.fetch_add(1, std::memory_order_relaxed) < 4) {
-        std::printf("{\"event\":\"native_gnm_indexed_draw_command\",\"indices\":%u,\"address\":\"0x%llx\",\"type\":%u,\"dwords\":10,\"gpu_executed\":false}\n", count, address, type);
+        std::printf("{\"event\":\"native_gnm_indexed_draw_command\",\"indices\":%u,\"address\":\"0x%" PRIx64 "\",\"type\":%u,\"dwords\":10,\"gpu_executed\":false}\n", count, address, type);
         TraceNativeApi("sceGnmDrawIndex", count, __builtin_return_address(0));
     }
     return 0;

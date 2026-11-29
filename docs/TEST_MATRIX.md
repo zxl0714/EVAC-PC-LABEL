@@ -4,6 +4,18 @@
 
 项目新增游戏功能的分版本实测结果见 [ROM 功能兼容性矩阵](ROM_COMPATIBILITY.md)。
 
+## v0.11.0 双平台发版基线试核
+
+2026-11-30 按[发版测试基线](RELEASE_TEST_BASELINE.md)读取三个现有 v0.10.8 归档，统计其中的普通文件和符号链接。下表只记录包结构；v0.11.0 候选包的逐游戏和实机验收仍待执行。
+
+| 实际归档（SHA-256 前 12 位） | 外层版本目录 | 启动器 | 游戏目录／放置说明 | 携带 `user-data/config.ini` |
+| --- | --- | --- | --- | --- |
+| Windows 正式 ZIP · `486b1cdd5963` | 无 | `EVAC PC LABEL.exe` | 15／17 | 否 |
+| Linux 已发群包 · `8b91971edff2` | 有 | `evac-pc-label` | 0／0 | 是 |
+| Linux 本地重打包 · `132a980008d7` | 无 | `evac-pc-label` | 0／0 | 否 |
+
+群测玩家从 Linux 包启动 PS4《大往生》时，系统加载器找不到 `libavformat.so.60`。已核对群测归档：五款 PS4 游戏都指向同一程序，该程序启动时依赖系统的 FFmpeg 6；PS2《R-Type Final》也依赖其中三个库。玩家的发行版和已装库版本待确认。v0.11.0 候选包按基线在干净系统复验。
+
 ## v0.10.8 正式发布
 
 - GitHub Latest 指向标签 `v0.10.8`（`64c2e2d`），英中说明与定稿一致。[正式发布页](https://github.com/zxl0714/EVAC-PC-LABEL/releases/tag/v0.10.8)

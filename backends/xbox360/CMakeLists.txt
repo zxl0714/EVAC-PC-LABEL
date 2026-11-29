@@ -72,19 +72,4 @@ add_custom_command(TARGET cave_community_sync_tests POST_BUILD
 add_test(NAME community_sync COMMAND cave_community_sync_tests "${CMAKE_BINARY_DIR}/community-sync-fixture")
 set_tests_properties(community_sync PROPERTIES TIMEOUT 30)
 
-# Metadata is title-specific; the platform libraries do not embed a game ID.
-function(cave_game_metadata game)
-    set(CAVE_GAME_ID "${game}")
-    file(READ "${CMAKE_SOURCE_DIR}/games/${game}/inputs.json" CAVE_XEX_METADATA)
-    execute_process(COMMAND git --no-optional-locks rev-parse HEAD WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-        OUTPUT_VARIABLE CAVE_SOURCE_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-    execute_process(COMMAND git --no-optional-locks status --porcelain --untracked-files=normal --ignore-submodules=dirty
-        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE dirty OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-    set(CAVE_SOURCE_DIRTY "false")
-    if(dirty)
-        set(CAVE_SOURCE_DIRTY "true")
-    endif()
-    set(folder "${CMAKE_BINARY_DIR}/include/${game}")
-    configure_file("${CMAKE_SOURCE_DIR}/backends/xbox360/diagnostics/build_metadata.h.in" "${folder}/build_metadata.h" @ONLY)
-    set(CAVE_GAME_METADATA_DIR "${folder}" PARENT_SCOPE)
-endfunction()
+include("${CMAKE_SOURCE_DIR}/cmake/XboxGameMetadata.cmake")

@@ -1,7 +1,7 @@
 #include "content_view.h"
 #include "common/catalogue.h"
-#include "common/windows_drive.h"
-#include <windows.h>
+#include "content_io.h"
+#include "common/paths.h"
 #include <algorithm>
 #include <cstring>
 #include <cstdio>
@@ -13,25 +13,8 @@ namespace kt::content {
 namespace {
 namespace fs = std::filesystem;
 [[noreturn]] void Invalid(const char* message) { throw std::runtime_error(message); }
-bool CheckPath(const fs::path& path) {
-    std::vector<fs::path> ancestors;
-    for (auto current = path; !current.empty();) {
-        ancestors.push_back(current);
-        const auto parent = current.parent_path(); if (parent == current) { break; } current = parent;
-    }
-    std::reverse(ancestors.begin(), ancestors.end());
-    for (std::size_t i = 0; i < ancestors.size(); ++i) {
-        const auto attributes = GetFileAttributesW(ancestors[i].c_str());
-        if (attributes == INVALID_FILE_ATTRIBUTES) {
-            const auto error = GetLastError();
-            if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) { return false; }
-            Invalid("Cannot inspect content path");
-        }
-        if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) && !cave::IsWineDriveRoot(ancestors[i])) { Invalid("Reparse points are not supported in content paths"); }
-        if (i + 1 < ancestors.size() && !(attributes & FILE_ATTRIBUTE_DIRECTORY)) { throw NotDirectory("Content path parent is not a directory"); }
-    }
-    return true;
-}
+using host::CheckPath;
+using host::Open;
 fs::path Root(const fs::path& path) {
     if (path.empty() || !path.is_absolute() || !CheckPath(path) || !fs::is_directory(path)) { Invalid("Content root must be an existing absolute directory"); }
     return fs::canonical(path);
@@ -39,50 +22,25 @@ fs::path Root(const fs::path& path) {
 fs::path Relative(std::string_view input) {
     const auto reject = [](const char* message) { throw InvalidPath(message); };
     if (input.empty() || input.size() > 4096) { reject("Invalid virtual content path"); }
-    std::wstring wide(input.size(), L'\0');
-    const auto count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, input.data(), static_cast<int>(input.size()), wide.data(), static_cast<int>(wide.size()));
-    if (!count) { reject("Invalid UTF-8 content path"); } wide.resize(count);
+    fs::path result;
+    try {result = cave::FromUtf8(input);}
+    catch (const std::runtime_error&) {throw InvalidPath("Invalid UTF-8 content path");}
+    const auto wide = result.u16string();
     std::size_t start = 0;
     while (start < wide.size()) {
-        const auto slash = wide.find(L'/', start), end = slash == std::wstring::npos ? wide.size() : slash;
+        const auto slash = wide.find(u'/', start), end = slash == std::u16string::npos ? wide.size() : slash;
         const auto part = wide.substr(start, end - start);
-        if (part.empty() || part == L"." || part == L".." || part.size() > 255 || part.back() == L'.' || part.back() == L' ') { reject("Invalid content path component"); }
-        for (const auto c : part) { if (c < 32 || std::wstring_view(L"\\:*?\"<>|").find(c) != std::wstring_view::npos) { reject("Invalid content path character"); } }
-        auto stem = part.substr(0, part.find(L'.'));
-        for (auto& c : stem) { c = static_cast<wchar_t>(std::towupper(c)); }
-        if (stem == L"CON" || stem == L"PRN" || stem == L"AUX" || stem == L"NUL" || stem == L"CONIN$" || stem == L"CONOUT$" ||
-            (stem.size() == 4 && (stem.starts_with(L"COM") || stem.starts_with(L"LPT")) && stem[3] >= L'1' && stem[3] <= L'9')) { reject("Device names are not content files"); }
-        if (slash == std::wstring::npos) { break; }
+        if (part.empty() || part == u"." || part == u".." || part.size() > 255 || part.back() == u'.' || part.back() == u' ') { reject("Invalid content path component"); }
+        for (const auto c : part) { if (c < 32 || std::u16string_view(u"\\:*?\"<>|").find(c) != std::u16string_view::npos) { reject("Invalid content path character"); } }
+        auto stem = part.substr(0, part.find(u'.'));
+        for (auto& c : stem) { c = static_cast<char16_t>(std::towupper(c)); }
+        if (stem == u"CON" || stem == u"PRN" || stem == u"AUX" || stem == u"NUL" || stem == u"CONIN$" || stem == u"CONOUT$" ||
+            (stem.size() == 4 && (stem.starts_with(u"COM") || stem.starts_with(u"LPT")) && stem[3] >= u'1' && stem[3] <= u'9')) { reject("Device names are not content files"); }
+        if (slash == std::u16string::npos) { break; }
         start = slash + 1; if (start == wide.size()) { reject("Trailing content path separator"); }
     }
-    auto result = fs::path(wide);
     if (result.is_absolute() || result.has_root_name() || result.has_root_directory()) { reject("Absolute host content paths are not accepted"); }
     return result;
-}
-std::unique_ptr<ReadOnlyFile> Open(const fs::path& root, const fs::path& relative, bool allow_directory = false) {
-    const auto path = relative.empty() ? root : root / relative;
-    if (!CheckPath(path)) { return {}; }
-    const auto handle = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-    if (handle == INVALID_HANDLE_VALUE) { Invalid("Cannot open existing content file read-only"); }
-    struct Guard { HANDLE value; ~Guard() { if (value != INVALID_HANDLE_VALUE) { CloseHandle(value); } } } guard{handle};
-    BY_HANDLE_FILE_INFORMATION info{}; FILE_BASIC_INFO basic{}; FILE_STANDARD_INFO standard{};
-    if (!GetFileInformationByHandle(handle, &info) || !GetFileInformationByHandleEx(handle, FileBasicInfo, &basic, sizeof(basic)) ||
-        !GetFileInformationByHandleEx(handle, FileStandardInfo, &standard, sizeof(standard)) ||
-        standard.EndOfFile.QuadPart < 0 || standard.AllocationSize.QuadPart < 0 ||
-        (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || (!allow_directory && standard.Directory)) { Invalid("Invalid content file handle"); }
-    const auto needed = GetFinalPathNameByHandleW(handle, nullptr, 0, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
-    if (!needed || needed > 32768) { Invalid("Cannot resolve content file handle"); }
-    std::wstring final(needed, L'\0');
-    const auto length = GetFinalPathNameByHandleW(handle, final.data(), needed, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
-    if (!length || length >= needed) { Invalid("Cannot resolve content file handle"); } final.resize(length);
-    if (final.starts_with(L"\\\\?\\UNC\\")) { final = L"\\\\" + final.substr(8); }
-    else if (final.starts_with(L"\\\\?\\")) { final.erase(0, 4); }
-    if (_wcsicmp(final.c_str(), path.lexically_normal().c_str()) != 0) { Invalid("Content file resolved outside its selected path"); }
-    const NodeInfo node{standard.Directory != FALSE, info.dwVolumeSerialNumber, info.nFileIndexLow, info.nNumberOfLinks,
-        standard.Directory ? 0 : static_cast<std::uint64_t>(standard.EndOfFile.QuadPart), static_cast<std::uint64_t>(standard.AllocationSize.QuadPart),
-        static_cast<std::uint64_t>(basic.LastAccessTime.QuadPart), static_cast<std::uint64_t>(basic.LastWriteTime.QuadPart),
-        static_cast<std::uint64_t>(basic.ChangeTime.QuadPart), static_cast<std::uint64_t>(basic.CreationTime.QuadPart)};
-    auto file = std::make_unique<ReadOnlyFile>(handle, node); guard.value = INVALID_HANDLE_VALUE; return file;
 }
 Sfo ReadSfo(const fs::path& root) {
     auto file = Open(root, fs::path(L"sce_sys") / L"param.sfo");
@@ -95,7 +53,6 @@ std::string Required(const Sfo& sfo, std::string_view key) {
     const auto value = sfo.Text(key); if (!value) { Invalid("Missing or wrongly typed content metadata"); } return *value;
 }
 }
-ReadOnlyFile::~ReadOnlyFile() { CloseHandle(handle_); }
 std::size_t ReadOnlyFile::ReadAt(std::uint64_t offset, std::span<std::byte> output) {
     std::unique_lock lock(mutex_);
     if (info_.directory) { Invalid("Cannot read content directory as a file"); }
@@ -103,16 +60,7 @@ std::size_t ReadOnlyFile::ReadAt(std::uint64_t offset, std::span<std::byte> outp
     const auto wanted = static_cast<std::size_t>((std::min)(info_.size - offset, static_cast<std::uint64_t>(output.size())));
     const auto original = offset < original_size_ ?
         static_cast<std::size_t>((std::min)(original_size_ - offset, static_cast<std::uint64_t>(wanted))) : 0;
-    if (original) {
-        LARGE_INTEGER position{}; position.QuadPart = static_cast<LONGLONG>(offset);
-        if (!SetFilePointerEx(handle_, position, nullptr, FILE_BEGIN)) { Invalid("Content seek failed"); }
-    }
-    std::size_t total = 0;
-    while (total < original) {
-        const auto chunk = static_cast<DWORD>((std::min)(original - total, std::size_t{1} << 30)); DWORD received{};
-        if (!ReadFile(handle_, output.data() + total, chunk, &received, nullptr)) { Invalid("Content read failed"); }
-        total += received; if (received != chunk) { break; }
-    }
+    std::size_t total = ReadPhysical(offset, output.first(original));
     if (total == original && total < wanted && archive_tail_)
         total += archive_tail_->ReadAt(offset + total - original_size_, output.subspan(total, wanted - total));
     struct Applied { std::uint64_t offset,bytes; };

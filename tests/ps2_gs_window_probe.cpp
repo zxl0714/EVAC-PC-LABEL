@@ -9,16 +9,26 @@
 #include <iostream>
 #include <thread>
 #include <vector>
+#ifdef _WIN32
 #include <Windows.h>
+#else
+#include <SDL3/SDL.h>
+#endif
 
 namespace {
 struct HostWindow {
+#ifdef _WIN32
     HWND window{};
     HANDLE closeEvent{};
     ~HostWindow() {
         if(window)DestroyWindow(window);
         if(closeEvent)CloseHandle(closeEvent);
     }
+#else
+    SDL_Window* window{};
+    void* closeEvent{};
+    ~HostWindow() { if(window) {SDL_DestroyWindow(window); SDL_QuitSubSystem(SDL_INIT_VIDEO);} }
+#endif
 };
 }
 
@@ -32,10 +42,19 @@ int main(int argc,char** argv) {
         const std::string reflexTest=argc>=5?argv[4]:argc>=4?argv[3]:"";
         HostWindow host;
         if(reflexTest=="hosted") {
+#ifdef _WIN32
             host.window=CreateWindowExW(0,L"STATIC",L"PS2 host",WS_OVERLAPPEDWINDOW,0,0,640,480,
                                         nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
             host.closeEvent=CreateEventW(nullptr,TRUE,FALSE,nullptr);
-            if(!host.window || !host.closeEvent)throw std::runtime_error("Cannot create probe host window");
+#else
+            if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) throw std::runtime_error(SDL_GetError());
+            host.window=SDL_CreateWindow("PS2 host",640,480,SDL_WINDOW_VULKAN|SDL_WINDOW_RESIZABLE);
+#endif
+            if(!host.window
+#ifdef _WIN32
+               || !host.closeEvent
+#endif
+            )throw std::runtime_error("Cannot create probe host window");
         }
         cave::ps2::GsDisplay display(640,480,L"EVAC PC LABEL | PS2 graphics",vsync,reflexTest!="off",reflexTest=="amd",
                                     host.window,host.closeEvent,{},{});

@@ -2,8 +2,13 @@
 #include "round_delivery.h"
 #include "replay.h"
 #include "../storage/save_store.h"
+#ifdef _WIN32
 #include <windows.h>
 #include <winhttp.h>
+#else
+#include "curl_response.h"
+#endif
+#include "../diagnostics/timing_trace.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -41,6 +46,7 @@ void Metadata(const Json& body) {
         if (item.value().is_string()) { Require(item.value().get_ref<const std::string&>().size() <= 4096, "Community metadata field too large"); }
     }
 }
+#ifdef _WIN32
 std::wstring Header(HINTERNET request, DWORD id, const wchar_t* name = WINHTTP_HEADER_NAME_BY_INDEX) {
     DWORD bytes{};
     if (WinHttpQueryHeaders(request, id, name, nullptr, &bytes, WINHTTP_NO_HEADER_INDEX)) { return {}; }
@@ -53,6 +59,7 @@ std::wstring Header(HINTERNET request, DWORD id, const wchar_t* name = WINHTTP_H
     std::transform(result.begin(), result.end(), result.begin(), [](wchar_t c) { return c >= L'A' && c <= L'Z' ? c + (L'a' - L'A') : c; });
     return result;
 }
+#endif
 std::uint32_t Unsigned(const Json& value, bool nonzero = false) {
     Require(value.is_number_integer(), "Invalid community integer");
     const auto number = value.get<std::int64_t>();
@@ -72,21 +79,34 @@ void Receipt(std::string_view path, const Json& request, const Reply& reply,std:
                 reply.body.at("format").get<std::string>() == ProtocolFor(game).replay_format && Unsigned(reply.body.at("size"), true) == Unbase64(request.at("payload_base64").get<std::string>(), kReplayLimit).size(), "Replay receipt mismatch");
     }
 }
+#ifdef _WIN32
 struct Internet {
     HINTERNET value{};
     ~Internet() { if (value) { WinHttpCloseHandle(value); } }
 };
+#endif
 class Http {
     const Endpoint endpoint_;
+#ifndef _WIN32
+    const std::string url_;
+#endif
     const TitleProtocol& title_;
     std::atomic<bool>& stopping_;
+#ifdef _WIN32
     std::mutex active_gate_;
     HINTERNET active_{};
+#endif
 public:
-    Http(const Config& config, std::atomic<bool>& stopping) : endpoint_(ParseEndpoint(config.endpoint,config.game)), title_(ProtocolFor(config.game)), stopping_(stopping) {}
+    Http(const Config& config, std::atomic<bool>& stopping) : endpoint_(ParseEndpoint(config.endpoint,config.game)),
+#ifndef _WIN32
+        url_(config.endpoint.ends_with('/') ? config.endpoint.substr(0, config.endpoint.size()-1) : config.endpoint),
+#endif
+        title_(ProtocolFor(config.game)), stopping_(stopping) {}
     void Cancel() {
+#ifdef _WIN32
         std::lock_guard lock(active_gate_);
         if (active_) { WinHttpCloseHandle(active_); active_ = nullptr; }
+#endif
     }
     Reply Perform(std::string_view path, const Json& body, bool binary = false) {
         Reply reply;
@@ -94,6 +114,7 @@ public:
             Require(Path(path), "Invalid community request path");
             const auto encoded = body.is_null() ? std::string{} : body.dump();
             Require(encoded.size() <= kBodyLimit, "Community request body too large");
+#ifdef _WIN32
             Internet session{WinHttpOpen(L"EVAC-PC-LABEL", endpoint_.secure ? WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY : WINHTTP_ACCESS_TYPE_NO_PROXY,
                                          WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)};
             if (!session.value) { return Failed(Error::Network, GetLastError()); }
@@ -129,16 +150,30 @@ public:
             reply.status = status;
             const auto content_type = Header(request, WINHTTP_QUERY_CONTENT_TYPE);
             const auto encoding = Header(request, WINHTTP_QUERY_CONTENT_ENCODING);
+#else
+            auto response = GetCurlResponse(url_ + std::string(path), body.is_null() ? nullptr : &encoded, binary, endpoint_.secure, stopping_);
+            if (stopping_) return Failed(Error::Cancelled);
+            if (response.invalid) return Failed(Error::Protocol);
+            if (response.error != CURLE_OK) return Failed(Error::Network, static_cast<unsigned>(response.error));
+            const auto status = reply.status = response.status;
+            const auto& content_type = response.headers["content-type"];
+            const auto& encoding = response.headers["content-encoding"];
+#endif
             Require(encoding.empty() || encoding == L"identity", "Unexpected HTTP content encoding");
             const bool raw = binary && status == 200;
             Require(raw ? content_type == L"application/octet-stream" : content_type == L"application/json" || content_type == L"application/json; charset=utf-8", "Unexpected community response type");
             const auto limit = raw ? kReplayLimit : kJsonReplyLimit;
+#ifdef _WIN32
             const auto length = Header(request, WINHTTP_QUERY_CONTENT_LENGTH);
+#else
+            const auto& length = response.headers["content-length"];
+#endif
             std::optional<std::uint64_t> expected;
             if (!length.empty()) {
                 Require(std::all_of(length.begin(), length.end(), [](wchar_t c) { return c >= L'0' && c <= L'9'; }), "Invalid HTTP response length");
                 expected = Decimal(std::string(length.begin(), length.end()), limit);
             }
+#ifdef _WIN32
             std::array<std::byte, 65536> buffer{};
             for (;;) {
                 DWORD received{};
@@ -147,10 +182,18 @@ public:
                 Require(received <= limit - reply.bytes.size(), "Community response body exceeds limit");
                 reply.bytes.insert(reply.bytes.end(), buffer.begin(), buffer.begin() + received);
             }
+#else
+            reply.bytes = std::move(response.bytes);
+#endif
             Require(!expected || *expected == reply.bytes.size(), "Truncated community HTTP response");
             if (raw) {
+#ifdef _WIN32
                 const auto digest = Header(request, WINHTTP_QUERY_CUSTOM, L"X-Replay-SHA256");
                 const auto format = Header(request, WINHTTP_QUERY_CUSTOM, L"X-Replay-Format");
+#else
+                const auto& digest = response.headers["x-replay-sha256"];
+                const auto& format = response.headers["x-replay-format"];
+#endif
                 const auto actual_digest = Sha256(reply.bytes);
                 Require(!reply.bytes.empty() && digest == std::wstring(actual_digest.begin(), actual_digest.end()), "Community replay digest mismatch");
                 Require(format == std::wstring(title_.replay_format.begin(),title_.replay_format.end()), "Community replay format mismatch");
@@ -343,7 +386,7 @@ struct Client::Impl {
             {"payload_bytes",job.upload.size()},{"reason",reason},{"header",header},
             {"expected_board",job.replay_expected ? Json(job.replay_expected->board) : Json(nullptr)},
             {"expected_score",job.replay_expected ? Json(job.replay_expected->score) : Json(nullptr)},
-            {"host_thread_id",GetCurrentThreadId()},{"native_playback_validated",false}};
+            {"host_thread_id",kt::diagnostics::HostThreadId()},{"native_playback_validated",false}};
         std::puts(diagnostic.dump().c_str());
         return valid;
     }
@@ -370,7 +413,7 @@ struct Client::Impl {
             {"payload_bytes",payload_bytes},{"reason",reason},{"header",header},
             {"expected_board",job.replay_expected ? Json(job.replay_expected->board) : Json(nullptr)},
             {"expected_score",job.replay_expected ? Json(job.replay_expected->score) : Json(nullptr)},
-            {"host_thread_id",GetCurrentThreadId()},{"native_playback_validated",false}};
+            {"host_thread_id",kt::diagnostics::HostThreadId()},{"native_playback_validated",false}};
         std::puts(diagnostic.dump().c_str());
     }
     void Run() noexcept {
@@ -417,8 +460,8 @@ struct Client::Impl {
                                 reply.body.at("format").get<std::string>()==kReplayFormat,"Invalid round proof receipt");
                         }
                     } catch (...) { reply=Failed(Error::Protocol); }
-                    std::printf("{\"event\":\"native_community_round_replay_proof\",\"board\":%u,\"error\":%u,\"host_thread_id\":%lu}\n",
-                                job->proof_board,static_cast<unsigned>(reply.error),GetCurrentThreadId());
+                    std::printf("{\"event\":\"native_community_round_replay_proof\",\"board\":%u,\"error\":%u,\"host_thread_id\":%u}\n",
+                                job->proof_board,static_cast<unsigned>(reply.error),kt::diagnostics::HostThreadId());
                     job->result.set_value(std::move(reply));
                 } else if (job) {
                     Reply reply;

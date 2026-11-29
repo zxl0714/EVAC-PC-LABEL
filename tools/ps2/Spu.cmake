@@ -17,7 +17,11 @@ add_library(ps2_spu STATIC
 target_include_directories(ps2_spu PUBLIC "${COLLECTION_ROOT}/backends/ps2"
   PRIVATE "${PS2_SPU_SOURCE}/include")
 target_compile_definitions(ps2_spu PRIVATE LOGGING_ENABLED=0)
-target_compile_options(ps2_spu PRIVATE /clang:-fno-strict-aliasing)
+if(MSVC)
+  target_compile_options(ps2_spu PRIVATE /clang:-fno-strict-aliasing)
+else()
+  target_compile_options(ps2_spu PRIVATE -fno-strict-aliasing)
+endif()
 add_executable(ps2_spu_contract "${COLLECTION_ROOT}/tests/ps2_spu_test.cpp")
 target_link_libraries(ps2_spu_contract PRIVATE ps2_spu)
 add_test(NAME ps2_spu_contract COMMAND ps2_spu_contract)

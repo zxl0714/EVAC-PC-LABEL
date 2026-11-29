@@ -3,7 +3,11 @@
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#ifdef _WIN32
 #include <Windows.h>
+#else
+#include <dlfcn.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -96,8 +100,12 @@ inline bool PadSourceActive(std::string_view source,const PadSnapshot& state,boo
 class InputDevices {
 public:
     explicit InputDevices(const fs::path& root) {
+#ifdef _WIN32
         module_=LoadLibraryExW(DataChild(root,"runtime/ps2/SDL3.dll").c_str(),nullptr,
                               LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+#else
+        module_=dlopen(DataChild(root,"runtime/ps2/libSDL3.so.0").c_str(),RTLD_LOCAL|RTLD_NOW);
+#endif
         if(!module_)throw std::runtime_error("Cannot load SDL3 for controller settings");
         try {
 #define EVAC_LOAD_SDL(name) name=Load<decltype(name)>("SDL_" #name)
@@ -112,12 +120,12 @@ public:
             SetMainReady();
             SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS,"1");
             if(!InitSubSystem(SDL_INIT_GAMEPAD))throw std::runtime_error("Cannot initialize SDL3 controller settings");
-        }catch(...) {FreeLibrary(module_);throw;}
+        }catch(...) {CloseModule();throw;}
     }
     ~InputDevices() {
         if(joystick_)CloseJoystick(joystick_);
         QuitSubSystem(SDL_INIT_GAMEPAD);
-        FreeLibrary(module_);
+        CloseModule();
     }
     InputDevices(const InputDevices&)=delete;
     InputDevices& operator=(const InputDevices&)=delete;
@@ -163,11 +171,21 @@ public:
     }
 private:
     template<class Fn> Fn Load(const char* name) {
+#ifdef _WIN32
         const auto address=GetProcAddress(module_,name);
+#else
+        const auto address=dlsym(module_,name);
+#endif
         if(!address)throw std::runtime_error(std::string("SDL3 controller API is unavailable: ")+name);
         return reinterpret_cast<Fn>(address);
     }
+#ifdef _WIN32
     HMODULE module_{};
+    void CloseModule() { FreeLibrary(module_); }
+#else
+    void* module_{};
+    void CloseModule() { dlclose(module_); }
+#endif
     SDL_Joystick* joystick_{};
 #define EVAC_SDL_MEMBER(name) decltype(&SDL_##name) name{}
     EVAC_SDL_MEMBER(InitSubSystem);EVAC_SDL_MEMBER(QuitSubSystem);EVAC_SDL_MEMBER(SetMainReady);

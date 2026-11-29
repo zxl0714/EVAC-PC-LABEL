@@ -2,9 +2,17 @@
 #include "native_memory.h"
 #include "native_diagnostics.h"
 #include "native_user.h"
+#include "memory/host_read.h"
+#include "storage/save_io.h"
+#ifdef _WIN32
 #include "common/windows_drive.h"
-
 #include <windows.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+#include <thread>
+#include <chrono>
 
 #include <atomic>
 #include <cstdio>
@@ -79,15 +87,15 @@ int SaveError(kt::save::Error error) {
     default: return kInternal;
     }
 }
-template<typename Function> __declspec(noinline) int StorageApi(Function&& function) noexcept {
+template<typename Function> [[gnu::noinline]] int StorageApi(Function&& function) noexcept {
     try { return function(); }
-    catch (const kt::save::Failure& error) { std::fprintf(stderr, "Native save operation: %s (win32=%u)\n", error.what(), static_cast<unsigned>(error.native_error)); return SaveError(error.error); }
+    catch (const kt::save::Failure& error) { std::fprintf(stderr, "Native save operation: %s (host_error=%u)\n", error.what(), static_cast<unsigned>(error.native_error)); return SaveError(error.error); }
     catch (const std::bad_alloc&) { return static_cast<int>(0x809f0002u); }
     catch (const std::exception& error) { std::fprintf(stderr, "Native save operation: %s\n", error.what()); return kInternal; }
     catch (...) { return kInternal; }
 }
 bool ReadGuest(const void* input, void* output, std::size_t size) {
-    SIZE_T read{}; return input && ReadProcessMemory(GetCurrentProcess(), input, output, size, &read) && read == size;
+    return input && kt::memory::ReadHostBytes(input, output, size) == size;
 }
 bool Writable(void* output, std::size_t bytes) {
     return NativeMemoryWritable(output, bytes);
@@ -135,7 +143,11 @@ bool DirectoryToken(const DirectoryName& name, std::string& token) {
 bool Under(const std::filesystem::path& path, const std::filesystem::path& parent) {
     auto part = path.begin();
     for (const auto& expected : parent) {
+#ifdef _WIN32
         if (part == path.end() || CompareStringOrdinal(part->c_str(), -1, expected.c_str(), -1, TRUE) != CSTR_EQUAL) { return false; }
+#else
+        if (part == path.end() || *part != expected) return false;
+#endif
         ++part;
     }
     return true;
@@ -149,9 +161,13 @@ std::filesystem::path CheckedRoot(const std::filesystem::path& directory) {
     if (root == root.root_path() || Under(workspace, root)) {
         throw std::runtime_error("The native user directory must be separate from the workspace root and original game data");
     }
+#ifdef _WIN32
     wchar_t executable[32768]{};
     const auto count = GetModuleFileNameW(nullptr, executable, static_cast<DWORD>(std::size(executable)));
     if (!count || count == std::size(executable)) { throw std::runtime_error("Cannot resolve the native executable location"); }
+#else
+    const auto executable = fs::read_symlink("/proc/self/exe");
+#endif
     // Archived probes run from reports/<run>/binary, not necessarily the project
     // working directory. Protect game-data beside ANY executable/cwd ancestor.
     for (auto ancestor : {workspace, fs::path(executable).parent_path()}) {
@@ -172,11 +188,15 @@ std::filesystem::path CheckedRoot(const std::filesystem::path& directory) {
     // This service creates only its own save/profile hierarchy, never game files.
     auto cursor = directory.lexically_normal();
     while (!cursor.empty()) {
+#ifdef _WIN32
         const auto attributes = GetFileAttributesW(cursor.c_str());
         if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
             !cave::IsWineDriveRoot(cursor)) {
             throw std::runtime_error("Reparse points are not supported in the native user directory");
         }
+#else
+        if (fs::is_symlink(fs::symlink_status(cursor))) throw std::runtime_error("Links are not supported in the native user directory");
+#endif
         const auto parent = cursor.parent_path();
         if (parent == cursor) { break; }
         cursor = parent;
@@ -185,6 +205,7 @@ std::filesystem::path CheckedRoot(const std::filesystem::path& directory) {
 }
 
 void CheckWritable(const std::filesystem::path& directory) {
+#ifdef _WIN32
     static std::atomic<unsigned> serial{};
     const auto probe = directory / (L".write-check-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++serial));
     const auto file = CreateFileW(probe.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
@@ -194,10 +215,20 @@ void CheckWritable(const std::filesystem::path& directory) {
     DWORD written{};
     const bool success = WriteFile(file, marker, sizeof(marker), &written, nullptr) && written == sizeof(marker) && FlushFileBuffers(file);
     CloseHandle(file); // deletes only this newly created scratch file
+#else
+    auto pattern = (directory / ".write-check-XXXXXX").string();
+    kt::save::io::Handle file(mkostemp(pattern.data(), O_CLOEXEC));
+    if (file.value < 0) throw std::runtime_error("Native save directory is not writable");
+    kt::save::io::RemoveEntry(pattern, false);
+    constexpr char marker[] = "Ketsui native storage check";
+    const auto bytes = std::as_bytes(std::span(marker));
+    const bool success = kt::save::io::Write(file.value, bytes) == bytes.size();
+    kt::save::io::Flush(file.value);
+#endif
     if (!success) { throw std::runtime_error("Native save directory failed its write/flush check"); }
 }
 
-__declspec(noinline) int InitializeHost(void* reserved, const void* caller) {
+[[gnu::noinline]] int InitializeHost(void* reserved, const void* caller) {
     std::lock_guard lock(gate);
     if (reserved) { return kParameter; }
     if (!NativeUserInitialized()) { return kUserNotInitialized; }
@@ -207,7 +238,7 @@ __declspec(noinline) int InitializeHost(void* reserved, const void* caller) {
         const auto checked = CheckedRoot(profile_root);
         const auto saves = checked / "profiles" / "1000" / storage_title / "savedata";
         (void)CheckedRoot(saves);
-        std::filesystem::create_directories(saves);
+        kt::save::Store::CreateRoot(saves);
         // Recheck after creation, including any newly materialized components.
         (void)CheckedRoot(saves);
         CheckWritable(saves);
@@ -217,7 +248,7 @@ __declspec(noinline) int InitializeHost(void* reserved, const void* caller) {
         std::printf("{\"event\":\"native_storage_initialized\",\"profile\":\"1000\",\"title\":\"%s\",\"mounts\":0}\n",storage_title.c_str());
         return 0;
     } catch (const kt::save::Failure& error) {
-        std::fprintf(stderr, "Native storage initialization failed: %s (Win32=%lu)\n", error.what(),
+        std::fprintf(stderr, "Native storage initialization failed: %s (host_error=%lu)\n", error.what(),
                      static_cast<unsigned long>(error.native_error));
         return kInternal;
     } catch (const std::exception& error) {
@@ -237,7 +268,7 @@ int KT_SYSV Terminate() {
 }
 
 // Keep Windows exceptions and filesystem objects out of the SysV boundary.
-__declspec(noinline) int MountHost(const MountRequest* request, MountResult* result, const void* caller) noexcept {
+[[gnu::noinline]] int MountHost(const MountRequest* request, MountResult* result, const void* caller) noexcept {
     std::string name; unsigned mode{};
     const auto status = StorageApi([&] {
         std::lock_guard lock(gate);
@@ -269,7 +300,7 @@ __declspec(noinline) int MountHost(const MountRequest* request, MountResult* res
 int KT_SYSV Mount2(const MountRequest* request, MountResult* result) {
     return MountHost(request, result, __builtin_return_address(0));
 }
-__declspec(noinline) int SearchHost(const SearchCondition* condition, SearchResult* output) noexcept {
+[[gnu::noinline]] int SearchHost(const SearchCondition* condition, SearchResult* output) noexcept {
     return StorageApi([&] {
         std::lock_guard lock(gate); if (!initialized) { return kNotInitialized; }
         SearchCondition request{}; SearchResult result{};
@@ -307,7 +338,7 @@ __declspec(noinline) int SearchHost(const SearchCondition* condition, SearchResu
     });
 }
 int KT_SYSV DirectorySearch(const SearchCondition* condition, SearchResult* result) { return SearchHost(condition, result); }
-__declspec(noinline) int UnmountHost(const MountPoint* point) noexcept {
+[[gnu::noinline]] int UnmountHost(const MountPoint* point) noexcept {
     return StorageApi([&] {
         std::lock_guard lock(gate); if (!initialized) { return kNotInitialized; }
         if (!point) { return kParameter; } const auto mount = Mounted(point); if (!mount) { return kNotMounted; }
@@ -317,7 +348,7 @@ __declspec(noinline) int UnmountHost(const MountPoint* point) noexcept {
     });
 }
 int KT_SYSV Unmount(const MountPoint* point) { return UnmountHost(point); }
-__declspec(noinline) int SetParamHost(const MountPoint* point, unsigned type, const void* data, std::size_t size) noexcept {
+[[gnu::noinline]] int SetParamHost(const MountPoint* point, unsigned type, const void* data, std::size_t size) noexcept {
     return StorageApi([&] {
         std::lock_guard lock(gate); if (!initialized) { return kNotInitialized; }
         if (!point || !data || type > 4) { return kParameter; } const auto mount = Mounted(point); if (!mount) { return kNotMounted; }
@@ -337,7 +368,7 @@ __declspec(noinline) int SetParamHost(const MountPoint* point, unsigned type, co
     });
 }
 int KT_SYSV SetParam(const MountPoint* point, unsigned type, const void* data, std::size_t size) { return SetParamHost(point, type, data, size); }
-__declspec(noinline) int SaveIconHost(const MountPoint* point, const Icon* input) noexcept {
+[[gnu::noinline]] int SaveIconHost(const MountPoint* point, const Icon* input) noexcept {
     return StorageApi([&] {
         std::lock_guard lock(gate); if (!initialized) { return kNotInitialized; }
         Icon request{}; if (!point || !ReadGuest(input, &request, sizeof(request)) || !request.buffer) { return kParameter; }
@@ -349,7 +380,7 @@ __declspec(noinline) int SaveIconHost(const MountPoint* point, const Icon* input
     });
 }
 int KT_SYSV SaveIcon(const MountPoint* point, const Icon* input) { return SaveIconHost(point, input); }
-__declspec(noinline) int DeleteHost(const DeletePrefix* input, const void* caller) noexcept {
+[[gnu::noinline]] int DeleteHost(const DeletePrefix* input, const void* caller) noexcept {
     return StorageApi([&] {
         std::lock_guard lock(gate); if (!initialized) { return kNotInitialized; }
         DeletePrefix request{}; DirectoryName directory{}; std::string name;
@@ -522,7 +553,9 @@ bool SaveStoreSelfTest(const std::filesystem::path& directory) {
     auto folder = store.Open(mount, "", {.read = true, .directory = true});
     check("directory_stat_is_real_and_data_read_is_rejected", folder->Info().directory && rejects(E::Directory, [&] { (void)folder->ReadAt(0, readback); })); folder.reset();
     const auto alias = directory / "authored-external-alias.bin";
-    check("hardlink_test_uses_only_authored_temporary_payload", CreateHardLinkW(alias.c_str(), (root / ".kt-transactions" / "slota" / "work" / "data.bin").c_str(), nullptr) != FALSE);
+    std::error_code link_error;
+    fs::create_hard_link(root / ".kt-transactions" / "slota" / "work" / "data.bin", alias, link_error);
+    check("hardlink_test_uses_only_authored_temporary_payload", !link_error);
     check("existing_writable_descriptor_rejects_new_hardlink", rejects(E::Permission, [&] { (void)file->WriteAt(0, payload, end); }) &&
         fs::file_size(alias) == payload.size() * 2);
     check("hardlink_truncate_and_create_preserve_external_alias", rejects(E::Permission, [&] {
@@ -622,41 +655,42 @@ bool SaveCrashFixture(const std::filesystem::path& directory, std::string_view p
     const auto marker_path = directory / ".kt-authored-crash-fixture";
     if (phase == "seed") {
         if (!fs::is_directory(directory) || !fs::is_empty(directory)) { throw std::runtime_error("Save crash fixture requires a fresh empty directory"); }
-        const auto handle = CreateFileW(marker_path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-        DWORD written{};
-        if (handle == INVALID_HANDLE_VALUE) { throw std::runtime_error("Cannot mark authored save fixture"); }
-        const bool written_ok = WriteFile(handle, marker, sizeof(marker), &written, nullptr) && written == sizeof(marker) && FlushFileBuffers(handle);
-        CloseHandle(handle);
-        if (!written_ok) { throw std::runtime_error("Cannot persist authored save fixture marker"); }
+        auto handle = kt::save::io::OpenFile(marker_path, {.write=true, .create=true, .exclusive=true});
+        const auto bytes = std::as_bytes(std::span(marker));
+        if (kt::save::io::Write(handle.value, bytes) != bytes.size()) throw std::runtime_error("Cannot persist authored save fixture marker");
+        kt::save::io::Flush(handle.value);
     } else {
-        const auto handle = CreateFileW(marker_path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                                        FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-        std::array<char, sizeof(marker) + 1> actual{}; DWORD received{};
-        if (handle == INVALID_HANDLE_VALUE) { throw std::runtime_error("Save crash fixture marker is absent"); }
-        BY_HANDLE_FILE_INFORMATION marker_info{};
-        const bool marked = GetFileInformationByHandle(handle, &marker_info) && marker_info.nNumberOfLinks == 1 &&
-            !(marker_info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) &&
-            ReadFile(handle, actual.data(), static_cast<DWORD>(actual.size()), &received, nullptr) &&
-            received == sizeof(marker) && std::memcmp(actual.data(), marker, sizeof(marker)) == 0;
-        CloseHandle(handle);
+        auto handle = kt::save::io::OpenFile(marker_path, {.read=true});
+        const auto info = kt::save::io::Node(handle.value);
+        std::array<char, sizeof(marker) + 1> actual{};
+        const bool marked = !info.directory && info.links == 1 &&
+            kt::save::io::Read(handle.value, std::as_writable_bytes(std::span(actual))) == sizeof(marker) &&
+            std::memcmp(actual.data(), marker, sizeof(marker)) == 0;
         if (!marked) { throw std::runtime_error("Save crash fixture marker does not match"); }
     }
     const auto root = directory / "profiles" / "1000" / "CUSA09062" / "savedata";
     kt::save::Store::CreateRoot(root);
-    struct FixtureHandle { HANDLE value = INVALID_HANDLE_VALUE; ~FixtureHandle() { Reset(); } void Reset() { if (value != INVALID_HANDLE_VALUE) { CloseHandle(value); value = INVALID_HANDLE_VALUE; } } } held;
+    kt::save::io::Handle held;
+#ifndef _WIN32
+    // POSIX open descriptors do not deny renames or deletion.
+    if (phase == "prepare_retry" || phase == "publication_retry" || phase == "cleanup_pending")
+        throw std::runtime_error("This fixture requires Windows file sharing semantics");
+#endif
     const auto checkpoint = [&](std::string_view point) {
         if (phase == "flush_error" && point == "file_flush") { throw kt::save::Failure(kt::save::Error::Io, "Authored file flush failure"); }
         if (phase == "prepare_flush_error" && point == "commit_file_flush") { throw kt::save::Failure(kt::save::Error::Io, "Authored prepared-tree flush failure"); }
+#ifdef _WIN32
         if (phase == "cleanup_pending" && point == "published") {
             held.value = CreateFileW((root / ".kt-transactions" / "fixture" / "previous" / "data.bin").c_str(),
                 GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
             if (held.value == INVALID_HANDLE_VALUE) { throw std::runtime_error("Cannot hold authored retired payload"); }
             return;
         }
+#endif
         if (point != target_phase) { return; }
         std::printf("{\"event\":\"save_crash_fixture_checkpoint\",\"point\":\"%.*s\"}\n", static_cast<int>(phase.size()), phase.data());
         std::fflush(stdout);
-        for (;;) { Sleep(INFINITE); } // only this explicit, authored fixture can park here
+        for (;;) { std::this_thread::sleep_for(std::chrono::hours(24)); } // only this explicit, authored fixture can park here
     };
     kt::save::Store store(root, checkpoint); bool created{};
     if (phase == "inspect" || phase == "inspect_fresh" || recover_only) {
@@ -702,6 +736,7 @@ bool SaveCrashFixture(const std::filesystem::path& directory, std::string_view p
         std::printf("{\"event\":\"save_crash_fixture_prepare_flush_error\",\"commit_blocked\":%s}\n", blocked ? "true" : "false");
         return blocked;
     }
+#ifdef _WIN32
     if (phase == "prepare_retry" || phase == "publication_retry") {
         const auto blocked = phase == "prepare_retry" ? root / ".kt-transactions" / "fixture" / "state.bin" : root / "Fixture";
         held.value = CreateFileW(blocked.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
@@ -723,6 +758,7 @@ bool SaveCrashFixture(const std::filesystem::path& directory, std::string_view p
         std::printf("{\"event\":\"save_crash_fixture_retry\",\"initially_blocked\":true,\"mutation_blocked\":true,\"retry_committed\":true,\"failure_kind\":%u,\"failure_win32\":%lu}\n", failure_kind, failure_win32);
         return true;
     }
+#endif
     store.Unmount(mount);
     if (phase == "cleanup_pending") {
         const bool pending = fs::is_directory(root / ".kt-transactions" / "fixture" / "previous");

@@ -1,7 +1,7 @@
 #include "native_cxx.h"
 #include "native_diagnostics.h"
 
-#include <windows.h>
+#include <chrono>
 #include <atomic>
 #include <condition_variable>
 #include <cstdio>
@@ -15,7 +15,7 @@
 namespace {
 struct Guard {
     std::condition_variable changed;
-    DWORD owner{};
+    std::thread::id owner{};
     unsigned waiters{};
 };
 struct Registry {
@@ -47,11 +47,11 @@ int KT_SYSV Acquire(std::uint64_t* address) {
             iterator = registry.guards.try_emplace(address).first;
         }
         auto& guard = iterator->second;
-        const auto thread = GetCurrentThreadId();
-        while (guard.owner) {
+        const auto thread = std::this_thread::get_id();
+        while (guard.owner != std::thread::id{}) {
             if (guard.owner == thread) { UnsupportedApi("recursive_cxa_guard_initialization", reinterpret_cast<std::uintptr_t>(address), caller); }
             ++guard.waiters;
-            guard.changed.wait(lock, [&] { return !guard.owner; });
+            guard.changed.wait(lock, [&] { return guard.owner == std::thread::id{}; });
             --guard.waiters;
             if (Initialized(address)) { return 0; }
         }
@@ -72,14 +72,14 @@ void Finish(std::uint64_t* address, bool completed, const void* caller) {
         auto& registry = Guards();
         std::lock_guard lock(registry.mutex);
         const auto iterator = registry.guards.find(address);
-        if (iterator == registry.guards.end() || iterator->second.owner != GetCurrentThreadId()) {
+        if (iterator == registry.guards.end() || iterator->second.owner != std::this_thread::get_id()) {
             UnsupportedApi("cxa_guard_not_owned", reinterpret_cast<std::uintptr_t>(address), caller);
         }
         auto& guard = iterator->second;
         if (completed) {
             std::atomic_ref<unsigned char>(*reinterpret_cast<unsigned char*>(address)).store(1, std::memory_order_release);
         }
-        guard.owner = 0;
+        guard.owner = {};
         guard.changed.notify_all();
     } catch (const std::exception& error) {
         std::fprintf(stderr, "Native C++ guard finish error: %s\n", error.what());
@@ -126,9 +126,9 @@ bool CxxGuardSelfTest() {
     std::vector<std::thread> threads;
     for (unsigned index = 0; index < 6; ++index) {
         threads.emplace_back([&] {
-            while (!start.load(std::memory_order_acquire)) { Sleep(0); }
+            while (!start.load(std::memory_order_acquire)) { std::this_thread::yield(); }
             for (unsigned iteration = 0; iteration < 200; ++iteration) {
-                if (Acquire(&concurrent)) { ++constructors; Sleep(10); payload = 42; Release(&concurrent); }
+                if (Acquire(&concurrent)) { ++constructors; std::this_thread::sleep_for(std::chrono::milliseconds(10)); payload = 42; Release(&concurrent); }
                 if (payload != 42) { correct.store(false); }
             }
         });
@@ -142,11 +142,11 @@ bool CxxGuardSelfTest() {
     std::atomic<bool> acquired{};
     std::thread waiter([&] { acquired.store(Acquire(&retry_waiter) == 1); Release(&retry_waiter); });
     bool waiting = false;
-    const auto deadline = GetTickCount64() + 1000;
-    while (GetTickCount64() < deadline) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    while (std::chrono::steady_clock::now() < deadline) {
         { auto& registry = Guards(); std::lock_guard lock(registry.mutex); waiting = registry.guards.at(&retry_waiter).waiters != 0; }
         if (waiting) { break; }
-        Sleep(0);
+        std::this_thread::yield();
     }
     Abort(&retry_waiter);
     waiter.join();

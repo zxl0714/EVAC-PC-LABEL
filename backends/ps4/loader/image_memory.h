@@ -21,6 +21,9 @@ struct ImageReservation {
 };
 
 // Reserves address space only. The loader commits/protects each segment and
-// owns the reservation until VirtualFree(..., MEM_RELEASE).
+// owns the reservation until VirtualFree(MEM_RELEASE) or munmap(address, bytes).
 ImageReservation ReserveImageMemory(std::uint64_t bytes) noexcept;
+// A process owns one read-only canary shared by the executable and its modules.
+std::uint64_t* CreateGuestStackGuard();
+void ReleaseGuestStackGuard(std::uint64_t* guard) noexcept;
 }

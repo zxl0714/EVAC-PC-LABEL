@@ -1,6 +1,10 @@
 DoDonPachi Recomp · CapsLock4284
 https://github.com/CapsLock4284/DoDonPachi-Recomp/releases/latest
 
+Linux: Extract the Linux x64 release here so ddonpach sits next to this guide. Install the system SDL2 runtime.
+Linux：将 Linux x64 版解压至本目录，让 ddonpach 与本说明位于同一层，并安装系统的 SDL2 运行库。
+Linux 版は ddonpach がこの説明書と同じ場所に来るように展開し、システムの SDL2 をインストールしてください。
+
 Extract the Windows release into this folder. ddonpach.exe and SDL2.dll should be
 next to this guide. Select your World or Japan ROM in the launcher's Game data
 dialog. Select a ZIP set, including a merged World/Japan ZIP.

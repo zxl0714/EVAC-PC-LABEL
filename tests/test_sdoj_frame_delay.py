@@ -69,7 +69,7 @@ class FrameDelayContractTests(unittest.TestCase):
         self.assertIn('handoff.Retire()', adapter)
         self.assertIn('handoff.Load(policy)', adapter)
         host = (SOURCE/'latency/host.cpp').read_text(encoding='utf-8')
-        self.assertIn('GetProcAddress(module, "SdojFrameDelayStop")', host)
+        self.assertIn('CallLoaded<StopModule>(name,"SdojFrameDelayStop")', host)
         self.assertIn('void SdojFrameDelayStop()', adapter)
 
     def test_unknown_original_metrics_defer_early_logic_without_skipping_native_draw(self):

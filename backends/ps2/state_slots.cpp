@@ -2,13 +2,18 @@
 #include "state_archive.h"
 #define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
 #include "miniz.h"
+#ifdef _WIN32
 #include <Windows.h>
+#include <io.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <fstream>
-#include <io.h>
 #include <memory>
 
 namespace cave::ps2 {
@@ -33,9 +38,15 @@ void AtomicWrite(const std::filesystem::path& path, Write write) {
     std::filesystem::path temporary;
     FILE* raw{};
     do {
+#ifdef _WIN32
         temporary = path.native() + L".pending-" + std::to_wstring(GetCurrentProcessId()) +
                     L"-" + std::to_wstring(++counter);
         const auto error = _wfopen_s(&raw, temporary.c_str(), L"wbx");
+#else
+        temporary = path.string() + ".pending-" + std::to_string(getpid()) + "-" + std::to_string(++counter);
+        raw = std::fopen(temporary.c_str(), "wbx");
+        const auto error = raw ? 0 : errno;
+#endif
         if (error != 0 && error != EEXIST) throw std::runtime_error("Could not create PS2 state file");
     } while (!raw);
     struct Cleanup {
@@ -44,11 +55,24 @@ void AtomicWrite(const std::filesystem::path& path, Write write) {
     } cleanup{temporary};
     std::unique_ptr<FILE, decltype(&std::fclose)> file(raw, std::fclose);
     write(file.get());
-    if (std::fflush(file.get()) != 0 || _commit(_fileno(file.get())) != 0)
+    if (std::fflush(file.get()) != 0)
+        throw std::runtime_error("Could not flush PS2 state file");
+#ifdef _WIN32
+    if (_commit(_fileno(file.get())) != 0)
         throw std::runtime_error("Could not flush PS2 state file");
     if (std::fclose(file.release()) != 0 ||
         !MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
         throw std::runtime_error("Could not replace PS2 state file");
+#else
+    if (fsync(fileno(file.get())) != 0 || std::fclose(file.release()) != 0 ||
+        std::rename(temporary.c_str(), path.c_str()) != 0)
+        throw std::runtime_error("Could not commit PS2 state file");
+    const int directory = open(path.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (directory < 0) throw std::runtime_error("Could not open PS2 state directory");
+    const int synced = fsync(directory);
+    close(directory);
+    if (synced != 0) throw std::runtime_error("Could not sync PS2 state directory");
+#endif
 }
 
 std::vector<uint8_t> Header(std::string_view identity) {
@@ -74,10 +98,10 @@ std::array<std::optional<std::filesystem::file_time_type>, StateSlots::Count> St
     std::array<std::optional<std::filesystem::file_time_type>, Count> slots{};
     if (!std::filesystem::exists(directory_)) return slots;
     for (const auto& entry : std::filesystem::directory_iterator(directory_)) {
-        const auto name = entry.path().filename().native();
-        if (name.size() != 13 || !name.starts_with(L"slot-") || !name.ends_with(L".state") ||
-            name[5] < L'0' || name[5] > L'9' || name[6] < L'0' || name[6] > L'9') continue;
-        const unsigned slot = (name[5] - L'0') * 10 + name[6] - L'0';
+        const auto name = entry.path().filename().u8string();
+        if (name.size() != 13 || !name.starts_with(u8"slot-") || !name.ends_with(u8".state") ||
+            name[5] < u8'0' || name[5] > u8'9' || name[6] < u8'0' || name[6] > u8'9') continue;
+        const unsigned slot = (name[5] - u8'0') * 10 + name[6] - u8'0';
         if (slot && entry.is_regular_file()) slots[slot - 1] = entry.last_write_time();
     }
     return slots;

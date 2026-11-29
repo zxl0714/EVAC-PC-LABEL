@@ -51,12 +51,12 @@ public:
     }
     Timing timing;
     const auto report = observer;
-    if (report) { timing.began = kt::diagnostics::MonotonicMicroseconds(); timing.caller = GetCurrentThreadId(); }
+    if (report) { timing.began = kt::diagnostics::MonotonicMicroseconds(); timing.caller = kt::diagnostics::HostThreadId(); }
     std::packaged_task<void()> command{[&, operation = std::move(operation)] {
       std::uint64_t cpu{};
       if (report) {
         timing.started = kt::diagnostics::MonotonicMicroseconds();
-        timing.worker = GetCurrentThreadId(); cpu = kt::diagnostics::ThreadCpu100ns();
+        timing.worker = kt::diagnostics::HostThreadId(); cpu = kt::diagnostics::ThreadCpu100ns();
       }
       try { operation(); }
       catch (...) {

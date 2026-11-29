@@ -1,7 +1,6 @@
 #include "save_store.h"
-#include "common/windows_drive.h"
-#include <windows.h>
-#include <bcrypt.h>
+#include "save_io.h"
+#include "../diagnostics/timing_trace.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -14,48 +13,11 @@
 namespace kt::save {
 namespace {
 namespace fs = std::filesystem;
+using namespace io;
 constexpr std::uint64_t kBlock = 32768;
 constexpr std::uint64_t kMaximumBlocks = 32768;
 std::uint64_t ClockUs() { return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); }
 [[noreturn]] void Fail(Error code, const char* message) { throw Failure(code, message); }
-[[noreturn]] void WinFail(const char* message) {
-    const auto code = GetLastError();
-    auto error = Error::Io;
-    if (code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND) { error = Error::NotFound; }
-    else if (code == ERROR_ALREADY_EXISTS || code == ERROR_FILE_EXISTS) { error = Error::Exists; }
-    else if (code == ERROR_SHARING_VIOLATION || code == ERROR_LOCK_VIOLATION) { error = Error::Busy; }
-    else if (code == ERROR_DISK_FULL || code == ERROR_HANDLE_DISK_FULL) { error = Error::NoSpace; }
-    else if (code == ERROR_ACCESS_DENIED) { error = Error::Permission; }
-    // Preserve the code at the failing call: RAII CloseHandle/DeleteFile during
-    // unwinding may reset the thread's GetLastError before the caller sees it.
-    throw Failure(error, message, code);
-}
-struct Handle {
-    HANDLE value = INVALID_HANDLE_VALUE;
-    Handle() = default;
-    explicit Handle(HANDLE handle) : value(handle) {}
-    Handle(const Handle&) = delete;
-    Handle& operator=(const Handle&) = delete;
-    Handle(Handle&& other) noexcept : value(other.value) { other.value = INVALID_HANDLE_VALUE; }
-    Handle& operator=(Handle&& other) noexcept { if (this != &other) { Reset(); value = other.value; other.value = INVALID_HANDLE_VALUE; } return *this; }
-    void Reset() noexcept { if (value != INVALID_HANDLE_VALUE) { CloseHandle(value); value = INVALID_HANDLE_VALUE; } }
-    ~Handle() { Reset(); }
-};
-Handle DirectoryGuard(const fs::path& directory) {
-    Handle handle(CreateFileW(directory.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-    if (handle.value == INVALID_HANDLE_VALUE) { WinFail("Cannot guard save directory"); }
-    // FileAttributeTagInfo is unavailable on some FAT/exFAT-backed volumes.
-    // The basic handle query exposes both attributes we need, without following
-    // a reparse point or depending on a filesystem's tag-information support.
-    BY_HANDLE_FILE_INFORMATION info{};
-    if (!GetFileInformationByHandle(handle.value, &info)) { WinFail("Cannot inspect save directory"); }
-    if (!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
-        ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && !cave::IsWineDriveRoot(directory))) {
-        Fail(Error::Invalid, "Save directory is not a plain directory");
-    }
-    return handle;
-}
 std::vector<Handle> GuardParents(const fs::path& path) {
     std::vector<fs::path> paths;
     for (auto current = path; !current.empty();) {
@@ -93,9 +55,6 @@ bool Match(std::string_view name, std::string_view pattern) {
 fs::path Relative(std::string_view input) {
     if (input.empty()) { return {}; }
     if (input.size() > 255) { Fail(Error::Invalid, "Save file path is too long"); }
-    std::wstring wide(input.size(), L'\0');
-    const auto n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, input.data(), static_cast<int>(input.size()), wide.data(), static_cast<int>(wide.size()));
-    if (!n) { Fail(Error::Invalid, "Invalid UTF-8 save path"); } wide.resize(n);
     std::size_t start{}; bool first = true;
     while (start < input.size()) {
         const auto slash = input.find('/', start), end = slash == std::string_view::npos ? input.size() : slash;
@@ -107,34 +66,22 @@ fs::path Relative(std::string_view input) {
         first = false; if (slash == std::string_view::npos) { break; } start = slash + 1;
         if (start == input.size()) { Fail(Error::Invalid, "Trailing save path separator"); }
     }
-    fs::path result(wide);
+    const auto result = Utf8Path(input);
     if (result.has_root_name() || result.has_root_directory()) { Fail(Error::Invalid, "Host paths are not save paths"); }
     return result;
 }
-kt::content::NodeInfo Node(HANDLE handle) {
-    BY_HANDLE_FILE_INFORMATION info{}; FILE_STANDARD_INFO standard{}; FILE_BASIC_INFO basic{};
-    if (!GetFileInformationByHandle(handle, &info) || !GetFileInformationByHandleEx(handle, FileStandardInfo, &standard, sizeof(standard)) ||
-        !GetFileInformationByHandleEx(handle, FileBasicInfo, &basic, sizeof(basic))) { WinFail("Cannot inspect save file"); }
-    if (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) { Fail(Error::Invalid, "Reparse points are not save files"); }
-    return {standard.Directory != FALSE, info.dwVolumeSerialNumber, info.nFileIndexLow, info.nNumberOfLinks,
-        standard.Directory ? 0 : static_cast<std::uint64_t>(standard.EndOfFile.QuadPart), static_cast<std::uint64_t>(standard.AllocationSize.QuadPart),
-        static_cast<std::uint64_t>(basic.LastAccessTime.QuadPart), static_cast<std::uint64_t>(basic.LastWriteTime.QuadPart),
-        static_cast<std::uint64_t>(basic.ChangeTime.QuadPart), static_cast<std::uint64_t>(basic.CreationTime.QuadPart)};
-}
-Handle ReadHandle(const fs::path& path) {
-    Handle file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
-        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr));
-    if (file.value == INVALID_HANDLE_VALUE) { WinFail("Cannot open save file"); }
-    (void)Node(file.value); return file;
+Handle ReadHandle(const fs::path& path) { return OpenFile(path, {.read=true}); }
+Kind PlainKind(const fs::path& path) {
+    const auto kind = Inspect(path);
+    if (kind == Kind::Missing) Fail(Error::NotFound, "Save entry disappeared");
+    if (kind == Kind::Link) Fail(Error::Invalid, "Linked save entries are not supported");
+    return kind;
 }
 std::uint64_t Used(const fs::path& root) {
     std::uint64_t bytes{}; unsigned count{};
     for (const auto& item : fs::recursive_directory_iterator(root)) {
         if (++count > 16384) { Fail(Error::Io, "Too many save entries"); }
-        const auto attr = GetFileAttributesW(item.path().c_str());
-        if (attr == INVALID_FILE_ATTRIBUTES) { WinFail("Cannot inspect save usage"); }
-        if (attr & FILE_ATTRIBUTE_REPARSE_POINT) { Fail(Error::Invalid, "Linked save entries are not supported"); }
-        if (!(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+        if (PlainKind(item.path()) == Kind::File) {
             // Directory entries can report the old size until a writer closes.
             const auto size = Node(ReadHandle(item.path()).value).size;
             constexpr auto maximum = kMaximumBlocks * kBlock;
@@ -148,8 +95,8 @@ kt::content::Sfo Metadata(const fs::path& slot) {
     try {
         auto guards = GuardParents(slot / "sce_sys"); auto file = ReadHandle(slot / "sce_sys" / "param.sfo");
         const auto info = Node(file.value); if (info.directory || info.size > 1024 * 1024) { Fail(Error::Corrupt, "Invalid save metadata size"); }
-        std::vector<std::byte> bytes(static_cast<std::size_t>(info.size)); DWORD read{};
-        if (!ReadFile(file.value, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) || read != bytes.size()) { WinFail("Cannot read save metadata"); }
+        std::vector<std::byte> bytes(static_cast<std::size_t>(info.size));
+        if (Read(file.value, bytes) != bytes.size()) Fail(Error::Corrupt, "Short save metadata read");
         return kt::content::Sfo::Parse(bytes);
     } catch (const Failure&) { throw; } catch (const std::exception&) { Fail(Error::Corrupt, "Invalid save metadata"); }
 }
@@ -164,25 +111,36 @@ void SetBlocks(kt::content::Sfo& metadata, std::uint64_t blocks) {
     for (unsigned i = 0; i < quota.size(); ++i) { quota[i] = static_cast<std::byte>(blocks >> (i * 8)); }
     metadata.SetBinary("SAVEDATA_BLOCKS", quota);
 }
-std::wstring Unique(const wchar_t* prefix) {
-    static std::atomic<unsigned> serial{};
-    return std::wstring(prefix) + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()) + L"-" + std::to_wstring(++serial);
+std::string Unique(std::string_view prefix) {
+    std::array<std::byte, 12> bytes{};
+    RandomBytes(bytes);
+    constexpr char digits[] = "0123456789abcdef";
+    std::string result(prefix);
+    for (auto byte : bytes) {
+        const auto value = std::to_integer<unsigned>(byte);
+        result.push_back(digits[value >> 4]);
+        result.push_back(digits[value & 15]);
+    }
+    return result;
 }
 void AtomicWrite(const fs::path& destination, std::span<const std::byte> bytes) {
-    auto guards = GuardParents(destination.parent_path()); const auto temporary = destination.parent_path() / Unique(L".kt-write-");
-    Handle file(CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
-        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-    if (file.value == INVALID_HANDLE_VALUE) { WinFail("Cannot create save transaction file"); }
+    auto guards = GuardParents(destination.parent_path());
+    const auto temporary = destination.parent_path() / Unique(".kt-write-");
+    auto file = OpenFile(temporary, {.write=true, .create=true, .exclusive=true, .sync=true});
     try {
-        std::size_t total{};
-        while (total < bytes.size()) {
-            const auto amount = static_cast<DWORD>((std::min)(bytes.size() - total, std::size_t{1} << 20)); DWORD written{};
-            if (!WriteFile(file.value, bytes.data() + total, amount, &written, nullptr)) { WinFail("Cannot write save transaction"); }
-            if (written != amount) { Fail(Error::Io, "Short save transaction write"); } total += written;
+        while (!bytes.empty()) {
+            const auto count = Write(file.value, bytes.first(std::min(bytes.size(), std::size_t{1} << 20)));
+            if (!count) Fail(Error::Io, "Short save transaction write");
+            bytes = bytes.subspan(count);
         }
-        if (!FlushFileBuffers(file.value)) { WinFail("Cannot flush save transaction"); } file.Reset();
-        if (!MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) { WinFail("Cannot commit save transaction"); }
-    } catch (...) { file.Reset(); DeleteFileW(temporary.c_str()); throw; }
+        io::Flush(file.value);
+        file.Reset();
+        MoveEntry(temporary, destination, true);
+    } catch (...) {
+        file.Reset();
+        try { RemoveEntry(temporary, false); } catch (const Failure&) {}
+        throw;
+    }
 }
 Entry DescribePath(const fs::path& path, const std::string& name, std::uint64_t staged_blocks = 0) {
     const auto metadata = Metadata(path); Entry result; result.name = name;
@@ -197,37 +155,31 @@ Entry DescribePath(const fs::path& path, const std::string& name, std::uint64_t 
     result.free_blocks = occupied >= result.blocks ? 0 : result.blocks - occupied; return result;
 }
 
-struct DirectoryId {
-    std::uint32_t volume{}, high{}, low{};
-    bool operator==(const DirectoryId&) const = default;
-};
-DirectoryId Identity(HANDLE handle) {
-    BY_HANDLE_FILE_INFORMATION info{};
-    if (!GetFileInformationByHandle(handle, &info)) { WinFail("Cannot identify save directory"); }
-    if (!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) { Fail(Error::Invalid, "Save transaction directory is not plain"); }
-    if (!info.nFileIndexHigh && !info.nFileIndexLow) { Fail(Error::Invalid, "Save filesystem does not provide directory identities"); }
-    return {info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow};
-}
-DirectoryId Identity(const fs::path& path) { auto guard = DirectoryGuard(path); return Identity(guard.value); }
-bool Exists(const fs::path& path) {
-    const auto attr = GetFileAttributesW(path.c_str());
-    if (attr != INVALID_FILE_ATTRIBUTES) { return true; }
-    const auto error = GetLastError();
-    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) { return false; }
-    WinFail("Cannot inspect save transaction path");
-}
+DirectoryId Identity(const fs::path& path) { auto guard = DirectoryGuard(path); return io::Identity(guard.value); }
+bool Exists(const fs::path& path) { return Inspect(path) != Kind::Missing; }
 std::string SlotKey(std::string_view name) { SlotName(name); std::string key(name); for (auto& c : key) { c = Lower(c); } return key; }
+std::string StoredSlotName(const fs::path& root, std::string_view name) {
+#ifndef _WIN32
+    if (!Exists(root / name)) {
+        // Slot names are ASCII and case insensitive on the guest.
+        const auto key = SlotKey(name);
+        for (const auto& item : fs::directory_iterator(root)) {
+            const auto candidate = item.path().filename().string();
+            if (candidate.size() == key.size() && std::equal(candidate.begin(), candidate.end(), key.begin(),
+                    [](char a, char b) { return Lower(a) == b; })) return candidate;
+        }
+    }
+#else
+    (void)root;
+#endif
+    return std::string(name);
+}
 Handle SlotLease(const fs::path& root, std::string_view name) {
     const auto path = root / (".kt-lock-" + SlotKey(name));
-    Handle lease(CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
-        FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-    if (lease.value == INVALID_HANDLE_VALUE) { WinFail("Save slot is owned by another mount"); }
-    const auto info = Node(lease.value);
-    if (info.directory || info.links != 1) { Fail(Error::Invalid, "Invalid save slot lock file"); }
-    return lease;
+    return LockFile(path);
 }
 void PlainDirectory(const fs::path& path) {
-    if (!CreateDirectoryW(path.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) { WinFail("Cannot create save transaction directory"); }
+    MakeDirectory(path, false);
     auto guard = DirectoryGuard(path);
 }
 struct CopyBudget { std::uint64_t bytes{}, quota{}; unsigned entries{}; };
@@ -237,34 +189,25 @@ void CloneTree(const fs::path& source, const fs::path& destination, CopyBudget& 
     std::vector<std::byte> buffer(65536);
     for (const auto& entry : fs::directory_iterator(source)) {
         if (++budget.entries > 16384) { Fail(Error::Io, "Too many save entries to stage"); }
-        const auto attr = GetFileAttributesW(entry.path().c_str());
-        if (attr == INVALID_FILE_ATTRIBUTES) { WinFail("Cannot inspect save staging source"); }
-        if (attr & FILE_ATTRIBUTE_REPARSE_POINT) { Fail(Error::Invalid, "Linked save entries cannot be staged"); }
+        const auto kind = PlainKind(entry.path());
         const auto target = destination / entry.path().filename();
-        if (attr & FILE_ATTRIBUTE_DIRECTORY) {
-            if (!CreateDirectoryW(target.c_str(), nullptr)) { WinFail("Cannot stage save subdirectory"); }
+        if (kind == Kind::Directory) {
+            MakeDirectory(target, true);
             CloneTree(entry.path(), target, budget, depth + 1); continue;
         }
         auto input = ReadHandle(entry.path()); const auto info = Node(input.value);
         if (info.directory || info.links != 1) { Fail(Error::Permission, "Hard-linked save files cannot be staged for writes"); }
         if (info.size > budget.quota || budget.bytes > budget.quota - info.size) { Fail(Error::NoSpace, "Existing save exceeds its quota"); }
         budget.bytes += info.size;
-        Handle output(CreateFileW(target.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
-            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-        if (output.value == INVALID_HANDLE_VALUE) { WinFail("Cannot create save staging file"); }
+        auto output = OpenFile(target, {.write=true, .create=true, .exclusive=true});
         std::uint64_t copied{};
         while (copied < info.size) {
-            const auto amount = static_cast<DWORD>((std::min)(info.size - copied, static_cast<std::uint64_t>(buffer.size()))); DWORD received{}, written{};
-            if (!ReadFile(input.value, buffer.data(), amount, &received, nullptr)) { WinFail("Cannot read save staging source"); }
-            if (received != amount) { Fail(Error::Io, "Short save staging source read"); }
-            if (!WriteFile(output.value, buffer.data(), amount, &written, nullptr)) { WinFail("Cannot write save staging copy"); }
-            if (written != amount) { Fail(Error::Io, "Short save staging copy write"); }
-            copied += amount;
+            auto chunk = std::span(buffer).first(std::min<std::uint64_t>(info.size - copied, buffer.size()));
+            if (Read(input.value, chunk) != chunk.size()) Fail(Error::Io, "Short save staging source read");
+            if (Write(output.value, chunk) != chunk.size()) Fail(Error::Io, "Short save staging copy write");
+            copied += chunk.size();
         }
-        // Uncommitted copies may stay buffered. Every surviving file is
-        // flushed and checked together before the prepared record is issued.
-        FILETIME creation{}, access{}, write{};
-        if (!GetFileTime(input.value, &creation, &access, &write) || !SetFileTime(output.value, &creation, &access, &write)) { WinFail("Cannot preserve save staging timestamps"); }
+        CopyTimes(input.value, output.value);
     }
 }
 void ValidateStagedTree(const fs::path& path, CopyBudget& budget,
@@ -273,30 +216,24 @@ void ValidateStagedTree(const fs::path& path, CopyBudget& budget,
     auto guard = DirectoryGuard(path);
     for (const auto& entry : fs::directory_iterator(path)) {
         if (++budget.entries > 16384) { Fail(Error::Io, "Too many save commit entries"); }
-        const auto attr = GetFileAttributesW(entry.path().c_str());
-        if (attr == INVALID_FILE_ATTRIBUTES) { WinFail("Cannot inspect save commit entry"); }
-        if (attr & FILE_ATTRIBUTE_REPARSE_POINT) { Fail(Error::Invalid, "Linked save commit entries are not supported"); }
-        if (attr & FILE_ATTRIBUTE_DIRECTORY) { ValidateStagedTree(entry.path(), budget, checkpoint, depth + 1); continue; }
-        Handle file(CreateFileW(entry.path().c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-            nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-        if (file.value == INVALID_HANDLE_VALUE) { WinFail("Cannot open staged save for commit flush"); }
+        const auto kind = PlainKind(entry.path());
+        if (kind == Kind::Directory) { ValidateStagedTree(entry.path(), budget, checkpoint, depth + 1); continue; }
+        auto file = OpenFile(entry.path(), {.read=true, .write=true});
         const auto info = Node(file.value);
         if (info.directory || info.links != 1) { Fail(Error::Permission, "Hard-linked save data cannot be committed"); }
         if (info.size > budget.quota || budget.bytes > budget.quota - info.size) { Fail(Error::NoSpace, "Save commit exceeds quota"); }
         budget.bytes += info.size;
         if (checkpoint) { checkpoint("commit_file_flush"); }
-        if (!FlushFileBuffers(file.value)) { WinFail("Cannot flush complete staged save"); }
+        io::Flush(file.value);
     }
+    FlushDirectory(guard.value);
 }
 void TouchMetadata(const fs::path& path) {
     auto guards = GuardParents(path.parent_path());
-    Handle file(CreateFileW(path.c_str(), FILE_WRITE_ATTRIBUTES | GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-        nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-    if (file.value == INVALID_HANDLE_VALUE) { WinFail("Cannot open save metadata timestamp"); }
+    auto file = OpenFile(path, {.read=true, .write=true});
     const auto info = Node(file.value);
-    if (info.directory || info.links != 1) { Fail(Error::Permission, "Linked save metadata timestamp is not changed"); }
-    FILETIME now{}; GetSystemTimeAsFileTime(&now);
-    if (!SetFileTime(file.value, nullptr, nullptr, &now)) { WinFail("Cannot update save metadata timestamp"); }
+    if (info.directory || info.links != 1) Fail(Error::Permission, "Linked save metadata timestamp is not changed");
+    Touch(file.value);
     // ValidateStagedTree flushes the same stream, including this metadata
     // update. Re-serializing unchanged PSF bytes would add a redundant file
     // replacement and disk barrier on every save.
@@ -307,14 +244,12 @@ void RemovePlainTree(const fs::path& path, unsigned depth = 0) {
     if (depth > 64) { Fail(Error::Invalid, "Save cleanup nesting exceeds the supported bound"); }
     { auto guard = DirectoryGuard(path);
       for (const auto& entry : fs::directory_iterator(path)) {
-        const auto attr = GetFileAttributesW(entry.path().c_str());
-        if (attr == INVALID_FILE_ATTRIBUTES) { WinFail("Cannot inspect save transaction cleanup entry"); }
-        if (attr & FILE_ATTRIBUTE_REPARSE_POINT) { Fail(Error::Invalid, "Linked save transaction cleanup is not followed"); }
-        if (attr & FILE_ATTRIBUTE_DIRECTORY) { RemovePlainTree(entry.path(), depth + 1); }
-        else if (!DeleteFileW(entry.path().c_str())) { WinFail("Cannot remove retired save transaction file"); }
+        const auto kind = PlainKind(entry.path());
+        if (kind == Kind::Directory) { RemovePlainTree(entry.path(), depth + 1); }
+        else RemoveEntry(entry.path(), false);
       }
     }
-    if (!RemoveDirectoryW(path.c_str())) { WinFail("Cannot remove retired save transaction directory"); }
+    RemoveEntry(path, true);
 }
 // File indices are not durable generation IDs (notably across FAT directory
 // renames). Keep a random generation in the existing PSF metadata instead.
@@ -332,9 +267,7 @@ DirectoryId Generation(const fs::path& path, bool create = false, bool renew = f
         std::memcpy(&id, existing->data(), sizeof(id)); return id;
     }
     if (!create) { Fail(Error::Corrupt, "Save generation metadata is missing"); }
-    if (BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&id), sizeof(id), BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) {
-        Fail(Error::Io, "Cannot create save generation");
-    }
+    RandomBytes(std::as_writable_bytes(std::span(&id, 1)));
     metadata.SetBinary("EVAC_SAVE_GENERATION", std::as_bytes(std::span(&id, 1)));
     AtomicWrite(path / "sce_sys" / "param.sfo", metadata.Serialize());
     return id;
@@ -355,9 +288,9 @@ std::array<std::byte, 160> EncodeRecord(const TransactionRecord& record) {
 }
 TransactionRecord ReadRecord(const fs::path& path, std::string_view key) {
     auto file = ReadHandle(path); const auto info = Node(file.value);
-    std::array<std::byte, 160> bytes{}; DWORD received{};
+    std::array<std::byte, 160> bytes{};
     if (info.directory || info.links != 1 || info.size != bytes.size() ||
-        !ReadFile(file.value, bytes.data(), static_cast<DWORD>(bytes.size()), &received, nullptr) || received != bytes.size()) { Fail(Error::Corrupt, "Invalid save transaction record size"); }
+        Read(file.value,bytes) != bytes.size()) { Fail(Error::Corrupt, "Invalid save transaction record size"); }
     const auto get = [&](std::size_t at) { std::uint32_t value{}; for (unsigned i = 0; i < 4; ++i) { value |= std::to_integer<std::uint32_t>(bytes[at + i]) << (8 * i); } return value; };
     const auto digest = kt::content::ReadPatchHash(std::span(bytes).first(128));
     if (std::memcmp(bytes.data(), "KTSAVTX1", 8) || (get(8) != 1 && get(8) != 2) || get(12) > 1 || get(48) > 1 ||
@@ -375,12 +308,12 @@ TransactionRecord ReadRecord(const fs::path& path, std::string_view key) {
     return result;
 }
 void MoveDirectory(const fs::path& source, const fs::path& target) {
-    if (!MoveFileExW(source.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH)) { WinFail("Cannot publish save transaction directory"); }
+    MoveEntry(source, target, false);
 }
 void FinishPrepared(const fs::path& root, const fs::path& transaction, const TransactionRecord& record,
                     const std::function<void(std::string_view)>& checkpoint = {}) {
     auto transaction_guard = DirectoryGuard(transaction);
-    if (Identity(transaction_guard.value) != record.container) { Fail(Error::Corrupt, "Save transaction container identity changed"); }
+    if (io::Identity(transaction_guard.value) != record.container) { Fail(Error::Corrupt, "Save transaction container identity changed"); }
     const auto target = root / record.name, work = transaction / "work", previous = transaction / "previous";
     const bool target_exists = Exists(target), work_exists = Exists(work), previous_exists = Exists(previous);
     if (target_exists && SaveIdentity(target, record) == record.next) {
@@ -400,7 +333,7 @@ void FinishPrepared(const fs::path& root, const fs::path& transaction, const Tra
 }
 void CleanupPrepared(const fs::path& root, const fs::path& transaction, const TransactionRecord& record) {
     auto transaction_guard = DirectoryGuard(transaction);
-    if (Identity(transaction_guard.value) != record.container) { Fail(Error::Corrupt, "Save transaction cleanup container identity changed"); }
+    if (io::Identity(transaction_guard.value) != record.container) { Fail(Error::Corrupt, "Save transaction cleanup container identity changed"); }
     if (SaveIdentity(root / record.name, record) != record.next || Exists(transaction / "work")) { Fail(Error::Corrupt, "Save transaction is not published"); }
     if (Exists(transaction / "previous")) {
         if (!record.had_original || SaveIdentity(transaction / "previous", record) != record.original) { Fail(Error::Corrupt, "Retired save directory identity changed"); }
@@ -409,14 +342,13 @@ void CleanupPrepared(const fs::path& root, const fs::path& transaction, const Tr
     // Delete only our own known record and atomic-write scratch files; unknown
     // entries are preserved and reported instead of recursively removed.
     for (const auto& entry : fs::directory_iterator(transaction)) {
-        const auto name = entry.path().filename().wstring();
-        if ((name != L"state.bin" && !name.starts_with(L".kt-write-")) || fs::is_directory(entry.path())) { Fail(Error::Corrupt, "Unknown save transaction cleanup entry"); }
-        const auto attr = GetFileAttributesW(entry.path().c_str());
-        if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_REPARSE_POINT)) { Fail(Error::Corrupt, "Invalid save transaction cleanup file"); }
-        if (!DeleteFileW(entry.path().c_str())) { WinFail("Cannot remove completed save transaction record"); }
+        const auto name = entry.path().filename().string();
+        if ((name != "state.bin" && !name.starts_with(".kt-write-")) || Inspect(entry.path()) != Kind::File)
+            Fail(Error::Corrupt, "Unknown save transaction cleanup entry");
+        RemoveEntry(entry.path(), false);
     }
     transaction_guard.Reset();
-    if (!RemoveDirectoryW(transaction.c_str())) { WinFail("Cannot remove completed save transaction container"); }
+    RemoveEntry(transaction, true);
 }
 bool ReadableSave(const fs::path& path, std::string_view name) {
     if (!Exists(path)) { return false; }
@@ -438,10 +370,10 @@ void PreserveConflictingTransaction(const fs::path& root, const fs::path& transa
     const bool restore = !keep && record.had_original && ReadableSave(previous, record.name);
     if (!keep && Exists(target)) {
         { auto guard = DirectoryGuard(target); }
-        MoveDirectory(target, recovery / (fs::path(record.name).wstring() + L"-" + Unique(L"unreadable-")));
+        MoveDirectory(target, recovery / (std::string(record.name) + "-" + Unique("unreadable-")));
     }
     if (restore) { MoveDirectory(previous, target); }
-    MoveDirectory(transaction, recovery / (fs::path(record.name).wstring() + L"-" + Unique(L"conflict-")));
+    MoveDirectory(transaction, recovery / (std::string(record.name) + "-" + Unique("conflict-")));
     std::printf("{\"event\":\"native_save_transaction_recovered\",\"directory\":\"%s\",\"action\":\"%s\",\"recovery_directory\":\".kt-recovery\"}\n",
         record.name.c_str(), keep ? "retain_readable_save_preserve_conflict" : restore ? "restore_previous_preserve_conflict" : "preserve_conflict_allow_new_save");
 }
@@ -453,7 +385,7 @@ void RecoverSlot(const fs::path& root, std::string_view key, const std::function
     const auto state_path = transaction / "state.bin";
     if (Exists(state_path)) {
         const auto record = ReadRecord(state_path, key);
-        if (Identity(transaction_guard.value) != record.container) { Fail(Error::Corrupt, "Save transaction recovery container identity changed"); }
+        if (io::Identity(transaction_guard.value) != record.container) { Fail(Error::Corrupt, "Save transaction recovery container identity changed"); }
         if (record.prepared) {
             try { FinishPrepared(root, transaction, record, checkpoint); }
             catch (const Failure& error) {
@@ -472,7 +404,7 @@ void RecoverSlot(const fs::path& root, std::string_view key, const std::function
     if (Exists(transaction / "previous")) { Fail(Error::Corrupt, "Unprepared save has a retired original"); }
     const auto recovery = root / ".kt-recovery"; PlainDirectory(recovery); auto recovery_guard = DirectoryGuard(recovery);
     transaction_guard.Reset();
-    MoveDirectory(transaction, recovery / (fs::path(key).wstring() + L"-" + Unique(L"interrupted-")));
+    MoveDirectory(transaction, recovery / (std::string(key) + "-" + Unique("interrupted-")));
     std::printf("{\"event\":\"native_save_transaction_recovered\",\"directory\":\"%.*s\",\"action\":\"retain_original_preserve_work\",\"recovery_directory\":\".kt-recovery\"}\n", static_cast<int>(key.size()), key.data());
 }
 void RecoverAll(const fs::path& root, const std::function<void(std::string_view)>& checkpoint) {
@@ -503,15 +435,15 @@ std::unique_ptr<Transaction> BeginTransaction(const fs::path& root, std::string_
     auto transaction = std::make_unique<Transaction>(); transaction->root = root; transaction->began_clock_us = began;
     const auto base = root / ".kt-transactions"; PlainDirectory(base); transaction->base_guard = DirectoryGuard(base);
     transaction->directory = base / SlotKey(name); transaction->work = transaction->directory / "work";
-    if (!CreateDirectoryW(transaction->directory.c_str(), nullptr)) { WinFail("Cannot create exclusive save transaction"); }
+    MakeDirectory(transaction->directory, true);
     transaction->directory_guard = DirectoryGuard(transaction->directory);
-    auto& record = transaction->record; record.name = std::string(name); record.had_original = exists; record.container = Identity(transaction->directory_guard.value);
+    auto& record = transaction->record; record.name = std::string(name); record.had_original = exists; record.container = io::Identity(transaction->directory_guard.value);
     try {
         if (exists) { record.original = Generation(root / record.name, true); }
-        if (!CreateDirectoryW(transaction->work.c_str(), nullptr)) { WinFail("Cannot create save work directory"); }
+        MakeDirectory(transaction->work, true);
         if (exists) { CopyBudget budget{0, blocks * kBlock, 0}; CloneTree(root / record.name, transaction->work, budget); transaction->copied_bytes = budget.bytes; }
         else {
-            if (!CreateDirectoryW((transaction->work / "sce_sys").c_str(), nullptr)) { WinFail("Cannot create save work metadata directory"); }
+            MakeDirectory((transaction->work / "sce_sys"), true);
             kt::content::Sfo metadata; metadata.SetText("MAINTITLE", "Ketsui Deathtiny"); metadata.SetText("SUBTITLE", ""); metadata.SetText("DETAIL", "");
             metadata.SetText("TITLE_ID", title_id); metadata.SetText("SAVEDATA_DIRECTORY", name); metadata.SetInteger("SAVEDATA_LIST_PARAM", 0);
             SetBlocks(metadata, blocks); AtomicWrite(transaction->work / "sce_sys" / "param.sfo", metadata.Serialize());
@@ -556,7 +488,13 @@ File::File(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 File::~File() {
     if (!impl_) { return; }
     auto& mount = *impl_->mount->impl_; std::lock_guard lock(mount.store->gate);
-    if (impl_->dirty && !FlushFileBuffers(impl_->handle.value)) { mount.failed = true; std::fprintf(stderr, "Save close flush failed: %lu\n", GetLastError()); }
+    if (impl_->dirty) {
+        try { io::Flush(impl_->handle.value); }
+        catch (const Failure& failure) {
+            mount.failed = true;
+            std::fprintf(stderr, "Save close flush failed: %u\n", failure.native_error);
+        }
+    }
     impl_->handle.Reset(); impl_->guards.clear(); --mount.open_files;
 }
 bool File::ReadOnlyMount() const { return impl_->mount->ReadOnly(); }
@@ -566,12 +504,11 @@ std::size_t File::ReadAt(std::uint64_t offset, std::span<std::byte> output) {
     if (!impl_->options.read) { Fail(Error::BadFile, "Save descriptor is not readable"); }
     const auto info = Node(impl_->handle.value); if (info.directory) { Fail(Error::Directory, "Cannot read directory data"); }
     if (offset >= info.size || output.empty()) { return 0; }
-    LARGE_INTEGER position{}; position.QuadPart = static_cast<LONGLONG>(offset);
-    if (!SetFilePointerEx(impl_->handle.value, position, nullptr, FILE_BEGIN)) { WinFail("Cannot seek save file"); }
+    Seek(impl_->handle.value, offset);
     const auto wanted = (std::min)(info.size - offset, static_cast<std::uint64_t>(output.size())); std::size_t total{};
     while (total < wanted) {
-        const auto amount = static_cast<DWORD>((std::min)(wanted - total, std::uint64_t{1} << 20)); DWORD received{};
-        if (!ReadFile(impl_->handle.value, output.data() + total, amount, &received, nullptr)) { WinFail("Cannot read save file"); }
+        const auto amount = std::min(wanted - total, std::uint64_t{1} << 20);
+        const auto received = Read(impl_->handle.value, output.subspan(total, amount));
         total += received; if (received < amount) { break; }
     }
     return total;
@@ -589,16 +526,17 @@ std::size_t File::WriteAt(std::uint64_t offset, std::span<const std::byte> input
     const auto used = Used(mount.path);
     const auto growth = next_size - info.size;
     if (used > limit || growth > limit - used) { Fail(Error::NoSpace, "Save slot is full"); }
-    LARGE_INTEGER position{}; position.QuadPart = static_cast<LONGLONG>(offset);
-    if (!SetFilePointerEx(impl_->handle.value, position, nullptr, FILE_BEGIN)) { WinFail("Cannot seek save output"); }
+    Seek(impl_->handle.value, offset);
     std::size_t total{};
-    while (total < input.size()) {
-        const auto amount = static_cast<DWORD>((std::min)(input.size() - total, std::size_t{1} << 20)); DWORD written{};
-        if (!WriteFile(impl_->handle.value, input.data() + total, amount, &written, nullptr)) { mount.failed = true; WinFail("Cannot write save file"); }
-        if (!written) { mount.failed = true; Fail(Error::Io, "Save write made no progress"); }
-        total += written; impl_->dirty = mount.dirty = true;
-    }
-    if (impl_->options.sync && !FlushFileBuffers(impl_->handle.value)) { mount.failed = true; WinFail("Cannot synchronize save output"); }
+    try {
+        while (total < input.size()) {
+            const auto count = Write(impl_->handle.value, input.subspan(total, std::min(input.size() - total, std::size_t{1} << 20)));
+            if (!count) Fail(Error::Io, "Save write made no progress");
+            total += count;
+            impl_->dirty = mount.dirty = true;
+        }
+        if (impl_->options.sync) io::Flush(impl_->handle.value);
+    } catch (...) { mount.failed = true; throw; }
     mount.blocks = (std::max)(mount.blocks, (used + growth + kBlock - 1) / kBlock);
     end = offset + total; return total;
 }
@@ -607,7 +545,7 @@ void File::Flush() {
     if (impl_->options.write || impl_->options.create) {
         try {
             if (impl_->mount->impl_->store->checkpoint) { impl_->mount->impl_->store->checkpoint("file_flush"); }
-            if (!FlushFileBuffers(impl_->handle.value)) { WinFail("Cannot flush save file"); }
+            io::Flush(impl_->handle.value);
         } catch (...) { impl_->mount->impl_->failed = true; throw; }
     }
     impl_->dirty = false;
@@ -618,11 +556,7 @@ Store::Store(const fs::path& root, std::string_view title_id, std::function<void
     if (!root.is_absolute()) { Fail(Error::Invalid, "Save store root must be absolute"); }
     impl_->title_id = title_id;
     impl_->guards = GuardParents(root.lexically_normal()); impl_->root = fs::canonical(root);
-    wchar_t volume[MAX_PATH]{}, filesystem[MAX_PATH]{}; DWORD flags{};
-    if (GetVolumePathNameW(root.c_str(), volume, MAX_PATH) && GetVolumeInformationW(volume, nullptr, 0, nullptr, nullptr, &flags, filesystem, MAX_PATH)) {
-        char name[256]{}; WideCharToMultiByte(CP_UTF8, 0, filesystem, -1, name, sizeof(name), nullptr, nullptr);
-        std::printf("{\"event\":\"native_save_filesystem\",\"filesystem\":\"%s\",\"flags\":%lu}\n", name, flags);
-    }
+    LogFilesystem(root);
     impl_->checkpoint = std::move(checkpoint); RecoverAll(impl_->root, impl_->checkpoint);
 }
 void Store::CreateRoot(const fs::path& root) {
@@ -633,7 +567,7 @@ void Store::CreateRoot(const fs::path& root) {
     guards.push_back(DirectoryGuard(cursor));
     for (const auto& part : normalized.relative_path()) {
         cursor /= part;
-        if (!CreateDirectoryW(cursor.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) { WinFail("Cannot create save store root"); }
+        MakeDirectory(cursor, false);
         guards.push_back(DirectoryGuard(cursor));
     }
 }
@@ -647,11 +581,13 @@ std::shared_ptr<Mount> Store::MountSlot(std::string_view name, bool writable, bo
     SlotName(name); std::lock_guard lock(impl_->gate); created = false;
     if ((create && !writable) || (create && (blocks < 96 || blocks > kMaximumBlocks))) { Fail(Error::Invalid, "Invalid save creation options"); }
     for (const auto& [other, weak] : impl_->mounts) { if (const auto mount = weak.lock(); mount && mount->impl_->active) {
-        if (other == name || CompareStringOrdinal(fs::path(other).c_str(), -1, fs::path(name).c_str(), -1, TRUE) == CSTR_EQUAL) { Fail(Error::Busy, "Save slot is already mounted"); }
+        if (SlotKey(other) == SlotKey(name)) { Fail(Error::Busy, "Save slot is already mounted"); }
     } }
-    const auto path = impl_->root / std::string(name);
-    if (!Exists(path) && !create && !Exists(impl_->root / ".kt-transactions" / SlotKey(name))) { Fail(Error::NotFound, "Save slot is absent"); }
+    if (!create && !Exists(impl_->root / StoredSlotName(impl_->root, name)) && !Exists(impl_->root / ".kt-transactions" / SlotKey(name))) { Fail(Error::NotFound, "Save slot is absent"); }
     auto lease = SlotLease(impl_->root, name); RecoverSlot(impl_->root, SlotKey(name), impl_->checkpoint);
+    const auto spelling = StoredSlotName(impl_->root, name);
+    name = spelling;
+    const auto path = impl_->root / spelling;
     const bool exists = Exists(path);
     if (exists && exclusive) { Fail(Error::Exists, "Save slot already exists"); }
     if (!exists && !create) { Fail(Error::NotFound, "Save slot is absent"); }
@@ -676,7 +612,7 @@ std::shared_ptr<Mount> Store::MountSlot(std::string_view name, bool writable, bo
         std::printf("{\"event\":\"native_save_transaction_staged\",\"directory\":\"%s\",\"copy_bytes\":%llu,\"stage_us\":%llu,\"began_clock_us\":%llu,\"clock_us\":%llu,\"thread\":%lu}\n",
             transaction.record.name.c_str(), static_cast<unsigned long long>(transaction.copied_bytes),
             static_cast<unsigned long long>(transaction.stage_us), static_cast<unsigned long long>(transaction.began_clock_us),
-            static_cast<unsigned long long>(transaction.began_clock_us + transaction.stage_us), GetCurrentThreadId());
+            static_cast<unsigned long long>(transaction.began_clock_us + transaction.stage_us), static_cast<unsigned long>(kt::diagnostics::HostThreadId()));
     }
     return mount;
 }
@@ -727,7 +663,7 @@ void Store::Unmount(const std::shared_ptr<Mount>& mount) {
         const auto completed = ClockUs();
         std::printf("{\"event\":\"native_save_transaction_completed\",\"directory\":\"%s\",\"action\":\"%s\",\"total_us\":%llu,\"began_clock_us\":%llu,\"clock_us\":%llu,\"thread\":%lu}\n",
             state.name.c_str(), state.dirty ? "commit" : "no_changes", static_cast<unsigned long long>(completed - began),
-            static_cast<unsigned long long>(began), static_cast<unsigned long long>(completed), GetCurrentThreadId());
+            static_cast<unsigned long long>(began), static_cast<unsigned long long>(completed), static_cast<unsigned long>(kt::diagnostics::HostThreadId()));
     }
     state.active = false; state.guard.Reset(); state.transaction.reset(); state.lease.Reset(); impl_->mounts.erase(state.name);
 }
@@ -737,9 +673,7 @@ std::vector<Entry> Store::Search(std::string_view pattern, SortKey key, bool des
     std::vector<std::string> listed;
     for (const auto& item : fs::directory_iterator(impl_->root)) {
         const auto name = item.path().filename().string(); if (name.starts_with('.')) { continue; }
-        const auto attr = GetFileAttributesW(item.path().c_str()); if (attr == INVALID_FILE_ATTRIBUTES) { WinFail("Save entry disappeared"); }
-        if (attr & FILE_ATTRIBUTE_REPARSE_POINT) { Fail(Error::Invalid, "Linked save directory is not searchable"); }
-        if (!(attr & FILE_ATTRIBUTE_DIRECTORY)) { continue; }
+        if (PlainKind(item.path()) != Kind::Directory) continue;
         SlotName(name); if (!Match(name, pattern)) { continue; }
         if (!fs::exists(item.path() / "sce_sys" / "param.sfo")) { continue; }
         auto path = item.path();
@@ -812,40 +746,31 @@ std::unique_ptr<File> Store::Open(const std::shared_ptr<Mount>& mount, std::stri
     auto file = std::unique_ptr<File>(new File(nullptr));
     auto state = std::make_unique<File::Impl>(); state->mount = mount; state->options = options;
     state->grow_quota = options.write && mount->impl_->quota == QuotaPolicy::GrowSaveData &&
-        CompareStringOrdinal(part.c_str(), -1, L"SAVEDATA.BIN", -1, TRUE) == CSTR_EQUAL;
+        relative.size() == 12 && std::equal(relative.begin(), relative.end(), "savedata.bin", [](char a, char b) { return Lower(a) == b; });
     state->guards = GuardParents(part.empty() ? slot : path.parent_path());
     // Inspect the opened identity before any destructive truncation. A hard
     // link placed in a profile must not turn an unrelated file into save data.
-    const auto disposition = options.create ? (options.exclusive ? CREATE_NEW : OPEN_ALWAYS) : OPEN_EXISTING;
-    // Creation needs a flush-capable handle even when the guest requested a
-    // read-only descriptor. Guest writes remain governed by options.write.
-    const auto access = (options.read ? GENERIC_READ : 0) | ((options.write || options.create) ? GENERIC_WRITE : 0);
     if (part.empty() && (options.create || options.truncate || options.write)) { Fail(Error::Directory, "Cannot create or overwrite save mount root"); }
-    state->handle = Handle(CreateFileW(path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, disposition,
-        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS | (options.sync ? FILE_FLAG_WRITE_THROUGH : 0), nullptr));
-    if (state->handle.value == INVALID_HANDLE_VALUE) { WinFail("Cannot open mounted save file"); }
+    state->handle = OpenFile(path, options);
     const auto info = Node(state->handle.value);
     if (options.directory && !info.directory) { Fail(Error::NotDirectory, "Save file is not a directory"); }
     if (info.directory && options.write) { Fail(Error::Directory, "Cannot open directory for data writes"); }
     if (options.write && info.links != 1) { Fail(Error::Permission, "Hard-linked save files are not writable"); }
-    if (options.truncate) {
-        LARGE_INTEGER start{};
-        if (!SetFilePointerEx(state->handle.value, start, nullptr, FILE_BEGIN) || !SetEndOfFile(state->handle.value)) { WinFail("Cannot truncate save file"); }
-    }
+    if (options.truncate) Truncate(state->handle.value);
     if (options.create || options.truncate) { mount->impl_->dirty = state->dirty = true; }
     file->impl_ = std::move(state); ++mount->impl_->open_files; return file;
 }
 void Store::Delete(std::string_view name) {
     SlotName(name); std::lock_guard lock(impl_->gate);
     for (const auto& [other, weak] : impl_->mounts) { if (const auto mount = weak.lock(); mount && mount->impl_->active &&
-        CompareStringOrdinal(fs::path(other).c_str(), -1, fs::path(name).c_str(), -1, TRUE) == CSTR_EQUAL) { Fail(Error::Busy, "Mounted save slot cannot be removed"); } }
+        SlotKey(other) == SlotKey(name)) { Fail(Error::Busy, "Mounted save slot cannot be removed"); } }
     auto lease = SlotLease(impl_->root, name); RecoverSlot(impl_->root, SlotKey(name));
     // Broken metadata must not prevent recoverable removal of a damaged slot.
     // Only the plain slot directory is moved; no child is followed or deleted.
-    const auto target = impl_->root / std::string(name); { auto guard = DirectoryGuard(target); }
+    const auto target = impl_->root / StoredSlotName(impl_->root, name); { auto guard = DirectoryGuard(target); }
     const auto trash = impl_->root / ".trash";
-    if (!CreateDirectoryW(trash.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) { WinFail("Cannot create save recovery directory"); }
-    auto guard = DirectoryGuard(trash); const auto destination = trash / (fs::path(name).wstring() + L"-" + Unique(L"removed-"));
-    if (!MoveFileExW(target.c_str(), destination.c_str(), MOVEFILE_WRITE_THROUGH)) { WinFail("Cannot move removed save to recovery directory"); }
+    MakeDirectory(trash, false);
+    auto guard = DirectoryGuard(trash); const auto destination = trash / (std::string(name) + "-" + Unique("removed-"));
+    MoveEntry(target, destination, false);
 }
 } // namespace kt::save

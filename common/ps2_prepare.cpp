@@ -2,7 +2,12 @@
 #include "common/verification_cache.h"
 #include "backends/ps2/iso_disc.h"
 #include "backends/ps2/disc_image.h"
+#ifdef _WIN32
 #include <Windows.h>
+#else
+#include <unistd.h>
+#endif
+#include <chrono>
 #include <algorithm>
 #include <array>
 #include <fstream>
@@ -10,6 +15,16 @@
 #include <stdexcept>
 
 namespace cave {
+namespace {
+std::string TransactionSuffix() {
+#ifdef _WIN32
+  const auto pid=GetCurrentProcessId();
+#else
+  const auto pid=getpid();
+#endif
+  return std::to_string(pid)+"-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+}
+}
 fs::path PreparePs2Disc(const GamePaths& paths,const fs::path& image,std::string_view identity,
                         std::span<const Ps2PreparedFile> files) {
   ValidateOutputs(paths);
@@ -35,8 +50,7 @@ fs::path PreparePs2Disc(const GamePaths& paths,const fs::path& image,std::string
     }
     size_t count=0;
     for(const auto& entry:fs::recursive_directory_iterator(root)) {
-      const auto attributes=GetFileAttributesW(entry.path().c_str());
-      if(attributes==INVALID_FILE_ATTRIBUTES || (attributes&FILE_ATTRIBUTE_REPARSE_POINT))return false;
+      if(IsLinkedPath(entry.path()))return false;
       if(entry.is_directory())continue;
       if(!entry.is_regular_file() || !expected.contains(entry.path().lexically_relative(root)))return false;
       ++count;
@@ -45,7 +59,7 @@ fs::path PreparePs2Disc(const GamePaths& paths,const fs::path& image,std::string
   };
   if(valid(destination))return destination;
   fs::create_directories(paths.prepared);
-  const auto stage=DataChild(paths.prepared,"prepare-"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(GetTickCount64()));
+  const auto stage=DataChild(paths.prepared,"prepare-"+TransactionSuffix());
   if(!fs::create_directory(stage))throw std::runtime_error("Prepared disc transaction collision");
   ps2::DiscImage source(image);
   const auto bytes=fs::file_size(image);
@@ -71,7 +85,7 @@ fs::path PreparePs2Disc(const GamePaths& paths,const fs::path& image,std::string
   if(fs::exists(destination)) {
     // Preserve damaged or older caches as evidence; never merge them into a new
     // verified boot set or touch the user's original image.
-    const auto retained=DataChild(paths.prepared,"previous-"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(GetTickCount64()));
+    const auto retained=DataChild(paths.prepared,"previous-"+TransactionSuffix());
     fs::rename(destination,retained);
   }
   fs::rename(stage,destination);

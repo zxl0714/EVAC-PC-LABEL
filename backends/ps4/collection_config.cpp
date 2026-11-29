@@ -2,7 +2,7 @@
 #include "native_audio.h"
 #include "native_pad.h"
 #include "native_profile.h"
-#include "audio/wasapi_engine.h"
+#include "audio/output_engine.h"
 #include "graphics/present_mode.h"
 #include "loader/garegga_english.h"
 #include <array>
@@ -38,7 +38,15 @@ CollectionConfiguration ResolveCollectionConfiguration(const Ini& ini,std::strin
     (void)kt::community::ParseEndpoint(endpoint,game);
     result.community = {result.shared.community_enabled && result.community_supported, result.shared.nickname, std::move(endpoint),std::string(game)};
     if (!kt::community::ValidNicknameBytes(result.community.nickname)) throw std::runtime_error("Invalid community nickname");
-    result.display = {FromUtf8("EVAC PC LABEL — " + std::string(title.DisplayName())).wstring(),
+    const auto title_path=FromUtf8("EVAC PC LABEL — " + std::string(title.DisplayName()));
+#ifdef _WIN32
+    auto window_title=title_path.wstring();
+#else
+    // wchar_t stores Unicode scalar values on Linux, independent of LC_CTYPE.
+    const auto scalars=title_path.u32string();
+    std::wstring window_title(scalars.begin(),scalars.end());
+#endif
+    result.display = {std::move(window_title),
         result.shared.fullscreen, result.shared.vsync, result.shared.window_width, result.shared.window_height};
     result.display.amd_anti_lag = result.shared.amd_anti_lag;
     result.display.reflex = result.shared.xbox360_reflex;
@@ -62,14 +70,18 @@ void ReportCollectionConfiguration(const CollectionConfiguration& config) {
     using kt::community::Json;
     Json keyboard=Json::object();
     for (std::size_t n=0; n<kButtons.size(); ++n) keyboard[std::string(kButtons[n])] = config.shared.keyboard[n].keys;
-    const auto title=fs::path(config.display.title).u8string();
+#ifdef _WIN32
+    const auto title=Utf8(fs::path(config.display.title));
+#else
+    const auto title=Utf8(fs::path(std::u32string(config.display.title.begin(),config.display.title.end())));
+#endif
     auto report=Json{{"event","collection_configuration"},{"game",config.game},
         {"neo",config.shared.neo},{"fullscreen",config.display.fullscreen},{"window_width",config.display.window_width},
         {"window_height",config.display.window_height},{"vsync",config.display.vsync},{"volume",config.shared.volume},
         {"gamepad",{{"enabled",config.shared.gamepad_enabled},{"deadzone",config.shared.deadzone}}},
         {"community",{{"requested",config.shared.community_enabled},{"supported",config.community_supported},
             {"enabled",config.community.enabled},{"endpoint",config.community.endpoint},{"nickname",config.community.nickname}}},
-        {"title",std::string(title.begin(),title.end())},{"keyboard",std::move(keyboard)}};
+        {"title",title},{"keyboard",std::move(keyboard)}};
     if (config.game == "garegga") report["english_translation"] = config.garegga_english_translation;
     std::puts(report.dump().c_str());
 }

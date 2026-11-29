@@ -1,7 +1,16 @@
 #include "native_threads.h"
 #include "native_diagnostics.h"
+#include "diagnostics/timing_trace.h"
+#include <cinttypes>
+#ifdef _WIN32
 #include <windows.h>
 #include <process.h>
+#else
+#include <pthread.h>
+#include <glib.h>
+#include <latch>
+#include <cstring>
+#endif
 #include <atomic>
 #include <array>
 #include <cstdio>
@@ -29,18 +38,23 @@ struct Attribute { std::size_t stack = kDefaultStack; int inherit = 4, priority 
 struct Scheduling { int priority; };
 static_assert(sizeof(Scheduling) == 4);
 struct Thread {
+#ifdef _WIN32
     HANDLE native{}, start{};
+    ~Thread() { if (native) CloseHandle(native); if (start) CloseHandle(start); }
+#else
+    pthread_t native{};
+    std::latch ready{1}, start{1};
+#endif
     Token token{}, waiting_for{};
     unsigned native_id{};
     std::size_t stack_bytes{};
-    int inheritance = 4, guest_priority = 700, native_priority = THREAD_PRIORITY_NORMAL;
+    int inheritance = 4, guest_priority = 700, native_priority = 0;
     Token guest_affinity{}, native_affinity{};
     Entry entry{};
     void* argument{};
     std::atomic<void*> result{};
     std::atomic<bool> cancelled{};
     bool joining{};
-    ~Thread() { if (native) { CloseHandle(native); } if (start) { CloseHandle(start); } }
 };
 struct Registry {
     std::mutex gate;
@@ -55,7 +69,7 @@ thread_local Token current_thread{};
 // live-priority setter must update this contract as well as the registry.
 thread_local int current_guest_priority = 700;
 
-template<typename Function> __declspec(noinline) int Api(const void* caller, Function&& function) {
+template<typename Function> [[gnu::noinline]] int Api(const void* caller, Function&& function) {
     try { return function(); }
     catch (const std::bad_alloc&) { return kMemory; }
     catch (...) { UnsupportedApi("native_thread_host_exception", 0, caller); }
@@ -120,6 +134,7 @@ Token MapAffinity(Token guest, Token available) {
     for (unsigned bit = 0; bit < 6; ++bit) { if (guest & (Token{1} << bit)) { result |= processors[bit % count]; } }
     return result;
 }
+#ifdef _WIN32
 bool ApplyAffinity(Thread& thread) {
     if (!thread.guest_affinity) { return true; }
     // Single-group backend only. Do not silently narrow a multi-group process
@@ -147,6 +162,16 @@ int WindowsPriority(int priority) {
     if (priority == 700) { return THREAD_PRIORITY_NORMAL; }
     return THREAD_PRIORITY_BELOW_NORMAL;
 }
+#else
+Token ObservedAffinity(pthread_t thread) {
+    cpu_set_t set{};
+    if (pthread_getaffinity_np(thread, sizeof(set), &set)) return 0;
+    Token mask{};
+    for (unsigned bit = 0; bit < 64; ++bit)
+        if (CPU_ISSET(bit, &set)) mask |= Token{1} << bit;
+    return mask;
+}
+#endif
 int DestroyAttribute(Token* slot) {
     return Api(nullptr, [&] {
         if (!slot) { return kInvalid; }
@@ -155,26 +180,49 @@ int DestroyAttribute(Token* slot) {
         *slot = 0; return 0;
     });
 }
+#ifdef _WIN32
 unsigned __stdcall Run(void* raw) noexcept {
+#else
+void* Run(void* raw) noexcept {
+#endif
     std::unique_ptr<std::shared_ptr<Thread>> payload(static_cast<std::shared_ptr<Thread>*>(raw));
     auto thread = std::move(*payload); payload.reset();
+#ifdef _WIN32
     if (WaitForSingleObject(thread->start, INFINITE) != WAIT_OBJECT_0) {
         UnsupportedApi("native_thread_start_wait", GetLastError(), nullptr);
     }
+#else
+    thread->native_id = kt::diagnostics::HostThreadId();
+    thread->ready.count_down();
+    thread->start.wait();
+#endif
     if (thread->cancelled.load(std::memory_order_acquire)) { return 0; }
     current_thread = thread->token;
     current_guest_priority = thread->guest_priority;
+#ifdef _WIN32
     ULONG_PTR low{}, high{}; MEMORY_BASIC_INFORMATION stack{};
     GetCurrentThreadStackLimits(&low, &high);
     if (VirtualQuery(&payload, &stack, sizeof(stack)) != sizeof(stack)) { UnsupportedApi("native_thread_stack_query", GetLastError(), nullptr); }
-    std::printf("{\"event\":\"native_thread_start\",\"token\":%llu,\"native_id\":%u,\"requested_stack_bytes\":%zu,\"reserved_stack_bytes\":%llu,\"inheritance\":%d,\"guest_priority\":%d,\"native_priority\":%d,\"guest_affinity\":%llu,\"native_affinity\":%llu,\"affinity_policy\":\"host_inherited\"}\n",
-                thread->token, static_cast<unsigned>(GetCurrentThreadId()), thread->stack_bytes,
-                static_cast<unsigned long long>(high - reinterpret_cast<std::uintptr_t>(stack.AllocationBase)), thread->inheritance, thread->guest_priority, GetThreadPriority(GetCurrentThread()), thread->guest_affinity, thread->native_affinity);
+    const auto reserved = high - reinterpret_cast<std::uintptr_t>(stack.AllocationBase);
+    const int priority = GetThreadPriority(GetCurrentThread());
+#else
+    pthread_attr_t actual;
+    if (const int error = pthread_getattr_np(pthread_self(), &actual))
+        UnsupportedApi("native_thread_stack_query", error, nullptr);
+    std::size_t reserved{};
+    const int error = pthread_attr_getstacksize(&actual, &reserved);
+    pthread_attr_destroy(&actual);
+    if (error) UnsupportedApi("native_thread_stack_query", error, nullptr);
+    const int priority = thread->native_priority;
+#endif
+    std::printf("{\"event\":\"native_thread_start\",\"token\":%" PRIu64 ",\"native_id\":%u,\"requested_stack_bytes\":%zu,\"reserved_stack_bytes\":%zu,\"inheritance\":%d,\"guest_priority\":%d,\"native_priority\":%d,\"guest_affinity\":%" PRIu64 ",\"native_affinity\":%" PRIu64 ",\"affinity_policy\":\"host_inherited\"}\n",
+                thread->token, kt::diagnostics::HostThreadId(), thread->stack_bytes,
+                static_cast<std::size_t>(reserved), thread->inheritance, thread->guest_priority, priority, thread->guest_affinity, thread->native_affinity);
     // Clang knows this pointer uses SysV, and preserves the Windows nonvolatile
     // registers around it. Only normal return is implemented; pthread_exit,
     // ELF TLS, cancellation and original C++ unwinding are separate contracts.
     thread->result.store(thread->entry(thread->argument), std::memory_order_release);
-    std::printf("{\"event\":\"native_thread_return\",\"token\":%llu}\n", thread->token);
+    std::printf("{\"event\":\"native_thread_return\",\"token\":%" PRIu64 "}\n", thread->token);
     current_thread = 0;
     current_guest_priority = 700;
     return 0;
@@ -190,21 +238,39 @@ struct StartTransaction {
         // A failed publication may only wake the host trampoline's cancel
         // path. Never terminate a thread or run an unpublished guest entry.
         thread->cancelled.store(true, std::memory_order_release);
+#ifdef _WIN32
         if (!SetEvent(thread->start) || WaitForSingleObject(thread->native, 5000) != WAIT_OBJECT_0) {
             UnsupportedApi("native_thread_creation_rollback", GetLastError(), nullptr);
         }
+#else
+        thread->start.count_down();
+        if (const int error = pthread_join(thread->native, nullptr))
+            UnsupportedApi("native_thread_creation_rollback", error, nullptr);
+#endif
     }
 };
 int Create(Token* output, const Token* attribute, Entry entry, void* argument, const char* name,
            const void* caller, bool fixture = false, bool fail_commit = false, bool fail_priority = false, bool fail_affinity = false) {
     return Api(caller, [&] {
         if (!output || !entry || (!fixture && !NativeExecutableAddress(reinterpret_cast<std::uintptr_t>(entry)))) { return kInvalid; }
+#ifdef _WIN32
         wchar_t description[32]{};
         if (name) {
             int length = 0;
             while (length < 32 && name[length]) { ++length; }
             if (length == 32 || (length && !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, length, description, 31))) { return kInvalid; }
         }
+#else
+        char description[16]{};
+        if (name) {
+            const auto length = strnlen(name, 32);
+            if (length == 32 || !g_utf8_validate(name, length, nullptr)) return kInvalid;
+            // Linux includes the terminator in its 16-byte thread-name limit.
+            auto copy = std::min(length, sizeof(description) - 1);
+            while (copy && copy < length && (static_cast<unsigned char>(name[copy]) & 0xc0) == 0x80) --copy;
+            std::memcpy(description, name, copy);
+        }
+#endif
         auto thread = std::make_shared<Thread>();
         thread->entry = entry; thread->argument = argument; thread->stack_bytes = kDefaultStack;
         Pending pending;
@@ -223,6 +289,7 @@ int Create(Token* output, const Token* attribute, Entry entry, void* argument, c
             if (thread->stack_bytes > UINT32_MAX || registry.threads.size() + registry.pending >= 1024) { return kAgain; }
             thread->token = Next(); ++registry.pending; pending.active = true;
         }
+#ifdef _WIN32
         if (thread->inheritance == 4) {
             thread->native_priority = GetThreadPriority(GetCurrentThread());
             if (thread->native_priority == THREAD_PRIORITY_ERROR_RETURN) { return kAgain; }
@@ -239,15 +306,39 @@ int Create(Token* output, const Token* attribute, Entry entry, void* argument, c
         if (fail_priority || !SetThreadPriority(thread->native, thread->native_priority) || GetThreadPriority(thread->native) != thread->native_priority) { return kAgain; }
         if (fail_affinity || !ApplyAffinity(*thread)) { return kAgain; }
         if (description[0] && FAILED(SetThreadDescription(thread->native, description))) { return kAgain; }
+#else
+        pthread_attr_t attr;
+        if (pthread_attr_init(&attr)) return kAgain;
+        struct Attributes { pthread_attr_t* value; ~Attributes() { pthread_attr_destroy(value); } } attributes{&attr};
+        if (pthread_attr_setstacksize(&attr, thread->stack_bytes)) return kAgain;
+        auto payload = std::make_unique<std::shared_ptr<Thread>>(thread);
+        if (pthread_create(&thread->native, &attr, Run, payload.get())) return kAgain;
+        (void)payload.release();
+        StartTransaction transaction{thread};
+        thread->ready.wait();
+        // Keep the caller's scheduling policy and CPU set. Ordinary Linux
+        // processes can create guest workers without real-time privileges.
+        int policy{};
+        sched_param parameters{};
+        if (fail_priority || pthread_getschedparam(thread->native, &policy, &parameters)) return kAgain;
+        thread->native_priority = parameters.sched_priority;
+        if (fail_affinity) return kAgain;
+        thread->native_affinity = ObservedAffinity(thread->native);
+        if (description[0] && pthread_setname_np(thread->native, description)) return kAgain;
+#endif
         {
             std::lock_guard lock(registry.gate);
             if (fail_commit) { throw std::bad_alloc(); }
             registry.threads.emplace(thread->token, thread);
             *output = thread->token;
         }
+#ifdef _WIN32
         if (!SetEvent(thread->start)) { UnsupportedApi("native_thread_publish_signal", GetLastError(), caller); }
+#else
+        thread->start.count_down();
+#endif
         transaction.committed = true;
-        std::printf("{\"event\":\"native_thread_create\",\"token\":%llu,\"native_id\":%u,\"requested_stack_bytes\":%zu}\n",
+        std::printf("{\"event\":\"native_thread_create\",\"token\":%" PRIu64 ",\"native_id\":%u,\"requested_stack_bytes\":%zu}\n",
                     thread->token, thread->native_id, thread->stack_bytes);
         return 0;
     });
@@ -271,16 +362,22 @@ int Join(Token token, void** output, const void* caller) {
             target = found->second; target->joining = true;
             if (self) { self->waiting_for = token; }
         }
-        const auto wait = WaitForSingleObject(target->native, INFINITE);
+#ifdef _WIN32
+        const bool joined = WaitForSingleObject(target->native, INFINITE) == WAIT_OBJECT_0;
+        const auto error = joined ? 0 : GetLastError();
+#else
+        const int error = pthread_join(target->native, nullptr);
+        const bool joined = error == 0;
+#endif
         {
             std::lock_guard lock(registry.gate);
             if (self) { self->waiting_for = 0; }
-            if (wait == WAIT_OBJECT_0) { registry.threads.erase(token); }
+            if (joined) { registry.threads.erase(token); }
             else { target->joining = false; }
         }
-        if (wait != WAIT_OBJECT_0) { UnsupportedApi("native_thread_join_wait", GetLastError(), caller); }
+        if (!joined) { UnsupportedApi("native_thread_join_wait", error, caller); }
         if (output) { *output = target->result.load(std::memory_order_acquire); }
-        std::printf("{\"event\":\"native_thread_join\",\"token\":%llu}\n", token); return 0;
+        std::printf("{\"event\":\"native_thread_join\",\"token\":%" PRIu64 "}\n", token); return 0;
     });
 }
 int KT_SYSV AttributeInit(Token* output) { return Init(output); }
@@ -294,6 +391,7 @@ int KT_SYSV ThreadCreate(Token* output, const Token* attr, Entry entry, void* ar
 }
 int KT_SYSV ThreadJoin(Token token, void** result) { return Join(token, result, __builtin_return_address(0)); }
 
+#ifdef _WIN32
 struct Fixture {
     HANDLE entered{}, release{};
     std::atomic<unsigned> calls{}, native_id{};
@@ -326,6 +424,7 @@ void* KT_SYSV ReturnAffinity(void*) {
     if (!GetThreadGroupAffinity(GetCurrentThread(), &actual) || actual.Group != 0) { return nullptr; }
     return reinterpret_cast<void*>(actual.Mask);
 }
+#endif
 }
 
 std::uint64_t ResolveThreadImport(std::string_view identifier) {
@@ -344,11 +443,16 @@ int NativeGuestThreadPriority() {
     return current_guest_priority;
 }
 std::uint64_t NativeHostAffinityForDiagnostics(std::uint64_t guest) {
+#ifdef _WIN32
     DWORD_PTR available{}, system{};
     if (GetActiveProcessorGroupCount() != 1 ||
         !GetProcessAffinityMask(GetCurrentProcess(), &available, &system)) { return 0; }
     return MapAffinity(guest, available);
+#else
+    return MapAffinity(guest, ObservedAffinity(pthread_self()));
+#endif
 }
+#ifdef _WIN32
 bool ThreadAffinitySelfTest() {
     bool passed = true;
     const auto check = [&](bool value, const char* name) {
@@ -471,3 +575,4 @@ bool ThreadSelfTest() {
     CloseHandle(fixture.entered); CloseHandle(fixture.release);
     std::printf("{\"event\":\"thread_self_test\",\"passed\":%s}\n", passed ? "true" : "false"); return passed;
 }
+#endif

@@ -5,7 +5,11 @@
 #include "native_async_log.h"
 #include "diagnostics/timing_trace.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
+#include <chrono>
+#include <cinttypes>
 #include <algorithm>
 #include <condition_variable>
 #include <cstdio>
@@ -41,6 +45,7 @@ private:
         return static_cast<std::uint64_t>(value);
     }
 };
+#ifdef _WIN32
 std::uint64_t Qpc() {
     LARGE_INTEGER value{};
     if (!QueryPerformanceCounter(&value) || value.QuadPart < 0) { throw std::runtime_error("Display QPC failed"); }
@@ -51,6 +56,13 @@ std::uint64_t Frequency() {
     if (!QueryPerformanceFrequency(&value) || value.QuadPart <= 0) { throw std::runtime_error("Display QPC frequency failed"); }
     return static_cast<std::uint64_t>(value.QuadPart);
 }
+#else
+std::uint64_t Qpc() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+constexpr std::uint64_t Frequency() { return 1000000000; }
+#endif
 constexpr int kInvalidQueue = static_cast<int>(0x8029000cu), kInvalidHandle = static_cast<int>(0x8029000bu);
 }
 
@@ -63,7 +75,9 @@ struct NativeDisplayClock::Impl {
     mutable std::mutex mutex;
     std::mutex lifecycle;
     std::condition_variable changed;
+#ifdef _WIN32
     HANDLE stop{}, timer{};
+#endif
     std::thread thread;
     bool closed{};
     unsigned divider = 1;
@@ -78,21 +92,29 @@ struct NativeDisplayClock::Impl {
     ~Impl() {
         try { Stop(); }
         catch (...) { UnsupportedApi("native_display_clock_shutdown", 0, nullptr); }
+#ifdef _WIN32
         if (timer) { CloseHandle(timer); }
         if (stop) { CloseHandle(stop); }
+#endif
     }
     void Start() {
+#ifdef _WIN32
         stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_MODIFY_STATE | SYNCHRONIZE);
         if (!timer && GetLastError() == ERROR_INVALID_PARAMETER) {
             timer = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_MODIFY_STATE | SYNCHRONIZE);
         }
         if (!stop || !timer) { throw std::runtime_error("Could not create display clock wait handles"); }
+#endif
         thread = std::thread([this] {
             try { Run(); }
             catch (const std::exception& error) {
                 std::fprintf(stderr, "Display clock error: %s\n", error.what());
+#ifdef _WIN32
                 UnsupportedApi("native_display_clock_worker", GetLastError(), nullptr);
+#else
+                UnsupportedApi("native_display_clock_worker", 0, nullptr);
+#endif
             }
         });
     }
@@ -100,7 +122,9 @@ struct NativeDisplayClock::Impl {
         std::lock_guard lifetime(lifecycle);
         { std::lock_guard lock(mutex); closed = true; }
         changed.notify_all();
+#ifdef _WIN32
         if (stop) { SetEvent(stop); }
+#endif
         if (thread.joinable()) { thread.join(); }
         std::lock_guard lock(mutex);
         for (const auto& subscription : subscriptions) { (void)RemoveNativeVideoEvent(subscription.queue, subscription.ident, owner); }
@@ -112,6 +136,7 @@ struct NativeDisplayClock::Impl {
             const auto elapsed = Qpc() - start;
             const auto deadline = period.Deadline(previous + 1);
             if (elapsed < deadline) {
+#ifdef _WIN32
                 const auto relative = period.Relative100ns(deadline - elapsed);
                 if (relative > static_cast<std::uint64_t>((std::numeric_limits<LONGLONG>::max)())) { throw std::overflow_error("Display wait overflow"); }
                 LARGE_INTEGER due{};
@@ -121,6 +146,12 @@ struct NativeDisplayClock::Impl {
                 const auto result = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
                 if (result == WAIT_OBJECT_0) { return; }
                 if (result != WAIT_OBJECT_0 + 1) { throw std::runtime_error("Display timer wait failed"); }
+#else
+                const auto target = std::chrono::time_point<std::chrono::steady_clock, std::chrono::nanoseconds>(
+                    std::chrono::nanoseconds(start + deadline));
+                std::unique_lock lock(mutex);
+                if (changed.wait_until(lock, target, [this] { return closed; })) return;
+#endif
             }
             const auto count = period.Count(Qpc() - start);
             if (count <= previous) { continue; }
@@ -143,7 +174,7 @@ struct NativeDisplayClock::Impl {
 NativeDisplayClock::NativeDisplayClock(std::uint64_t owner, std::uint32_t numerator, std::uint32_t denominator)
     : impl_(std::make_unique<Impl>(owner, numerator, denominator)) {
     impl_->Start();
-    std::printf("{\"event\":\"native_display_clock_start\",\"source\":\"software_reference\",\"numerator\":%u,\"denominator\":%u,\"owner\":%llu}\n", numerator, denominator, owner);
+    std::printf("{\"event\":\"native_display_clock_start\",\"source\":\"software_reference\",\"numerator\":%u,\"denominator\":%u,\"owner\":%" PRIu64 "}\n", numerator, denominator, owner);
 }
 NativeDisplayClock::~NativeDisplayClock() = default;
 void NativeDisplayClock::Stop() { impl_->Stop(); }
@@ -163,8 +194,8 @@ NativeDisplayClock::FlipOpportunity NativeDisplayClock::ReserveFlipOpportunity()
     std::lock_guard lock(impl_->mutex);
     const FlipOpportunity opportunity{(impl_->status.count / impl_->divider + 1) * impl_->divider, impl_->rate_revision};
     if (kt::diagnostics::TimingTraceEnabled()) {
-        NativeLogf("{\"event\":\"native_pacing_reserve\",\"clock_us\":%llu,\"qpc\":%llu,\"qpc_frequency\":%llu,\"target_qpc\":%llu,\"counter\":%llu,\"target_counter\":%llu,\"revision\":%llu,\"divider\":%u,\"thread\":%lu}\n",
-            kt::diagnostics::MonotonicMicroseconds(),Qpc(),impl_->frequency,impl_->start+impl_->period.Deadline(opportunity.counter),impl_->status.count,opportunity.counter,opportunity.revision,impl_->divider,GetCurrentThreadId());
+        NativeLogf("{\"event\":\"native_pacing_reserve\",\"clock_us\":%" PRIu64 ",\"qpc\":%" PRIu64 ",\"qpc_frequency\":%" PRIu64 ",\"target_qpc\":%" PRIu64 ",\"counter\":%" PRIu64 ",\"target_counter\":%" PRIu64 ",\"revision\":%" PRIu64 ",\"divider\":%u,\"thread\":%u}\n",
+            kt::diagnostics::MonotonicMicroseconds(),Qpc(),impl_->frequency,impl_->start+impl_->period.Deadline(opportunity.counter),impl_->status.count,opportunity.counter,opportunity.revision,impl_->divider,kt::diagnostics::HostThreadId());
     }
     return opportunity;
 }
@@ -195,7 +226,7 @@ bool NativeDisplayClock::WaitFlipOpportunity(FlipOpportunity opportunity) {
                 const auto count = impl_->status.count, notify = impl_->notified_clock_us, published = impl_->published_qpc;
                 const auto target = impl_->start+impl_->period.Deadline(opportunity.counter);
                 lock.unlock();
-                NativeLogf("{\"event\":\"native_pacing_wait\",\"began_clock_us\":%llu,\"locked_clock_us\":%llu,\"clock_us\":%llu,\"notified_clock_us\":%llu,\"published_qpc\":%llu,\"target_qpc\":%llu,\"target_counter\":%llu,\"completed_counter\":%llu,\"thread\":%lu}\n",began,locked,ended,notify,published,target,opportunity.counter,count,GetCurrentThreadId());
+                NativeLogf("{\"event\":\"native_pacing_wait\",\"began_clock_us\":%" PRIu64 ",\"locked_clock_us\":%" PRIu64 ",\"clock_us\":%" PRIu64 ",\"notified_clock_us\":%" PRIu64 ",\"published_qpc\":%" PRIu64 ",\"target_qpc\":%" PRIu64 ",\"target_counter\":%" PRIu64 ",\"completed_counter\":%" PRIu64 ",\"thread\":%u}\n",began,locked,ended,notify,published,target,opportunity.counter,count,kt::diagnostics::HostThreadId());
             }
             return true;
         }
@@ -266,11 +297,11 @@ bool DisplayClockSelfTest() {
     bool cancelled = false;
     std::thread waiter([&] { cancelled = !slow.WaitVblank(); });
     bool waiting = false;
-    const auto timeout = GetTickCount64() + 500;
-    while (GetTickCount64() < timeout) {
+    const auto timeout = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    while (std::chrono::steady_clock::now() < timeout) {
         { std::lock_guard lock(slow.impl_->mutex); waiting = slow.impl_->waiters != 0; }
         if (waiting) { break; }
-        Sleep(0);
+        std::this_thread::yield();
     }
     slow.Stop();
     waiter.join();

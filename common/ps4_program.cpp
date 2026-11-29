@@ -4,8 +4,13 @@
 #include <set>
 #include <stdexcept>
 
+#ifdef _WIN32
 #include <Windows.h>
 #include <bcrypt.h>
+#else
+#include <glib.h>
+#include <memory>
+#endif
 #include <fstream>
 
 namespace cave::ps4 {
@@ -90,6 +95,7 @@ std::uint64_t LittleEndian(std::span<const std::uint8_t> bytes,std::size_t at,st
     return value;
 }
 struct ProgramHash {
+#ifdef _WIN32
     BCRYPT_HASH_HANDLE handle{};
     ProgramHash() {
         if (BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE,&handle,nullptr,0,nullptr,0,0)<0)
@@ -110,6 +116,16 @@ struct ProgramHash {
         for (const auto byte:digest) {result+=hex[byte>>4];result+=hex[byte&15];}
         return result;
     }
+#else
+    std::unique_ptr<GChecksum,decltype(&g_checksum_free)> handle{g_checksum_new(G_CHECKSUM_SHA256),g_checksum_free};
+    ProgramHash() {
+        if (!handle) throw std::bad_alloc();
+    }
+    void Add(std::span<const std::uint8_t> bytes) {
+        if (!bytes.empty()) g_checksum_update(handle.get(),bytes.data(),bytes.size());
+    }
+    std::string Finish() {return g_checksum_get_string(handle.get());}
+#endif
 };
 
 // Firmware backports change the SDK word in the process/module parameters

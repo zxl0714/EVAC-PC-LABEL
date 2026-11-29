@@ -10,7 +10,7 @@
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/texture_cache/image.h"
-#include <Windows.h>
+#include "presentation_window.h"
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -41,11 +41,7 @@ struct Session {
   bool shared_present_queue = false;
   Session(const HostSettings &settings, CacheMemoryBackend &memory)
       : memory_scope{memory},
-        window{Frontend::WindowSystemInfo{
-            .render_surface = settings.native_window,
-            .type = (settings.native_window || settings.presentation_support)
-                        ? Frontend::WindowSystemType::Windows
-                        : Frontend::WindowSystemType::Headless}} {
+        window{WindowInfo(settings.native_window, &settings)} {
     vsync = settings.vsync;
     shared_present_queue = settings.diagnostic_shared_present_queue;
     ConfigureHost(settings);
@@ -111,11 +107,11 @@ bool Guard(RuntimeError *output, Function operation) noexcept {
     return true;
   } catch (const std::exception &error) {
     if (output) {
-      strncpy_s(output->message, error.what(), _TRUNCATE);
+      std::snprintf(output->message, sizeof(output->message), "%s", error.what());
     }
   } catch (...) {
     if (output) {
-      strcpy_s(output->message, "Unknown GPU runtime error");
+      std::snprintf(output->message, sizeof(output->message), "Unknown GPU runtime error");
     }
   }
   return false;
@@ -162,7 +158,7 @@ bool Access(void *context, std::uint64_t address, std::uint64_t bytes,
     }
     if (began) {
       const auto ended=kt::diagnostics::MonotonicMicroseconds();
-      if (ended-began>=250) TimingLog("{\"event\":\"native_gpu_memory_access\",\"began_clock_us\":%llu,\"clock_us\":%llu,\"thread\":%lu,\"bytes\":%llu,\"write\":%s}\n",began,ended,GetCurrentThreadId(),bytes,write?"true":"false");
+      if (ended-began>=250) TimingLog("{\"event\":\"native_gpu_memory_access\",\"began_clock_us\":%llu,\"clock_us\":%llu,\"thread\":%lu,\"bytes\":%llu,\"write\":%s}\n",began,ended,HostThreadId(),bytes,write?"true":"false");
     }
   });
 }
@@ -342,14 +338,13 @@ bool SetWindow(void *context, void *window, RuntimeError *error) noexcept {
   return Guard(error, [&] {
     auto &session = Get(context);
     Require(
-        !window || IsWindow(static_cast<HWND>(window)),
-        "Window binding requires a live HWND and presentation-enabled device");
+        !window || ValidWindow(window),
+        "Window binding requires a live window and presentation-enabled device");
     std::lock_guard lock(session.input_presenter_mutex);
     session.Drain();
     session.presenter.reset();
     if(!window)session.rasterizer->GetPipelineCache().SaveDiskCache();
-    session.window = Frontend::WindowSDL{Frontend::WindowSystemInfo{
-        .render_surface = window, .type = Frontend::WindowSystemType::Windows}};
+    session.window = Frontend::WindowSDL{WindowInfo(window)};
     if (window) {
       session.presenter = std::make_unique<Presenter>(
           *session.instance, session.window, *session.scheduler,
@@ -371,7 +366,13 @@ bool Clear(void* context, RuntimeError* error) noexcept {
 }
 } // namespace
 } // namespace Ketsui::GpuCore
-extern "C" __declspec(dllexport) bool
+extern "C"
+#ifdef _WIN32
+__declspec(dllexport)
+#else
+__attribute__((visibility("default")))
+#endif
+bool
 KetsuiGpuRuntimeGetApi(std::uint32_t version, std::uint32_t bytes,
                        Ketsui::GpuCore::RuntimeApi *output) noexcept {
   using namespace Ketsui::GpuCore;

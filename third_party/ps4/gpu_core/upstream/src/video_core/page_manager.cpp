@@ -278,7 +278,7 @@ struct PageManager::Impl {
     Common::MultiLevelPageTable<MutexTraits> locks;
 };
 
-#ifdef __linux__
+#if defined(__linux__) && !defined(KETSUI_HOST_MEMORY)
 struct UffdImpl : public PageManager::Impl {
 private:
     std::jthread ufd_thread;
@@ -439,7 +439,7 @@ struct SignalImpl : public PageManager::Impl {
 };
 
 PageManager::PageManager(Vulkan::Rasterizer* rasterizer_) {
-#ifdef __linux__
+#if defined(__linux__) && !defined(KETSUI_HOST_MEMORY)
     if (EmulatorSettings.IsUserfaultfdTracking()) {
         try {
             impl = std::make_unique<UffdImpl>(rasterizer_);

@@ -1,3 +1,4 @@
+#ifdef _WIN32
 #include "hosted_graphics_info.h"
 #include <Windows.h>
 #include <Psapi.h>
@@ -120,3 +121,22 @@ void ReadRtssVersion(char (&value)[48]) noexcept {
             unsigned(LOWORD(info.dwFileVersionMS)), unsigned(HIWORD(info.dwFileVersionLS)), unsigned(LOWORD(info.dwFileVersionLS)));
 }
 }
+#else
+#include "hosted_graphics_info.h"
+#include <cstdio>
+#include <cstring>
+#include <link.h>
+
+namespace cave::ps2 {
+void LogHostedGraphicsImages() noexcept {
+    dl_iterate_phdr([](dl_phdr_info* image, size_t, void*) {
+        const char* name = image->dlpi_name;
+        if (!*name || std::strstr(name, "libvulkan"))
+            std::fprintf(stderr, "[ps2-dl-wsi] image=%s base=%p\n",
+                         *name ? name : "runtime", reinterpret_cast<void*>(image->dlpi_addr));
+        return 0;
+    }, nullptr);
+}
+void ReadRtssVersion(char (&value)[48]) noexcept { std::snprintf(value,sizeof(value),"not-loaded"); }
+}
+#endif

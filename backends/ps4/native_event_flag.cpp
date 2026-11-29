@@ -7,6 +7,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <cinttypes>
 #include <cstring>
 #include <list>
 #include <map>
@@ -39,7 +40,7 @@ struct Registry {
     Handle next = 0x4556460000000001ull;
 } registry;
 std::atomic<unsigned> wait_logs{}, set_logs{};
-template<typename Function> __declspec(noinline) int Api(const void* caller, Function&& function) {
+template<typename Function> [[gnu::noinline]] int Api(const void* caller, Function&& function) {
     try { return function(); }
     catch (const std::bad_alloc&) { return kMemory; }
     catch (...) { UnsupportedApi("native_event_flag_host", 0, caller); }
@@ -71,7 +72,7 @@ int Create(Handle* output, const char* name, unsigned attributes, std::uint64_t 
         std::lock_guard lock(registry.mutex);
         if (registry.flags.size() >= 256 || registry.next == UINT64_MAX) { return kMemory; }
         const auto id = registry.next++; registry.flags.emplace(id, flag); *output = id;
-        std::printf("{\"event\":\"native_event_flag_create\",\"handle\":%llu,\"attr\":%u,\"initial_bits\":%llu,\"name_bytes\":%zu}\n", id, attributes, initial, bytes);
+        std::printf("{\"event\":\"native_event_flag_create\",\"handle\":%" PRIu64 ",\"attr\":%u,\"initial_bits\":%" PRIu64 ",\"name_bytes\":%zu}\n", id, attributes, initial, bytes);
         return 0;
     });
 }
@@ -96,7 +97,7 @@ int Wait(Handle id, std::uint64_t bits, unsigned mode, std::uint64_t* output, un
         const auto start = std::chrono::steady_clock::now();
         const unsigned budget = timeout ? *timeout : 0;
         const auto sequence = wait_logs.fetch_add(1);
-        if (sequence < 32) { std::printf("{\"event\":\"native_event_flag_wait_begin\",\"handle\":%llu,\"bits\":%llu,\"mode\":%u,\"timed\":%s}\n", id, bits, mode, timeout ? "true" : "false"); }
+        if (sequence < 32) { std::printf("{\"event\":\"native_event_flag_wait_begin\",\"handle\":%" PRIu64 ",\"bits\":%" PRIu64 ",\"mode\":%u,\"timed\":%s}\n", id, bits, mode, timeout ? "true" : "false"); }
         try {
             if (timeout) {
                 if (!waiter.ready.wait_until(lock, start + std::chrono::microseconds(budget), [&] { return waiter.result != kPending; })) {
@@ -109,7 +110,7 @@ int Wait(Handle id, std::uint64_t bits, unsigned mode, std::uint64_t* output, un
             const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count();
             *timeout = waiter.result || elapsed >= budget ? 0 : budget - static_cast<unsigned>(elapsed);
         }
-        if (sequence < 32) { std::printf("{\"event\":\"native_event_flag_wait_end\",\"handle\":%llu,\"result\":%d,\"result_bits\":%llu}\n", id, waiter.result, waiter.result_bits); }
+        if (sequence < 32) { std::printf("{\"event\":\"native_event_flag_wait_end\",\"handle\":%" PRIu64 ",\"result\":%d,\"result_bits\":%" PRIu64 "}\n", id, waiter.result, waiter.result_bits); }
         return waiter.result;
     });
 }
@@ -119,7 +120,7 @@ int Set(Handle id, std::uint64_t bits, bool clear, const void* caller) {
         std::lock_guard lock(flag->mutex); if (flag->deleted) { return kMissing; }
         // ClearEventFlag takes a preservation mask, unlike CLEAR_PAT wait mode.
         if (clear) { flag->bits &= bits; } else { flag->bits |= bits; Grant(*flag); }
-        if (set_logs.fetch_add(1) < 32) { std::printf("{\"event\":\"native_event_flag_update\",\"handle\":%llu,\"clear\":%s,\"bits\":%llu}\n", id, clear ? "true" : "false", flag->bits); }
+        if (set_logs.fetch_add(1) < 32) { std::printf("{\"event\":\"native_event_flag_update\",\"handle\":%" PRIu64 ",\"clear\":%s,\"bits\":%" PRIu64 "}\n", id, clear ? "true" : "false", flag->bits); }
         return 0;
     });
 }

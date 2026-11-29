@@ -2,10 +2,10 @@
 set_source_files_properties(performance/core_frame.cpp PROPERTIES
     COMPILE_DEFINITIONS "$<TARGET_PROPERTY:GUWANGE_CORE_DEFINITIONS>")
 function(guwange_add_overlay name)
-    include("${CMAKE_SOURCE_DIR}/generated/guwange/${name}/sources.cmake")
+    include("${CAVE_GENERATED_DIR}/guwange/${name}/sources.cmake")
     add_library(guwange_${name} SHARED ${GENERATED_SOURCES})
     target_include_directories(guwange_${name} PRIVATE
-        "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/generated/guwange/${name}")
+        "${CMAKE_SOURCE_DIR}" "${CAVE_GENERATED_DIR}/guwange/${name}")
     target_compile_options(guwange_${name} PRIVATE -fno-char8_t)
     target_link_libraries(guwange_${name} PRIVATE rex::runtime)
     if(NOT name STREQUAL "Guwange01_coop_x360")
@@ -19,6 +19,12 @@ function(guwange_add_overlay name)
         endif()
         set_property(TARGET guwange_${name} PROPERTY GUWANGE_CORE_DEFINITIONS
             "GUWANGE_CORE_CONTEXT=${core_context};GUWANGE_CORE_NAME=\"${name}\"")
+    endif()
+    set_target_properties(guwange_${name} PROPERTIES PREFIX "")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Overlays share guest addresses and generated symbol names.
+        target_link_options(guwange_${name} PRIVATE "LINKER:-Bsymbolic")
+        install(TARGETS guwange_${name} LIBRARY DESTINATION runtime/games/guwange)
     endif()
     rexglue_configure_module_target(guwange_${name} HOST guwange)
 endfunction()

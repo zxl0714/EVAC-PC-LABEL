@@ -117,6 +117,11 @@ def audit_source(root=ROOT):
               **daioujou_analysis_sources(root), **rtype_analysis_sources(root)}
     wsl_driver_sources = {'tools/ps2-gs/wsl/build.sh', 'tools/ps2-gs/wsl/run-ps2.sh',
                           'tools/ps2-gs/wsl/dozen.patch'}
+    movie_fixtures = {
+        # FFmpeg testsrc2 for PS2 save/load, and red frames with an AAC tone for PS4.
+        'tests/fixtures/ps2-mpeg-open-gop.m2v': '053d989f50649045c0deab488576ee425c306f601372b067f975cf90ed739924',
+        'tests/fixtures/media/red-aac-v1.mp4': 'a9bd25cf8702fc6b02dfbe57458c511915e69520f2265c4842996a9638424e66',
+    }
     count, total = 0, 0
     for name in names:
         if not name.isascii():
@@ -129,10 +134,9 @@ def audit_source(root=ROOT):
             raise ValueError(f'Local data in source selection: {name}')
         path = root / name
         reject_link(path)
-        if name == 'tests/fixtures/ps2-mpeg-open-gop.m2v':
-            # Generated from FFmpeg testsrc2 for the PS2 movie save/load regression.
-            if digest(path) != '053d989f50649045c0deab488576ee425c306f601372b067f975cf90ed739924':
-                raise ValueError('PS2 decoder test fixture differs from its synthetic source')
+        if name in movie_fixtures:
+            if digest(path) != movie_fixtures[name]:
+                raise ValueError(f'Decoder test fixture differs from its synthetic source: {name}')
             count += 1
             total += path.stat().st_size
             continue

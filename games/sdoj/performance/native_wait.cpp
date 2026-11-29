@@ -1,3 +1,4 @@
+#include "../../../backends/xbox360/platform/module_symbols.h"
 #include "native_wait.h"
 #include "../guest_layout.h"
 #include "word_wait.h"
@@ -18,7 +19,7 @@ REXCVAR_DEFINE_BOOL(sdoj_poll_callers, false, "Diagnostics",
 REXCVAR_DEFINE_BOOL(sdoj_host_tick_wait, true, "SDOJ",
     "Park the original module tick poll without changing frame delay")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-extern "C" __declspec(dllexport) bool SdojNativeTickWaitEnabled() {
+extern "C" CAVE_MODULE_EXPORT bool SdojNativeTickWaitEnabled() {
     return REXCVAR_GET(sdoj_host_tick_wait);
 }
 

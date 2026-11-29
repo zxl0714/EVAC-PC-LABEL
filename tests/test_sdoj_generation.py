@@ -202,8 +202,8 @@ class SdojGenerationTests(unittest.TestCase):
         bridge = (ROOT / 'games/sdoj/diagnostics/input_module_trace.cpp').read_text(encoding='utf-8')
         self.assertIn('std::try_to_lock', host)
         self.assertIn('gate.unlock();', host)
-        self.assertIn('GetProcAddress', bridge)
-        self.assertIn('extern "C" __declspec(dllexport) void SdojCoreInputEvent', host)
+        self.assertIn('HostFunction<Sink>("SdojCoreInputEvent")', bridge)
+        self.assertIn('extern "C" CAVE_MODULE_EXPORT void SdojCoreInputEvent', host)
         self.assertNotIn('REX_STORE_', bridge)
 
     def test_tilemap_initialization_uses_each_modules_own_allocation_return(self):

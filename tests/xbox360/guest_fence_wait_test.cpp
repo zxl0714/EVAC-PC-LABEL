@@ -8,6 +8,11 @@
 #include <stdexcept>
 #include <thread>
 #include <vector>
+#ifdef __linux__
+#include <sys/mman.h>
+#include <unistd.h>
+#include <time.h>
+#endif
 
 using namespace std::chrono_literals;
 using espgaluda2::performance::FencePending;
@@ -25,6 +30,7 @@ void Require(bool yes, const char* message) {
     ++checks;
     if (!yes) throw std::runtime_error(message);
 }
+#ifdef _WIN32
 std::uint64_t Ticks(FILETIME t) {return (std::uint64_t(t.dwHighDateTime)<<32)|t.dwLowDateTime;}
 double CpuMs() {
     FILETIME created{},exited{},kernel{},user{};
@@ -32,6 +38,14 @@ double CpuMs() {
         throw std::runtime_error("GetThreadTimes");
     return (Ticks(kernel)+Ticks(user))/10000.0;
 }
+#else
+double CpuMs() {
+    timespec time{};
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time) != 0)
+        throw std::runtime_error("clock_gettime");
+    return time.tv_sec * 1000.0 + time.tv_nsec / 1000000.0;
+}
+#endif
 int main() {
     try {
         OffsetMemory offset_memory;
@@ -49,11 +63,22 @@ int main() {
         }
         // Two aliases of the same physical backing. Both wait/notify endpoints
         // use the canonical one even when the native predicate reads the other.
+#ifdef _WIN32
         HANDLE mapping=CreateFileMappingW(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,65536,nullptr);
         Require(mapping!=nullptr,"Create alias backing");
         auto* canonical=static_cast<std::uint32_t*>(MapViewOfFile(mapping,FILE_MAP_ALL_ACCESS,0,0,65536));
         auto* alias=static_cast<std::uint32_t*>(MapViewOfFile(mapping,FILE_MAP_ALL_ACCESS,0,0,65536));
         Require(canonical && alias && canonical!=alias,"Distinct aliases");
+#else
+        const int mapping = memfd_create("fence-wait-test", MFD_CLOEXEC);
+        Require(mapping >= 0 && ftruncate(mapping, 65536) == 0, "Create alias backing");
+        auto map = [mapping] {
+            return static_cast<std::uint32_t*>(mmap(nullptr, 65536, PROT_READ | PROT_WRITE, MAP_SHARED, mapping, 0));
+        };
+        auto* canonical = map();
+        auto* alias = map();
+        Require(canonical != MAP_FAILED && alias != MAP_FAILED && canonical != alias, "Distinct aliases");
+#endif
         std::atomic_ref<std::uint32_t> value(*canonical), native(*alias);
         value.store(0);
         Require(!WaitGuestMemoryWord(canonical,0,0),"Unchanged word bounded timeout");
@@ -101,7 +126,11 @@ int main() {
             std::cout<<"park="<<park<<" worker_cpu_ms="<<worker.get()<<'\n';
             Require(!failed.load(),"Sixty producer handoffs");
         }
+#ifdef _WIN32
         UnmapViewOfFile(alias);UnmapViewOfFile(canonical);CloseHandle(mapping);
+#else
+        munmap(canonical,65536); munmap(alias,65536); close(mapping);
+#endif
         std::cout<<checks<<" guest fence checks passed\n";
         return 0;
     } catch (const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

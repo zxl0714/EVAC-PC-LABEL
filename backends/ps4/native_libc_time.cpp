@@ -2,7 +2,7 @@
 #include "native_memory.h"
 #include "native_rtc.h"
 #include "native_diagnostics.h"
-#include <windows.h>
+#include "memory/host_read.h"
 #include <algorithm>
 #include <atomic>
 #include <array>
@@ -22,8 +22,7 @@ static_assert(sizeof(GuestTm) == 36 && offsetof(GuestTm, year) == 20 && offsetof
 constexpr std::int64_t kMinimum = -62135596800ll, kMaximum = 253402300799ll;
 thread_local GuestTm calendar_storage{}; // gmtime/localtime share one per-thread result, as the original libc does.
 template<class T> bool Read(const T* input, T& output) {
-    SIZE_T bytes{};
-    return input && ReadProcessMemory(GetCurrentProcess(), input, &output, sizeof(T), &bytes) && bytes == sizeof(T);
+    return input && kt::memory::ReadHostBytes(input, &output, sizeof(T)) == sizeof(T);
 }
 bool Writable(const void* address, std::size_t bytes) {
     return address && NativeMemoryWritable(address, bytes);

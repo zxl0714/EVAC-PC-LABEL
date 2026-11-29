@@ -4,6 +4,14 @@
 #include "ps2_upstream_runtime_macros.h"
 #include <bit>
 
+#ifdef _MSC_VER
+#define EVAC_PS2_FORCE_INLINE __forceinline
+#define EVAC_PS2_NOINLINE __declspec(noinline)
+#else
+#define EVAC_PS2_FORCE_INLINE inline __attribute__((always_inline))
+#define EVAC_PS2_NOINLINE __attribute__((noinline))
+#endif
+
 namespace cave::ps2 {
 // The EE truncates CVT.W.S regardless of the host rounding mode.
 inline int32_t ConvertSingleToWord(float value) {
@@ -22,42 +30,42 @@ inline int32_t ConvertSingleToWord(float value) {
 // duplicates substantially more native code than the operation itself.
 // Constant-address FAST_READ/FAST_WRITE operations retain their inline path.
 namespace cave::ps2::detail {
-__forceinline uint8_t Read8(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr) {
+EVAC_PS2_FORCE_INLINE uint8_t Read8(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr) {
     return PS2Runtime::isSpecialAddress(addr) ? runtime->Load8(rdram, ctx, addr)
                                             : Ps2FastRead8(rdram, addr);
 }
-__forceinline uint16_t Read16(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr) {
+EVAC_PS2_FORCE_INLINE uint16_t Read16(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr) {
     return PS2Runtime::isSpecialAddress(addr) ? runtime->Load16(rdram, ctx, addr)
                                             : Ps2FastRead16(rdram, addr);
 }
-__forceinline uint32_t Read32(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr) {
+EVAC_PS2_FORCE_INLINE uint32_t Read32(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr) {
     return PS2Runtime::isSpecialAddress(addr) ? runtime->Load32(rdram, ctx, addr)
                                             : Ps2FastRead32(rdram, addr);
 }
-__forceinline uint64_t Read64(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr) {
+EVAC_PS2_FORCE_INLINE uint64_t Read64(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr) {
     return PS2Runtime::isSpecialAddress(addr) ? runtime->Load64(rdram, ctx, addr)
                                             : Ps2FastRead64(rdram, addr);
 }
-__forceinline __m128i Read128(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr) {
+EVAC_PS2_FORCE_INLINE __m128i Read128(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr) {
     return PS2Runtime::isSpecialAddress(addr) ? runtime->Load128(rdram, ctx, addr)
                                             : Ps2FastRead128(rdram, addr);
 }
 }
 
 namespace cave::ps2 {
-__declspec(noinline) inline uint8_t Read8(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr) {
+EVAC_PS2_NOINLINE inline uint8_t Read8(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr) {
     return detail::Read8(rdram, ctx, runtime, addr);
 }
-__declspec(noinline) inline uint16_t Read16(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr) {
+EVAC_PS2_NOINLINE inline uint16_t Read16(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr) {
     return detail::Read16(rdram, ctx, runtime, addr);
 }
-__declspec(noinline) inline uint32_t Read32(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr) {
+EVAC_PS2_NOINLINE inline uint32_t Read32(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr) {
     return detail::Read32(rdram, ctx, runtime, addr);
 }
-__declspec(noinline) inline uint64_t Read64(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr) {
+EVAC_PS2_NOINLINE inline uint64_t Read64(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr) {
     return detail::Read64(rdram, ctx, runtime, addr);
 }
-__declspec(noinline) inline __m128i Read128(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr) {
+EVAC_PS2_NOINLINE inline __m128i Read128(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr) {
     return detail::Read128(rdram, ctx, runtime, addr);
 }
 }
@@ -75,35 +83,35 @@ __declspec(noinline) inline __m128i Read128(uint8_t* rdram, R5900Context* ctx, P
 
 
 namespace cave::ps2::detail {
-__forceinline void Write8(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr, uint8_t value) {
+EVAC_PS2_FORCE_INLINE void Write8(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr, uint8_t value) {
     if (PS2Runtime::isSpecialAddress(addr)) runtime->Store8(rdram, ctx, addr, value);
     else {
         ps2TraceGuestWrite(rdram, addr, 1u, value, 0u, "WRITE8", ctx);
         Ps2FastWrite8(rdram, addr, value);
     }
 }
-__forceinline void Write16(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr, uint16_t value) {
+EVAC_PS2_FORCE_INLINE void Write16(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr, uint16_t value) {
     if (PS2Runtime::isSpecialAddress(addr)) runtime->Store16(rdram, ctx, addr, value);
     else {
         ps2TraceGuestWrite(rdram, addr, 2u, value, 0u, "WRITE16", ctx);
         Ps2FastWrite16(rdram, addr, value);
     }
 }
-__forceinline void Write32(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr, uint32_t value) {
+EVAC_PS2_FORCE_INLINE void Write32(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr, uint32_t value) {
     if (PS2Runtime::isSpecialAddress(addr)) runtime->Store32(rdram, ctx, addr, value);
     else {
         ps2TraceGuestWrite(rdram, addr, 4u, value, 0u, "WRITE32", ctx);
         Ps2FastWrite32(rdram, addr, value);
     }
 }
-__forceinline void Write64(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr, uint64_t value) {
+EVAC_PS2_FORCE_INLINE void Write64(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr, uint64_t value) {
     if (PS2Runtime::isSpecialAddress(addr)) runtime->Store64(rdram, ctx, addr, value);
     else {
         ps2TraceGuestWrite(rdram, addr, 8u, value, 0u, "WRITE64", ctx);
         Ps2FastWrite64(rdram, addr, value);
     }
 }
-__forceinline void Write128(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr, __m128i value) {
+EVAC_PS2_FORCE_INLINE void Write128(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr, __m128i value) {
     if (PS2Runtime::isSpecialAddress(addr)) runtime->Store128(rdram, ctx, addr, value);
     else {
         ps2TraceGuestWrite(rdram, addr, 16u, static_cast<uint64_t>(PS2_EXTRACT_EPI64_0(value)), static_cast<uint64_t>(PS2_EXTRACT_EPI64_1(value)), "WRITE128", ctx);
@@ -112,19 +120,19 @@ __forceinline void Write128(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runti
 }
 }
 namespace cave::ps2 {
-__declspec(noinline) inline void Write8(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr, uint8_t value) {
+EVAC_PS2_NOINLINE inline void Write8(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr, uint8_t value) {
     detail::Write8(rdram, ctx, runtime, addr, value);
 }
-__declspec(noinline) inline void Write16(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr, uint16_t value) {
+EVAC_PS2_NOINLINE inline void Write16(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr, uint16_t value) {
     detail::Write16(rdram, ctx, runtime, addr, value);
 }
-__declspec(noinline) inline void Write32(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr, uint32_t value) {
+EVAC_PS2_NOINLINE inline void Write32(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr, uint32_t value) {
     detail::Write32(rdram, ctx, runtime, addr, value);
 }
-__declspec(noinline) inline void Write64(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr, uint64_t value) {
+EVAC_PS2_NOINLINE inline void Write64(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr, uint64_t value) {
     detail::Write64(rdram, ctx, runtime, addr, value);
 }
-__declspec(noinline) inline void Write128(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr, __m128i value) {
+EVAC_PS2_NOINLINE inline void Write128(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t addr, __m128i value) {
     detail::Write128(rdram, ctx, runtime, addr, value);
 }
 }
@@ -148,7 +156,7 @@ namespace cave::ps2 {
 // Geometry-heavy titles benefit from resolving constant guest operands at the
 // call site. Keep aliasing, wraparound and MMIO in the shared accessors.
 template<class T, auto SlowRead>
-static __forceinline T ReadGuestRam(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t address) {
+static EVAC_PS2_FORCE_INLINE T ReadGuestRam(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime, uint32_t address) {
     if (address > PS2_RAM_SIZE - sizeof(T)) [[unlikely]] {
         if constexpr (sizeof(T) == 16) {
             // Both scratchpad aliases support a full aligned quadword, including the last one.
@@ -168,7 +176,7 @@ static __forceinline T ReadGuestRam(uint8_t* rdram, R5900Context* ctx, PS2Runtim
 #undef READ128
 #define READ128(addr) ::cave::ps2::ReadGuestRam<__m128i, ::cave::ps2::Read128>(rdram, ctx, runtime, uint32_t(addr))
 template<class T, auto SlowWrite>
-static __forceinline void WriteGuestRam(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime,
+static EVAC_PS2_FORCE_INLINE void WriteGuestRam(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime,
                                         uint32_t address, T value, const char* operation) {
     if (address > PS2_RAM_SIZE - sizeof(T)) [[unlikely]] {
         SlowWrite(rdram, ctx, runtime, address, value);
@@ -184,11 +192,11 @@ static __forceinline void WriteGuestRam(uint8_t* rdram, R5900Context* ctx, PS2Ru
     ps2TraceGuestWrite(rdram, address, sizeof(T), low, high, operation, ctx);
     std::memcpy(rdram + address, &value, sizeof(T));
 }
-#define CAVE_PS2_INSTRUCTION_ATTR static __forceinline
+#define CAVE_PS2_INSTRUCTION_ATTR static EVAC_PS2_FORCE_INLINE
 #define CAVE_PS2_LOAD(bits, type) ReadGuestRam<type, Read##bits>(rdram, ctx, runtime, address)
 #define CAVE_PS2_STORE(bits, type, value) WriteGuestRam<type, Write##bits>(rdram, ctx, runtime, address, type(value), "WRITE" #bits)
 #else
-#define CAVE_PS2_INSTRUCTION_ATTR __declspec(noinline) inline
+#define CAVE_PS2_INSTRUCTION_ATTR EVAC_PS2_NOINLINE inline
 #define CAVE_PS2_LOAD(bits, type) detail::Read##bits(rdram, ctx, runtime, address)
 #define CAVE_PS2_STORE(bits, type, value) detail::Write##bits(rdram, ctx, runtime, address, type(value))
 #endif

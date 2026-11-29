@@ -2,10 +2,17 @@
 #include "present_mode.h"
 #include "presentation_extensions.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_vulkan.h>
+#include <cstdlib>
+#endif
 #include <vulkan/vulkan.h>
 #include <array>
 #include <cstdio>
+#include <cinttypes>
 #include <cstring>
 #include <functional>
 #include <algorithm>
@@ -98,7 +105,11 @@ std::uint32_t SelectMemoryType(std::span<const std::uint32_t> flags, std::uint32
 }
 
 struct VulkanDevice::Impl {
+#ifdef _WIN32
     HMODULE loader{};
+#else
+    SDL_Window* window{};
+#endif
     PFN_vkGetInstanceProcAddr get_instance{};
     PFN_vkGetDeviceProcAddr get_device{};
     VkInstance instance{};
@@ -225,33 +236,58 @@ struct VulkanDevice::Impl {
         if (swapchain) { Device<PFN_vkDestroySwapchainKHR>("vkDestroySwapchainKHR")(device, swapchain, nullptr); }
         if (pipeline_cache) { Device<PFN_vkDestroyPipelineCache>("vkDestroyPipelineCache")(device, pipeline_cache, nullptr); }
         if (device && destroy_device) { destroy_device(device, nullptr); }
+#ifdef _WIN32
         if (surface && destroy_surface) { destroy_surface(instance, surface, nullptr); }
+#else
+        if (surface) SDL_Vulkan_DestroySurface(instance, surface, nullptr);
+#endif
         if (debug_messenger) { Instance<PFN_vkDestroyDebugUtilsMessengerEXT>("vkDestroyDebugUtilsMessengerEXT")(instance, debug_messenger, nullptr); }
         if (instance && destroy_instance) { destroy_instance(instance, nullptr); }
+#ifdef _WIN32
         if (loader) { FreeLibrary(loader); }
+#endif
     }
 
     void Initialize(void* native_window) {
+#ifdef _WIN32
         const auto window = static_cast<HWND>(native_window);
         if (!window || !IsWindow(window)) { throw std::runtime_error("A live owned window is required for Vulkan"); }
         loader = LoadLibraryExW(L"vulkan-1.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!loader) { throw std::runtime_error("The system Vulkan loader is not installed"); }
         get_instance = reinterpret_cast<PFN_vkGetInstanceProcAddr>(GetProcAddress(loader, "vkGetInstanceProcAddr"));
+#else
+        window = static_cast<SDL_Window*>(native_window);
+        if (!window || !(SDL_GetWindowFlags(window) & SDL_WINDOW_VULKAN))
+            throw std::runtime_error("A live SDL Vulkan window is required");
+        get_instance = reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_Vulkan_GetVkGetInstanceProcAddr());
+#endif
         if (!get_instance) { throw std::runtime_error("Invalid system Vulkan loader"); }
         const auto create_instance = Instance<PFN_vkCreateInstance>("vkCreateInstance");
         const auto enumerate_version = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(get_instance(nullptr, "vkEnumerateInstanceVersion"));
         std::uint32_t version = VK_API_VERSION_1_0;
         if (enumerate_version) { Check(enumerate_version(&version), "vkEnumerateInstanceVersion"); }
         if (version < VK_API_VERSION_1_2) { throw std::runtime_error("Vulkan 1.2 or newer is required"); }
+#ifdef _WIN32
         std::vector<const char*> extensions{VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
+#else
+        Uint32 extension_count{};
+        const auto* required = SDL_Vulkan_GetInstanceExtensions(&extension_count);
+        if (!required || !extension_count) throw std::runtime_error(SDL_GetError());
+        std::vector<const char*> extensions(required, required + extension_count);
+#endif
         const auto enumerate_instance_extensions = Instance<PFN_vkEnumerateInstanceExtensionProperties>("vkEnumerateInstanceExtensionProperties");
         const auto instance_extensions = Enumerate<VkExtensionProperties>("vkEnumerateInstanceExtensionProperties", 16384,
             [&](auto* count, auto* data) { return enumerate_instance_extensions(nullptr, count, data); });
         const auto has_instance_extension = [&](const char* name) {
             return std::any_of(instance_extensions.begin(), instance_extensions.end(), [&](const auto& entry) { return std::strcmp(entry.extensionName, name) == 0; });
         };
+#ifdef _WIN32
         wchar_t requested_validation[8]{};
         validation = GetEnvironmentVariableW(L"KETSUI_VULKAN_VALIDATE", requested_validation, 8) && requested_validation[0] == L'1';
+#else
+        const char* requested_validation = std::getenv("KETSUI_VULKAN_VALIDATE");
+        validation = requested_validation && requested_validation[0] == '1';
+#endif
         const char* validation_layer = "VK_LAYER_KHRONOS_validation";
         if (validation) {
             const auto enumerate_layers = Instance<PFN_vkEnumerateInstanceLayerProperties>("vkEnumerateInstanceLayerProperties");
@@ -311,12 +347,16 @@ struct VulkanDevice::Impl {
             Check(Instance<PFN_vkCreateDebugUtilsMessengerEXT>("vkCreateDebugUtilsMessengerEXT")(instance, &debug, nullptr, &debug_messenger), "vkCreateDebugUtilsMessengerEXT");
         }
         destroy_surface = Instance<PFN_vkDestroySurfaceKHR>("vkDestroySurfaceKHR");
+#ifdef _WIN32
         const auto create_surface = Instance<PFN_vkCreateWin32SurfaceKHR>("vkCreateWin32SurfaceKHR");
         VkWin32SurfaceCreateInfoKHR surface_info{};
         surface_info.sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
         surface_info.hinstance = GetModuleHandleW(nullptr);
         surface_info.hwnd = window;
         Check(create_surface(instance, &surface_info, nullptr, &surface), "vkCreateWin32SurfaceKHR");
+#else
+        if (!SDL_Vulkan_CreateSurface(window, instance, nullptr, &surface)) throw std::runtime_error(SDL_GetError());
+#endif
 
         const auto enumerate_devices = Instance<PFN_vkEnumeratePhysicalDevices>("vkEnumeratePhysicalDevices");
         const auto get_properties = Instance<PFN_vkGetPhysicalDeviceProperties>("vkGetPhysicalDeviceProperties");
@@ -492,7 +532,7 @@ std::uint64_t VulkanDevice::CreateDisplayImage(const DisplayLayout& layout) {
         view.components = {VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY};
         view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         Check(impl_->create_view(impl_->device, &view, nullptr, &image.view), "vkCreateImageView");
-        std::printf("{\"event\":\"native_graphics_image\",\"id\":%llu,\"width\":%u,\"height\":%u,\"guest_bytes\":%llu,\"device_bytes\":%llu,\"initialized\":false}\n",
+        std::printf("{\"event\":\"native_graphics_image\",\"id\":%" PRIu64 ",\"width\":%u,\"height\":%u,\"guest_bytes\":%" PRIu64 ",\"device_bytes\":%" PRIu64 ",\"initialized\":false}\n",
                     id, layout.width, layout.height, layout.bytes, requirements.size);
         return id;
     } catch (...) { impl_->Erase(image); impl_->images.erase(iterator); throw; }
@@ -1316,7 +1356,7 @@ PresentStatus VulkanDevice::Present(std::uint64_t id, std::span<const std::uint8
     }
     Check(status == VK_SUBOPTIMAL_KHR ? VK_SUCCESS : status, "vkQueuePresentKHR(completion)");
     if (gpu.validation_errors.load()) { throw std::runtime_error("Vulkan validation reported a presentation error; inspect stderr"); }
-    std::printf("{\"event\":\"native_graphics_present_completed\",\"image\":%llu,\"swapchain_index\":%u,\"present_fence_completed\":%s}\n", id, index, gpu.present_fences ? "true" : "false");
+    std::printf("{\"event\":\"native_graphics_present_completed\",\"image\":%" PRIu64 ",\"swapchain_index\":%u,\"present_fence_completed\":%s}\n", id, index, gpu.present_fences ? "true" : "false");
     return PresentStatus::Completed;
 }
 } // namespace kt::gfx

@@ -4,7 +4,9 @@
 #include "native_host_timing.h"
 #include "native_memory.h"
 #include "memory/direct_fixture.h"
-#include <windows.h>
+#include "memory/host_read.h"
+#include "content/utf8.h"
+#include <cinttypes>
 #include <algorithm>
 #include <atomic>
 #include <array>
@@ -55,8 +57,7 @@ static_assert(sizeof(Attr) == 48 && offsetof(Attr, flags) == 24 && sizeof(OpenPa
 static_assert(sizeof(Stat) == 80 && offsetof(Stat, mode) == 72);
 
 bool Copy(const void* from, void* to, std::size_t bytes) {
-    SIZE_T received{};
-    return from && ReadProcessMemory(GetCurrentProcess(), from, to, bytes, &received) && received == bytes;
+    return from && kt::memory::ReadHostBytes(from, to, bytes) == bytes;
 }
 bool Writable(void* pointer, std::size_t bytes) {
     return NativeMemoryWritable(pointer, bytes);
@@ -69,7 +70,7 @@ std::string Path(const char* source, unsigned maximum) {
         char ch{};
         if (!Copy(source + index, &ch, 1)) { throw InputError{kAddress}; }
         if (!ch) {
-            if (result.empty() || result[0] != '/' || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, result.data(), static_cast<int>(result.size()), nullptr, 0)) {
+            if (result.empty() || result[0] != '/' || !kt::content::ValidUtf8(result)) {
                 throw InputError{kArgument};
             }
             return result;
@@ -86,7 +87,7 @@ std::string Quote(std::string_view value) {
     }
     return result + '"';
 }
-template<typename Function> __declspec(noinline) auto Api(const void* caller, Function&& function) -> decltype(function()) {
+template<typename Function> [[gnu::noinline]] auto Api(const void* caller, Function&& function) -> decltype(function()) {
     try { return function(); }
     catch (const InputError& error) { return static_cast<decltype(function())>(error.code); }
     catch (const kt::content::InvalidPath&) { return static_cast<decltype(function())>(kArgument); }
@@ -208,7 +209,7 @@ struct Service {
                     if (op->attr.callback) { op->memory->phase = Phase::CallbackQueued; callback_queue.push_back(op); }
                     else { op->memory->phase = Phase::Complete; --op->file->memory->pending; }
                     if (logged++ < 64) {
-                        std::printf("{\"event\":\"native_fios_read\",\"op\":%u,\"file\":%u,\"offset\":%llu,\"requested\":%llu,\"actual\":%llu,\"result\":%d,\"callback_queued\":%s}\n",
+                        std::printf("{\"event\":\"native_fios_read\",\"op\":%u,\"file\":%u,\"offset\":%" PRIu64 ",\"requested\":%" PRIu64 ",\"actual\":%" PRIu64 ",\"result\":%d,\"callback_queued\":%s}\n",
                             op->memory->id, op->file->memory->id, op->memory->offset, op->memory->requested, actual, result, op->attr.callback ? "true" : "false");
                     }
                 }
@@ -305,7 +306,7 @@ int Open(const Attr* attr, Handle* output, const char* name, const OpenParams* s
         try { service->files.emplace(id, file); }
         catch (...) { service->file_pool.Release(file->slot); throw; }
         ::new (file->memory) FileMemory{id, 0, file->node->Size()}; *output = id;
-        std::printf("{\"event\":\"native_fios_open\",\"handle\":%u,\"path\":%s,\"size\":%llu}\n", id, Quote(path).c_str(), file->memory->size);
+        std::printf("{\"event\":\"native_fios_open\",\"handle\":%u,\"path\":%s,\"size\":%" PRIu64 "}\n", id, Quote(path).c_str(), file->memory->size);
         return 0;
     });
 }
@@ -349,7 +350,7 @@ int FileStat(const Attr* attr, Handle id, Stat* output, const void* caller) {
         return 0;
     });
 }
-__declspec(noinline) bool Exists(const Attr* attr, const char* name, const void* caller) {
+[[gnu::noinline]] bool Exists(const Attr* attr, const char* name, const void* caller) {
     try {
         SyncAttributes(attr, caller);
         const auto service = Current(); const auto path = Path(name, service ? service->path_max : 1024);
@@ -360,7 +361,7 @@ __declspec(noinline) bool Exists(const Attr* attr, const char* name, const void*
       catch (const kt::content::NotDirectory&) { return false; }
       catch (...) { UnsupportedApi("sceFiosFileExistsSync_namespace", 0, caller); }
 }
-__declspec(noinline) Handle Pread(const Attr* supplied, Handle id, void* data, std::int64_t length, std::int64_t offset, const void* caller, bool fixture = false) {
+[[gnu::noinline]] Handle Pread(const Attr* supplied, Handle id, void* data, std::int64_t length, std::int64_t offset, const void* caller, bool fixture = false) {
     try {
         const auto attr = Attributes(supplied, caller, fixture);
         auto service = Current(); if (!service) { return 0; }
@@ -420,8 +421,8 @@ int KT_SYSV FiosInitialize(const Params* supplied) {
         Params params{};
         if (Copy(supplied,&params,sizeof(params))) {
             std::printf("{\"event\":\"native_fios_initialize_rejected\",\"result\":%d,\"header\":%u,\"parameter_bytes\":%u,"
-                "\"profiling\":%u,\"flags\":%u,\"internal_flags\":%u,\"operation_bytes\":%llu,\"file_bytes\":%llu,"
-                "\"directory_bytes\":%llu,\"chunk_bytes\":%llu}\n",result,params.header,(params.header>>1)&0x7fff,
+                "\"profiling\":%u,\"flags\":%u,\"internal_flags\":%u,\"operation_bytes\":%" PRIu64 ",\"file_bytes\":%" PRIu64 ","
+                "\"directory_bytes\":%" PRIu64 ",\"chunk_bytes\":%" PRIu64 "}\n",result,params.header,(params.header>>1)&0x7fff,
                 params.profiling,params.flags,params.internal_flags,params.operations.bytes,params.files.bytes,
                 params.directories.bytes,params.chunks.bytes);
         }

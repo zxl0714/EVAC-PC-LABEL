@@ -2,7 +2,14 @@
 #include "audio_guest_trace.h"
 #include <rex/runtime.h>
 #include <rex/logging.h>
+#include <bit>
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <unistd.h>
+#include <fstream>
+#include <cstdio>
+#endif
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -48,9 +55,10 @@ thread_local uint64_t engine_start=0,last_consumer=0,last_gate=0,last_head_emit=
 thread_local uint64_t timed_wait_start=0;
 std::atomic<uint64_t> timed_wait_calls{0},timed_wait_total{0},timed_wait_max{0},timed_wait_over5{0},timed_wait_over15{0},timed_wait_over100{0};
 
-uint32_t U32(uint32_t p) { uint32_t v; std::memcpy(&v,guest_base+p,4); return _byteswap_ulong(v); }
+uint32_t U32(uint32_t p) { uint32_t v; std::memcpy(&v,guest_base+p,4); return std::byteswap(v); }
 bool Readable(uint32_t p,size_t bytes) {
   if(!p || uint64_t(p)+bytes>0x100000000ULL) return false;
+#ifdef _WIN32
   MEMORY_BASIC_INFORMATION region{};
   const auto* address=guest_base+p;
   if(!VirtualQuery(address,&region,sizeof(region)) || region.State!=MEM_COMMIT ||
@@ -59,6 +67,18 @@ bool Readable(uint32_t p,size_t bytes) {
                        PAGE_EXECUTE_READWRITE|PAGE_EXECUTE_WRITECOPY;
   return (region.Protect&readable) &&
          uintptr_t(address)+bytes<=uintptr_t(region.BaseAddress)+region.RegionSize;
+#else
+  const auto address=reinterpret_cast<uintptr_t>(guest_base+p);
+  std::ifstream maps("/proc/self/maps");
+  std::string line;
+  while(std::getline(maps,line)) {
+    unsigned long begin,end;
+    char permissions[5]{};
+    if(std::sscanf(line.c_str(),"%lx-%lx %4s",&begin,&end,permissions)==3 && begin<=address && address<end)
+      return permissions[0]=='r' && bytes<=end-address;
+  }
+  return false;
+#endif
 }
 ActorObservation ObserveActor(uint32_t object,uint32_t actor) {
   ActorObservation out;out.object=object;out.actor=actor;
@@ -157,9 +177,20 @@ void Writer() {
 }
 }
 
-extern "C" __declspec(dllexport) void FutariAudioGuestEvent(uint32_t code,uint32_t a,uint32_t b,uint32_t c,uint32_t d) {
+#ifdef _WIN32
+#define FUTARI_EXPORT __declspec(dllexport)
+#else
+#define FUTARI_EXPORT __attribute__((visibility("default")))
+#endif
+extern "C" FUTARI_EXPORT void FutariAudioGuestEvent(uint32_t code,uint32_t a,uint32_t b,uint32_t c,uint32_t d) {
   if(!enabled.load(std::memory_order_relaxed)) return;
-  Event e; e.t=Now(); e.code=code; e.tid=GetCurrentThreadId(); e.a=a;e.b=b;e.c=c;e.d=d;
+  Event e; e.t=Now(); e.code=code;
+#ifdef _WIN32
+  e.tid=GetCurrentThreadId();
+#else
+  e.tid=gettid();
+#endif
+  e.a=a;e.b=b;e.c=c;e.d=d;
   if(code==50) {engine_start=e.t;return;}
   if(code==70){timed_wait_start=e.t;return;}
   if(code==71){

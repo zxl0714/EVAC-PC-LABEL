@@ -15,8 +15,12 @@ using namespace cave::ps2;
 void Require(bool value,const char* text){if(!value)throw std::runtime_error(text);}
 template<class T> std::span<const uint8_t> Bytes(const T& value){return {reinterpret_cast<const uint8_t*>(value.data()),sizeof(value)};}
 }
+#ifdef _WIN32
 int wmain(int argc,wchar_t** argv) {
-    const bool keep=argc==3 && std::wstring(argv[1])==L"--keep";
+#else
+int main(int argc,char** argv) {
+#endif
+    const bool keep=argc==3 && std::filesystem::path(argv[1])=="--keep";
     const auto path=keep?std::filesystem::path(argv[2]):std::filesystem::current_path()/("gpu-trace-"+
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".evacgs");
     try {
