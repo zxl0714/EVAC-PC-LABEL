@@ -10,13 +10,18 @@ another historical narrative or one-off input script.
 
 ## Current objective
 
-v0.10.8 is investigating ESPGaluda II issue #44. The controlled Stage 4
+The latest [v0.10.8 release](https://github.com/zxl0714/EVAC-PC-LABEL/releases/tag/v0.10.8)
+is tagged at `64c2e2d`. Its Windows ZIP is in `releases/v0108-8e3ed90/`.
+Both public downloads matched the local files. The v0.10.7 launcher detected
+the new release and read the expected ZIP size and SHA-256.
+
+v0.10.8 includes the ESPGaluda II texture fix for issue #44. The controlled Stage 4
 replay reproduces both the colored atlas and its lower silhouettes with the same
 shared-memory race. Run `.local/v0108/Reproduce-G2-Stage4.ps1 -Layer both`
 for the local old/fixed comparison.
 Old-DLL window recordings also show natural atlas flashes at Xbox 360 Stage 2 frame 13023 and Black Label Stage 4 frame 37040. The Stage 2 capture showed 24 of 94 fetches reusing slots early. Two G2 sprite-buffer lock sites now wait on prior reads; same-backend live traces show the affected effects use sprite-sized vertices again. The fixed 2V Black Label Stage 4 replay now has a clean frame between two pixel-identical old/fixed neighbors. The fixed Xbox 360 0V Stage 3 boss defeat was also recorded through the results screen using a practice stock refill. The reported lower-right flash was not seen in this run. Field confirmation is open. See [the test matrix](docs/TEST_MATRIX.md#v0108-玩家上传与-g2-复测).
 
-The latest [v0.10.7 release](https://github.com/zxl0714/EVAC-PC-LABEL/releases/tag/v0.10.7)
+The [v0.10.7 release](https://github.com/zxl0714/EVAC-PC-LABEL/releases/tag/v0.10.7)
 is tagged at `b3f5e21`. The verified Windows ZIP is in `releases/v0107-4db6264/`.
 The tag includes the final bilingual notes. The public Latest response and both
 downloaded assets were verified. See `.local/v0107/github-release.json`.

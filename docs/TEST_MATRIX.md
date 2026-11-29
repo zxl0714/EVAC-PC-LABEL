@@ -4,6 +4,12 @@
 
 项目新增游戏功能的分版本实测结果见 [ROM 功能兼容性矩阵](ROM_COMPATIBILITY.md)。
 
+## v0.10.8 正式发布
+
+- GitHub Latest 指向标签 `v0.10.8`（`64c2e2d`），英中说明与定稿一致。[正式发布页](https://github.com/zxl0714/EVAC-PC-LABEL/releases/tag/v0.10.8)
+- 从公开地址重新下载 Windows ZIP 和校验文件，两者均与本地发布文件一致。ZIP 共 212087619 字节，SHA-256 为 `486b1cdd596312cdda51807d7cac21f68b6bc8be789c1dbee242fd261988236a`。
+- 在隔离桌面运行上一版正式启动器，更新检查识别到 v0.10.8，返回的程序包地址、大小和 SHA-256 均与发布附件一致。本机记录位于 `.local/v0108/formal-release/previous-launcher-check.json`。
+
 ## PS2 大往生的显示比例
 
 - 日版 SLPS-25233 的本篇和独立 Death Label 都有 `SYSTEM OPTION → MONITOR TYPE`。离线执行两份原盘程序的选项应用与绘图参数选择指令，依次切换 4:3、16:9、保持 16:9、切回 4:3。两份程序在六个显示模式下均切换到对应的参数表。例如其中一组的画面宽度从 384 变为 512，高度均为 448。复测脚本与逐项结果保存在本机 `.local/v0108/doj-check-elf.py` 和 `.local/v0108/doj-monitor-elf.json`。
