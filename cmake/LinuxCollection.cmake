@@ -26,9 +26,22 @@ add_custom_target(rexglue
 if(NOT EVAC_LINUX_GAMES)
   message(FATAL_ERROR "Select at least one game in EVAC_LINUX_GAMES")
 endif()
-set(generation_targets)
+include(cmake/PackageGames.cmake)
+set(xbox_titles espgaluda2 futari guwange sdoj)
+set(ps2_titles daioujou-ps2 espgaluda ibara rtype-final)
+set(requested_inputs)
 foreach(game IN LISTS EVAC_LINUX_GAMES)
   set(EVAC_DATA_${game} "${data_root}/${game}" CACHE PATH "Game data for ${game}")
+  if(game IN_LIST xbox_titles OR game IN_LIST ps2_titles)
+    list(APPEND requested_inputs "${game}")
+  endif()
+endforeach()
+evac_select_games(available ${requested_inputs})
+set(generation_targets)
+foreach(game IN LISTS EVAC_LINUX_GAMES)
+  if(game IN_LIST requested_inputs AND NOT game IN_LIST available)
+    continue()
+  endif()
   if(game MATCHES "^(ibara|espgaluda|daioujou-ps2|rtype-final)$")
     list(APPEND ps2_games "${game}")
     list(APPEND ps2_data "-DDATA_${game}=${EVAC_DATA_${game}}")
@@ -39,45 +52,74 @@ foreach(game IN LISTS EVAC_LINUX_GAMES)
   elseif(NOT game MATCHES "^(guwange|espgaluda2|futari|sdoj)$")
     message(FATAL_ERROR "Native Linux runtime unavailable for ${game}")
   endif()
+  set(update_args)
+  if(game STREQUAL "sdoj" AND EVAC_SDOJ_TITLE_UPDATE)
+    list(APPEND update_args --title-update "${EVAC_SDOJ_TITLE_UPDATE}")
+  endif()
   list(APPEND xbox_games "${game}")
   add_custom_target(generate-${game}
     COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/collection/generate_game.py"
-      --game "${game}" --data-dir "${EVAC_DATA_${game}}" --linux-sdk "${prefix}"
+      --game "${game}" --data-dir "${EVAC_DATA_${game}}" --linux-sdk "${prefix}" ${update_args}
     DEPENDS rexglue USES_TERMINAL VERBATIM)
   list(APPEND generation_targets generate-${game})
 endforeach()
+set(package_games ${xbox_games} ${ps4_games} ${ps2_games})
+list(JOIN package_games "," package_csv)
+message(STATUS "Package game runtimes: ${package_csv}")
+if(ps4_games OR "rtype-final" IN_LIST ps2_games)
+  include("${CMAKE_CURRENT_LIST_DIR}/LinuxMedia.cmake")
+  set(media_target linux-media)
+endif()
 if(ps4_games)
   add_custom_target(ps4-linux
     COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/collection/ps4_sources.py" restore
     COMMAND "${CMAKE_COMMAND}" -S "${PROJECT_SOURCE_DIR}/backends/ps4" -B "${EVAC_LINUX_WORK_DIR}/ps4-collection"
-      -G Ninja "-DCMAKE_CXX_COMPILER=${EVAC_CLANGXX}" "-DCMAKE_C_COMPILER=${EVAC_CLANG}" "-DEVAC_REXGLUE_PREFIX=${prefix}" -DCMAKE_BUILD_TYPE=Release
+      -G Ninja "-DCMAKE_CXX_COMPILER=${EVAC_CLANGXX}" "-DCMAKE_C_COMPILER=${EVAC_CLANG}" "-DEVAC_REXGLUE_PREFIX=${prefix}" "-DEVAC_MEDIA_PREFIX=${media_prefix}" -DCMAKE_BUILD_TYPE=Release
+      "-DEVAC_PS4_RESIDENT_LIBRARY=${EVAC_LINUX_WORK_DIR}/ps4-resident/libKetsuiGpuRuntime.so"
     COMMAND "${CMAKE_COMMAND}" --build "${EVAC_LINUX_WORK_DIR}/ps4-collection" --target Ps4NativePlayer --parallel "${EVAC_JOBS}"
     COMMAND "${CMAKE_COMMAND}" -S "${PROJECT_SOURCE_DIR}/third_party/ps4/gpu_core" -B "${EVAC_LINUX_WORK_DIR}/ps4-resident"
       -G Ninja "-DCMAKE_CXX_COMPILER=${EVAC_CLANGXX}" "-DCMAKE_C_COMPILER=${EVAC_CLANG}" -DCMAKE_BUILD_TYPE=Release
     COMMAND "${CMAKE_COMMAND}" --build "${EVAC_LINUX_WORK_DIR}/ps4-resident" --target KetsuiGpuRuntime --parallel "${EVAC_JOBS}"
-    DEPENDS rexglue USES_TERMINAL VERBATIM)
+    DEPENDS rexglue ${media_target} USES_TERMINAL VERBATIM)
   list(APPEND generation_targets ps4-linux)
 endif()
 if(ps2_games)
   add_custom_target(ps2-linux
     COMMAND "${CMAKE_COMMAND}" "-DROOT=${PROJECT_SOURCE_DIR}" "-DWORK=${EVAC_LINUX_WORK_DIR}"
       "-DCC=${EVAC_CLANG}" "-DCXX=${EVAC_CLANGXX}" "-DPYTHON=${Python3_EXECUTABLE}"
-      "-DJOBS=${EVAC_JOBS}" "-Dgames=${ps2_games}" ${ps2_data}
+      "-DJOBS=${EVAC_JOBS}" "-Dgames=${ps2_games}" "-DMEDIA_PREFIX=${media_prefix}" ${ps2_data}
       -P "${CMAKE_CURRENT_LIST_DIR}/LinuxPs2.cmake"
-    USES_TERMINAL VERBATIM)
+    DEPENDS ${media_target} USES_TERMINAL VERBATIM)
   list(APPEND generation_targets ps2-linux)
 endif()
-if(NOT xbox_games)
+if(NOT xbox_games AND NOT ps4_games)
   set(prefix "")
 endif()
 add_custom_target(collection
   COMMAND "${CMAKE_COMMAND}" -S "${PROJECT_SOURCE_DIR}" -B "${collection}" -G Ninja
     "-DCMAKE_CXX_COMPILER=${EVAC_CLANGXX}" -DCMAKE_BUILD_TYPE=Release
     "-DEVAC_REXGLUE_PREFIX=${prefix}" "-DCAVE_GAMES=${xbox_games}"
+    "-DEVAC_MEDIA_PREFIX=${media_prefix}" "-DEVAC_MEDIA_ARCHIVE=${media_archive}"
     "-DEVAC_PS4_BUILD=${EVAC_LINUX_WORK_DIR}/ps4-collection" "-DEVAC_PS4_GPU_BUILD=${EVAC_LINUX_WORK_DIR}/ps4-resident" "-DEVAC_PS4_GAMES=${ps4_games}"
-    "-DEVAC_PS2_BUILD=${EVAC_LINUX_WORK_DIR}/ps2-collection" "-DEVAC_PS2_GAMES=${ps2_games}" -DCAVE_BUILD_GAME=ON -DBUILD_TESTING=ON
+    "-DEVAC_PS2_BUILD=${EVAC_LINUX_WORK_DIR}/ps2-collection" "-DEVAC_PS2_GAMES=${ps2_games}" -DCAVE_BUILD_GAME=ON -DCAVE_BUILD_LAUNCHER=ON -DBUILD_TESTING=ON
   COMMAND "${CMAKE_COMMAND}" --build "${collection}" --parallel "${EVAC_JOBS}"
   DEPENDS ${generation_targets} USES_TERMINAL VERBATIM)
+# Execute the same runtime contracts on the two CI distributions without ROMs.
+if(ps4_games)
+  add_custom_target(runtime-checks
+    COMMAND "${CMAKE_COMMAND}" "-DROOT=${PROJECT_SOURCE_DIR}" "-DWORK=${EVAC_LINUX_WORK_DIR}/checks"
+      "-DCC=${EVAC_CLANG}" "-DCXX=${EVAC_CLANGXX}" "-DPYTHON=${Python3_EXECUTABLE}" "-DJOBS=${EVAC_JOBS}"
+      -P "${CMAKE_CURRENT_LIST_DIR}/LinuxPs2.cmake"
+    COMMAND "${CMAKE_COMMAND}" --build "${EVAC_LINUX_WORK_DIR}/ps4-collection" --parallel "${EVAC_JOBS}"
+      --target Ps4CompatibilityTests Ps4ImageReservationTests Ps4ThreadTests Ps4SaveTests Ps4MediaTests Ps4VideoTests
+    COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${EVAC_LINUX_WORK_DIR}/ps4-collection"
+      --no-tests=error --output-on-failure -R "^ps4_(compatibility|image_reservation|guest_threads|save_recovery|movie)$"
+    COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${EVAC_LINUX_WORK_DIR}/ps4-collection"
+      --no-tests=error --output-on-failure -R "^ps4_guest_video$"
+    COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${EVAC_LINUX_WORK_DIR}/ps4-collection"
+      --no-tests=error --output-on-failure -R "^ps4_death_label_window$"
+    DEPENDS collection USES_TERMINAL VERBATIM)
+endif()
 add_custom_target(package-linux
   COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${collection}" --output-on-failure
   COMMAND "${CMAKE_COMMAND}" --build "${collection}" --target package

@@ -7,6 +7,7 @@
 #include <memory>
 #endif
 #include <array>
+#include <algorithm>
 #include <stdexcept>
 
 namespace cave {
@@ -110,6 +111,35 @@ fs::path DataChild(const fs::path& root, std::string_view relative) {
   auto result = Resolve(root, name);
   if (!Within(result, root) || result == root) throw std::runtime_error("File link escapes its data/component root");
   return result;
+}
+bool IsXArrangeName(const fs::path& name) {
+  constexpr std::string_view expected="x-arrange";
+  return std::ranges::equal(name.native(),expected,[](auto letter,char wanted) {
+    return letter==wanted || (wanted>='a' && wanted<='z' && letter==wanted-'a'+'A');
+  });
+}
+fs::path XArrangePath(const fs::path& data,const fs::path& inside) {
+  const auto child=[&](const fs::path& folder) {
+    const auto resolved=DataChild(data,Utf8(folder));
+    return inside.empty()?resolved:DataChild(resolved,Utf8(inside));
+  };
+  auto preferred=child("x-arrange");
+#ifndef _WIN32
+  // A Windows installation copied to Linux can contain both the packaged
+  // x-arrange guide and a separately named X-Arrange folder with the music.
+  if(fs::exists(preferred) || !fs::is_directory(data))return preferred;
+  fs::path found,fallback;
+  for(const auto& entry:fs::directory_iterator(data)) {
+    const auto name=entry.path().filename();
+    if(!IsXArrangeName(name))continue;
+    const auto candidate=child(name);
+    if(fs::exists(candidate) && (found.empty() || candidate<found))found=candidate;
+    if(fallback.empty() || candidate<fallback)fallback=candidate;
+  }
+  if(!found.empty())return found;
+  if(!fallback.empty() && !fs::exists(data/"x-arrange"))return fallback;
+#endif
+  return preferred;
 }
 GamePaths Paths(const fs::path& root, std::string_view game, const fs::path& data, std::string_view profile) {
   auto token = [](std::string_view value) {

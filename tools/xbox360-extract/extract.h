@@ -8,7 +8,7 @@
 namespace xboxextract {
 namespace fs = std::filesystem;
 struct Options { fs::path input, output; };
-struct Progress { uint64_t done{}, total{}; std::wstring file; };
+struct Progress { uint64_t done{}, total{}; fs::path file; };
 using ProgressCallback = std::function<void(const Progress&)>;
 // Publishes a new directory only after every file has been copied. Existing
 // destinations are never modified. Cancellation removes this run's staging tree.

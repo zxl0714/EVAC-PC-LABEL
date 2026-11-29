@@ -1,0 +1,5 @@
+Ketsui · X Arrange (Xbox 360)
+
+From your extracted Xbox 360 Ketsui Extra disc, copy the 13 kkj_arr_*.xma files in Data/sd/MOD/ into this folder. In Ketsui Deathtiny, select X Arrange (Xbox 360) in BGM SET.
+
+从解包后的 Xbox 360《绊地狱 Extra》光盘目录 Data/sd/MOD/ 中，将全部 13 个 kkj_arr_*.xma 文件放入本目录。进入《绊地狱 Deathtiny》，在 BGM SET 中选择 X Arrange (Xbox 360)。

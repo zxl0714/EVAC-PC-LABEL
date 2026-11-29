@@ -3,6 +3,7 @@
 #include "common/config_update.h"
 #include "common/launch.h"
 #include "dodonpachi_data.h"
+#include "external_program.h"
 #include <array>
 
 namespace cave::launcher {
@@ -54,11 +55,7 @@ inline const Game& FindLauncherGame(std::string_view id) {
 }
 
 inline fs::path ArcadeExecutable(const ArcadeRecomp& arcade,const fs::path& root) {
-  auto program=DataChild(root,arcade.game.executable);
-#ifndef _WIN32
-  program.replace_extension();
-#endif
-  return program;
+  return ExternalProgram(root,arcade.game.executable);
 }
 
 inline Inspection InspectArcadeRecomp(const ArcadeRecomp& arcade,const fs::path& root,const fs::path& data) {

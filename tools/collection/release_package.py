@@ -16,6 +16,9 @@ import zipfile
 from generate_catalogue import load, relative
 from project import ROOT, SECRET, audit_source, digest, reject_link, write_json_new
 from package_receipt import PackageInputs
+from build_receipt import output_root
+from launcher_receipt import QT_RUNTIME
+from placement import player_guides
 import ps2_movie
 import ps4_extract_tools
 from product import NAME, VERSION, LAUNCHER, LEGACY_LAUNCHER, REMOTE, REPOSITORY_URL, launcher, renamed, slug
@@ -37,6 +40,8 @@ LEGACY_PLACEMENT_NAME = '放置说明.txt'  # Read-only verification of frozen r
 DEFAULT_VERSION = VERSION
 MANIFEST_ONLY_DATA = {'sdoj', 'daioujou', 'ketsui', 'esprade', 'guwange', 'feveron', 'garegga'}
 META = {'release.json', 'SHA256SUMS.txt'}
+INCLUDED_GAMES = 'runtime/included-games.txt'
+PS2_TITLES = {'ibara', 'espgaluda', 'rtype-final', 'daioujou-ps2'}
 UPDATE_BASES = {'0.3.1': '0.3', '0.3.2': '0.3', '0.4': '0.3'}
 UPDATE_PRESERVED = ('config.ini', 'user-data/', 'game-data/', 'prepared/', 'cache/', 'logs/', 'source/')
 PROGRAM_PRESERVED = tuple(name for name in UPDATE_PRESERVED if name != 'game-data/')
@@ -92,7 +97,27 @@ def release_games(version):
     if (major, minor) == (0, 10):
         parts = version.split('-', 1)[0].split('.')
         return V0104_GAMES if len(parts) > 2 and int(parts[2]) >= 4 else V010_GAMES
+    if (major, minor) == (0, 11):
+        return V0104_GAMES
     raise ValueError('No game-set profile for this release version')
+
+
+def selectable_build(version, flavor, package_format):
+    return tuple(map(int, version.split('-', 1)[0].split('.')[:2])) >= (0, 11) and flavor == 'Public' and package_format == 3
+
+
+def package_selection(version, requested):
+    allowed = release_games(version)
+    if requested is None:
+        return allowed
+    if not isinstance(requested, (list, tuple)) or not requested or any(not isinstance(game, str) for game in requested):
+        raise ValueError('Invalid package game selection')
+    if len(set(requested)) != len(requested) or any(game not in allowed for game in requested):
+        raise ValueError('Unknown or repeated package game')
+    selected = tuple(game for game in allowed if game in requested)
+    if not {'ketsui', 'daioujou', 'esprade', 'feveron', 'garegga'}.issubset(selected):
+        raise ValueError('The Windows package includes all five PS4 games')
+    return selected
 
 
 def catalogue(selection=GAMES):
@@ -135,6 +160,9 @@ def placement_sources(version, name=PLACEMENT_NAME):
     if not version or not renamed(version):
         return {}
     games = release_games(version)
+    if tuple(map(int, version.split('-', 1)[0].split('.')[:2])) >= (0, 11):
+        return {target: ROOT / source for target, source in player_guides(
+            (*games, 'donpachi', 'dodonpachi'), name).items()}
     # Old v0.4/v0.6 packages included the six established placement folders.
     # Adding a title must not invalidate their frozen inventories.
     placement = (V0104_GAMES if 'rtype-final' in games else V010_GAMES if 'daioujou-ps2' in games
@@ -212,6 +240,8 @@ def runtime_names(games, symbols=False, selection=GAMES, version=None, flavor=No
     if symbols:
         names.update(str(Path(name).with_suffix('.pdb')).replace('\\', '/') for name in list(names)
                      if name.endswith(('.exe', '.dll')) and Path(name).name not in ps2_movie.DLLS)
+    if version and tuple(map(int, version.split('-')[0].split('.'))) >= (0, 11, 0):
+        names.update(QT_RUNTIME)
     return names
 
 
@@ -264,9 +294,10 @@ def certified_runtime(selection=GAMES):
     games = catalogue(selection)
     xbox = tuple(sorted(key for key in selection if games[key]['backend'] == 'xbox360'))
     records = dict(
-        xbox360=inputs.load(ROOT/'out/xbox360/bin/build-receipt.json', 'xbox360', xbox),
         ps4=inputs.load(ROOT/'out/ps4/build-receipt.json', 'ps4'),
         launcher=inputs.load(ROOT/'out/launcher/build-receipt.json', 'launcher'))
+    if xbox:
+        records['xbox360'] = inputs.load(output_root('host', xbox) / 'build-receipt.json', 'xbox360', xbox)
     ps2_games = [key for key in selection if games[key]['backend'] == 'ps2']
     if ps2_games:
         records['ps2'] = inputs.load(ROOT/'out/ps2/build-receipt.json', 'ps2', ps2_games)
@@ -277,6 +308,7 @@ def certified_runtime(selection=GAMES):
     selected = dict(xbox360=xbox_names,
         ps4={'KetsuiNativeProbe.exe', 'KetsuiNativeProbe.pdb', 'KetsuiGpuRuntime.dll', 'KetsuiGpuRuntime.pdb'},
         launcher={LAUNCHER, NAME + '.pdb', 'cave_inspect.exe', 'cave_inspect.pdb', 'Extract-PS4.exe', 'Extract-PS4.pdb', 'Extract-XBLA.exe', 'Extract-XBLA.pdb', 'Extract-Xbox360.exe', 'Extract-Xbox360.pdb'})
+    selected['launcher'].update(Path(name).name for name in QT_RUNTIME)
     ps2_names = {Path(name).name for game in ps2_games for name in games[game]['runtimeFiles']
                  if name.endswith(('.exe', '.dll'))}
     selected['ps2'] = ps2_names | {str(Path(name).with_suffix('.pdb')) for name in ps2_names
@@ -285,7 +317,7 @@ def certified_runtime(selection=GAMES):
     for backend, record in records.items():
         for item in record['outputs']:
             if backend == 'xbox360':
-                source = ROOT / 'out/xbox360/bin' / item['path']
+                source = output_root('host', xbox) / item['path']
             else:
                 source = ROOT / item['path']
             name = source.name
@@ -325,7 +357,7 @@ def license_files(selection=GAMES):
         if directory.is_dir():
             for pattern in ('LICENSE*', 'COPYING*', 'NOTICE*'):
                 paths.update(path for path in directory.glob(pattern) if path.is_file())
-    if 'espgaluda' in selection:
+    if PS2_TITLES.intersection(selection):
         paths.update((ROOT / 'third_party/ps2').rglob('LICENSE*'))
         paths.add(ROOT / 'third_party/ps2/THIRD_PARTY_NOTICES.txt')
         paths.add(ROOT / '.deps/ps2/raylib/src/external/glfw/LICENSE.md')
@@ -357,7 +389,7 @@ def validate_public_name(name, games, selection=GAMES, version=None, placement_n
     # App-local CRT copies only, not arbitrary DLLs supplied by an input tree.
     parent, base = Path(name).parent.as_posix(), Path(name).name.lower()
     redist_roots = ('.', 'runtime/xbox360', 'runtime/ps4', 'runtime/launcher',
-                    *(['runtime/ps2'] if 'espgaluda' in selection else []))
+                    *(['runtime/ps2'] if PS2_TITLES.intersection(selection) else []))
     if parent in redist_roots and re.fullmatch(
             r'(?:msvcp140(?:_[12]|_atomic_wait|_codecvt_ids)?|vcruntime140(?:_1|_threads)?|concrt140|vccorlib140)\.dll', base):
         return
@@ -425,6 +457,11 @@ def windows_policy(record, games, selection):
 
 def validate_windows_item(item, record, games, selection, required, runtime):
     name = item['path']
+    if name == INCLUDED_GAMES and selectable_build(record['version'], record['flavor'], record['format']):
+        content = ('\n'.join(selection) + '\n').encode('ascii')
+        if item['role'] != 'documentation' or item['sha256'] != hashlib.sha256(content).hexdigest():
+            raise ValueError('Packaged game list differs from release.json')
+        return
     if name == AMD_PRESET and type(record.get("amdAntiLagDefault")) is bool:
         if item["role"] != "config" or item["sha256"] != hashlib.sha256(amd_preset_bytes(record["amdAntiLagDefault"])).hexdigest():
             raise ValueError("Invalid AMD edition preset")
@@ -438,7 +475,7 @@ def validate_windows_item(item, record, games, selection, required, runtime):
     if any(normalized == path.rstrip('/') or normalized.startswith(path) for path in PROGRAM_PRESERVED):
         raise ValueError('Package would overwrite player files: ' + name)
     if name in runtime:
-        if item['role'] != 'runtime':
+        if item['role'] != ('redist' if name in QT_RUNTIME else 'runtime'):
             raise ValueError('Invalid runtime role: ' + name)
         return
     if name.startswith('game-data/'):
@@ -465,6 +502,8 @@ def validate_windows_item(item, record, games, selection, required, runtime):
 def verify_tree(directory, games=None):
     release = json.loads((directory / 'release.json').read_text(encoding='utf-8'))
     selection = release_games(release.get('version', ''))
+    if selectable_build(release['version'], release.get('flavor'), release.get('format')):
+        selection = package_selection(release['version'], release.get('games'))
     games = games or catalogue(selection)
     package_format = release.get('format')
     guide_name = release.get('placementGuideName', LEGACY_PLACEMENT_NAME)
@@ -509,6 +548,8 @@ def verify_tree(directory, games=None):
     sums += digest(directory / 'release.json') + '  release.json\n'
     if (directory / 'SHA256SUMS.txt').read_text(encoding='utf-8') != sums:
         raise ValueError('Package SHA256SUMS does not match')
+    if selectable_build(release['version'], release['flavor'], package_format) and INCLUDED_GAMES not in expected:
+        raise ValueError('Missing package game list')
     if not runtime.issubset(expected):
         raise ValueError('Package is missing a required player component')
     if not set(extractor_sources(release['version'])).issubset(expected):
@@ -614,13 +655,19 @@ def stage_program_files(directory, flavor, version, package_format, selection, g
             continue
         source_name = certified_name(path)
         item = certified[source_name]
+        if path in QT_RUNTIME:
+            # The detached updater needs the Qt DLLs beside its private executable.
+            copy_checked(item['source'], target, 'redist', entries, item)
+            continue
         certified_launcher = path in {launcher(version), LEGACY_LAUNCHER}
         if not certified_launcher and path not in ('runtime/launcher/cave_inspect.exe', 'tools/Extract-PS4.exe', 'tools/Extract-XBLA.exe', 'tools/Extract-Xbox360.exe') and not path.endswith('.pdb') and digest(ROOT / path) != item['sha256']:
             raise ValueError('Staged player component differs from certified build: ' + path)
         copy_checked(item['source'], target, 'runtime', entries, item)
     for file in crt:
-        for subdir in ('', 'runtime/xbox360', 'runtime/ps4', 'runtime/launcher', *(['runtime/ps2'] if 'espgaluda' in selection else [])):
+        for subdir in ('', 'runtime/xbox360', 'runtime/ps4', 'runtime/launcher', *(['runtime/ps2'] if PS2_TITLES.intersection(selection) else [])):
             copy_checked(file, directory / subdir / file.name, 'redist', entries)
+    if selectable_build(version, flavor, package_format):
+        text_new(directory / INCLUDED_GAMES, "\n".join(selection) + "\n", "documentation", entries)
     if supports_preset:
         text_new(directory / AMD_PRESET, amd_preset_bytes(amd_anti_lag).decode('ascii'), 'config', entries)
     if flavor != 'Update' and package_format == 1:
@@ -630,7 +677,7 @@ def stage_program_files(directory, flavor, version, package_format, selection, g
             copy_checked(source, directory / name, 'documentation', entries)
     readme = ('README.player-v032.txt' if version == '0.3.2' else
               'README.player-v031.txt' if version == '0.3.1' else
-              'README.player-v09.txt' if 'espgaluda' in selection else
+              'README.player-v09.txt' if PS2_TITLES.intersection(release_games(version)) else
               'README.player-v08.txt' if 'feveron' in selection else
               'README.player-v07.txt' if 'guwange' in selection else
               'README.player-v06.txt' if 'esprade' in selection else
@@ -656,7 +703,7 @@ def stage_program_files(directory, flavor, version, package_format, selection, g
     copy_checked(ROOT / 'launcher/artwork.json', directory / 'licenses/artwork-sources.json', 'license', entries)
     for source, license_name in (('tools/sdk-source.lock.json', 'sdk-sources.json'),
                          ('tools/ps4-source.lock.json', 'ps4-sources.json'),
-                         *([('tools/ps2-source.lock.json', 'ps2-sources.json')] if 'espgaluda' in selection else [])):
+                         *([('tools/ps2-source.lock.json', 'ps2-sources.json')] if PS2_TITLES.intersection(selection) else [])):
         copy_checked(ROOT / source, directory / 'licenses' / license_name, 'license', entries)
     source_location = ('覆盖更新保留旧 source/ 目录，其中源码不会自动更新。继续开发前请拉取\n'
                        '上述提交，或使用本版对应源码附件。\n' if flavor == 'Update' else
@@ -676,7 +723,7 @@ def stage_program_files(directory, flavor, version, package_format, selection, g
             'Pinned dependencies / 固定依赖：tools/sdk-source.lock.json, tools/ps4-source.lock.json\n'
             'Restore / 恢复依赖：tools/collection/sdk_sources.py restore; tools/collection/ps4_sources.py restore\n'
             'Component licenses / 组件许可证：licenses/\n')
-        if 'espgaluda' in selection:
+        if PS2_TITLES.intersection(selection):
             source_text += 'PS2 dependencies: tools/ps2-source.lock.json\nPS2 development: docs/PS2_DEVELOPMENT.md\n'
     text_new(directory / 'SOURCE.txt', source_text, 'documentation', entries)
     return entries
@@ -703,7 +750,7 @@ def finish_package(directory, release, games, started, certified_at, *, stage_on
                     zip=round(finished_at-assembled_at,3), total=round(finished_at-started,3)))
 
 
-def build(flavor, version, output=None, *, package_format=3, amd_anti_lag=False, stage_only=False):
+def build(flavor, version, output=None, *, package_format=3, amd_anti_lag=False, stage_only=False, games_requested=None):
     if flavor not in ('Public', 'Update'):
         raise ValueError('Expected a public release or historical update package')
     started = time.perf_counter()
@@ -713,7 +760,11 @@ def build(flavor, version, output=None, *, package_format=3, amd_anti_lag=False,
         if not supports_preset or flavor != "Public":
             raise ValueError("The AMD preset requires a v0.9.5 or newer program package")
         package_name += "-amd-anti-lag2"
-    selection = release_games(version)
+    if games_requested is not None and not selectable_build(version, flavor, package_format):
+        raise ValueError('This historical package has a fixed game list')
+    selection = package_selection(version, games_requested)
+    if selection != release_games(version):
+        package_name += '-partial'
     games = catalogue(selection)
     commit, receipts, certified = certified_runtime(selection)
     certified_at = time.perf_counter()
@@ -765,6 +816,7 @@ def main():
     parser.add_argument('--version', default=DEFAULT_VERSION)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--directory', type=Path)
+    parser.add_argument('--games', help='Comma-separated native games selected by the collection build')
     parser.add_argument('--amd-anti-lag', action='store_true')
     parser.add_argument('--result-file', type=Path)
     args = parser.parse_args()
@@ -775,6 +827,7 @@ def main():
         print(json.dumps(dict(version=record['version'], flavor=record['flavor'], files=len(record['files']), verified=True)))
     else:
         result = build('Public', args.version, args.output,
+                       games_requested=args.games.split(',') if args.games is not None else None,
                        amd_anti_lag=args.amd_anti_lag, stage_only=args.action == 'stage')
         if args.result_file:
             write_json_new(args.result_file, result)

@@ -1,0 +1,6 @@
+Ketsui Deathtiny / ケツイ Deathtiny ～絆地獄たち～
+PS4 · Japan CUSA09062 (01.00, 01.02, 01.03) · USA CUSA17078 (01.00)
+
+Copy the complete extracted game into this folder. eboot.bin and sce_sys/ belong directly here. For the Japanese 01.02 or 01.03 update, copy its extracted files over the matching Japanese base game. Keep the remaining base files. To install the optional Xbox 360 soundtrack, follow x-arrange/README.txt. On Linux, you can also select the base PKG and its optional update using the “Import PS4 PKG…” option in Game data.
+
+将完整解包的游戏放到本目录，确保这里能直接看到 eboot.bin 和 sce_sys/。日版 01.02、01.03 更新覆盖到日版本体，保留其余本体文件。可选的 Xbox 360 曲包见 x-arrange/README.txt。在 Linux 上也可在「游戏数据… → 导入 PS4 PKG…」中选择本体及可选的更新包。

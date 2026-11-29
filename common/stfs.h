@@ -3,6 +3,7 @@
 #include <memory>
 
 namespace cave {
+inline constexpr std::uint32_t kStfsArcadeGame = 0xD0000;
 inline constexpr std::uint32_t kStfsTitleUpdate = 0xB0000;
 // Bounded, read-only LIVE/PIRS reader. Extraction writes to a new directory.
 struct StfsFile {

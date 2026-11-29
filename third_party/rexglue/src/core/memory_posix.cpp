@@ -367,14 +367,25 @@ FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, siz
       return kFileMappingHandleInvalid;
   }
   oflag |= O_CREAT;
-  auto full_path = MakeShmName(path);
-  int ret = shm_open(full_path.c_str(), oflag, 0777);
+  std::string full_path;
+  int ret;
+#if REX_PLATFORM_LINUX
+  if (path.empty()) {
+    ret = memfd_create("xenia_memory", MFD_CLOEXEC);
+  } else
+#endif
+  {
+    full_path = MakeShmName(path);
+    ret = shm_open(full_path.c_str(), oflag, 0777);
+  }
   if (ret < 0) {
     return kFileMappingHandleInvalid;
   }
   if (ftruncate64(ret, static_cast<off_t>(length)) != 0) {
     close(ret);
-    shm_unlink(full_path.c_str());
+    if (!full_path.empty()) {
+      shm_unlink(full_path.c_str());
+    }
     return kFileMappingHandleInvalid;
   }
   return static_cast<FileMappingHandle>(ret);
@@ -384,8 +395,9 @@ FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, siz
 void CloseFileMappingHandle(FileMappingHandle handle, const std::filesystem::path& path) {
   close(static_cast<int>(handle));
 #if !REX_PLATFORM_ANDROID
-  auto full_path = MakeShmName(path);
-  shm_unlink(full_path.c_str());
+  if (!path.empty()) {
+    shm_unlink(MakeShmName(path).c_str());
+  }
 #endif
 }
 

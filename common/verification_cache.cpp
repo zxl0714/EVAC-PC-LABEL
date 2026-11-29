@@ -1,20 +1,13 @@
-#include "common/verification_cache.h"
+#include "common/verification_store.h"
 #include "backends/ps2/disc_image.h"
-#include "common/paths.h"
-#include "common/ini.h"
-#include "common/settings.h"
 #include <Windows.h>
 #include <bcrypt.h>
 #include <algorithm>
 #include <array>
-#include <fstream>
-#include <sstream>
 #include <stdexcept>
 
 namespace cave {
 namespace {
-constexpr std::string_view Header="EVAC file verification 1\n";
-constexpr size_t MaxEntries=8192, MaxBytes=MaxEntries*130+128;
 struct Handle {
   HANDLE value{INVALID_HANDLE_VALUE};
   ~Handle(){if(value!=INVALID_HANDLE_VALUE)CloseHandle(value);}
@@ -46,42 +39,6 @@ std::string HashRange(HANDLE file,uint64_t offset,uint64_t bytes) {
   for(auto byte:digest){result+=hex[byte>>4];result+=hex[byte&15];}
   return result;
 }
-bool Hex(std::string_view value) {
-  return value.size()==64 && value.find_first_not_of("0123456789abcdef")==value.npos;
-}
-std::string DigestText(std::string_view bytes) {
-  BCRYPT_ALG_HANDLE algorithm{};
-  if(BCryptOpenAlgorithmProvider(&algorithm,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0)
-    throw std::runtime_error("Cannot initialize verification identity");
-  std::array<unsigned char,32> digest{};
-  const auto status=BCryptHash(algorithm,nullptr,0,
-      reinterpret_cast<PUCHAR>(const_cast<char*>(bytes.data())),ULONG(bytes.size()),digest.data(),ULONG(digest.size()));
-  BCryptCloseAlgorithmProvider(algorithm,0);
-  if(status<0)throw std::runtime_error("Cannot hash verification identity");
-  constexpr char hex[]="0123456789abcdef";
-  std::string result;
-  for(auto byte:digest){result+=hex[byte>>4];result+=hex[byte&15];}
-  return result;
-}
-std::map<std::string,std::string> Load(const fs::path& file) {
-  std::map<std::string,std::string> result;
-  std::error_code error;
-  const auto size=fs::file_size(file,error);
-  if(error || size>MaxBytes || size<Header.size()+65)return result;
-  std::ifstream input(file,std::ios::binary);
-  std::string bytes(size,'\0');
-  if(!input.read(bytes.data(),std::streamsize(size)) || !bytes.starts_with(Header))return result;
-  const auto body=std::string_view(bytes).substr(0,bytes.size()-65);
-  if(bytes.back()!='\n' || DigestText(body)!=std::string_view(bytes).substr(bytes.size()-65,64))return result;
-  std::istringstream lines(std::string(body.substr(Header.size())));
-  std::string line;
-  while(std::getline(lines,line)) {
-    if(line.size()!=129 || line[64]!=' ' || !Hex(std::string_view(line).substr(0,64)) ||
-       !Hex(std::string_view(line).substr(65)) || result.size()>=MaxEntries)return {};
-    if(!result.emplace(line.substr(0,64),line.substr(65)).second)return {};
-  }
-  return result;
-}
 std::string Identity(HANDLE file,uint64_t offset,uint64_t bytes,bool logical_disc) {
   FILE_ID_INFO id{};
   FILE_BASIC_INFO basic{};
@@ -99,23 +56,23 @@ std::string Identity(HANDLE file,uint64_t offset,uint64_t bytes,bool logical_dis
   append(basic.CreationTime.QuadPart);append(basic.LastWriteTime.QuadPart);append(basic.ChangeTime.QuadPart);
   append(standard.EndOfFile.QuadPart);append(offset);append(bytes);
   if(logical_disc)stamp+="chd-user-sectors-v1";
-  return DigestText(stamp);
+  return verification::DigestText(stamp);
 }
 }
-VerificationCache::VerificationCache(const fs::path& root) {
-  try {
-    directory_=DataChild(root,"user-data/cache");
-    path_=DataChild(root,"user-data/cache/verification-v1.txt");
-    const auto ini=Ini::Load(ConfigPath(root));
-    for(const auto& game:Catalogue()) {
-      const auto data=Resolve(root,ini.DataDirectory(game));
-      if(Within(directory_,data) || Within(data,directory_))throw std::runtime_error("Verification cache overlaps game data");
-    }
-    entries_=Load(path_);
-  } catch(...) {directory_.clear();path_.clear();}
+std::string verification::DigestText(std::string_view bytes) {
+  BCRYPT_ALG_HANDLE algorithm{};
+  if(BCryptOpenAlgorithmProvider(&algorithm,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0)
+    throw std::runtime_error("Cannot initialize verification identity");
+  std::array<unsigned char,32> digest{};
+  const auto status=BCryptHash(algorithm,nullptr,0,
+      reinterpret_cast<PUCHAR>(const_cast<char*>(bytes.data())),ULONG(bytes.size()),digest.data(),ULONG(digest.size()));
+  BCryptCloseAlgorithmProvider(algorithm,0);
+  if(status<0)throw std::runtime_error("Cannot hash verification identity");
+  constexpr char hex[]="0123456789abcdef";
+  std::string result;
+  for(auto byte:digest){result+=hex[byte>>4];result+=hex[byte&15];}
+  return result;
 }
-VerificationCache::~VerificationCache(){Flush();}
-std::string VerificationCache::Digest(const fs::path& file){return DigestRange(file,0,fs::file_size(file));}
 std::string VerificationCache::DigestRange(const fs::path& file,uint64_t offset,uint64_t bytes,bool logical_disc) {
   // Keep the same file alive and deny writes/replacement while checking and hashing.
   Handle handle{CreateFileW(file.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr)};
@@ -147,13 +104,8 @@ void VerificationCache::Flush() noexcept {
     Handle lock{CreateFileW((directory_/"verification.lock").c_str(),GENERIC_READ|GENERIC_WRITE,0,
                            nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_HIDDEN,nullptr)};
     if(lock.value==INVALID_HANDLE_VALUE)return;
-    auto merged=Load(path_);
-    for(const auto& [key,value]:pending_)merged[key]=value;
-    if(merged.size()>MaxEntries)merged=pending_;
-    if(merged.size()>MaxEntries)return;
-    std::string text(Header);
-    for(const auto& [key,value]:merged)text+=key+' '+value+'\n';
-    text+=DigestText(text)+'\n';
+    const auto text=verification::Merge(path_,pending_);
+    if(text.empty())return;
     temporary=directory_/("verification-"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(GetCurrentThreadId())+".tmp");
     {
       Handle output{CreateFileW(temporary.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr)};
@@ -166,9 +118,5 @@ void VerificationCache::Flush() noexcept {
       throw std::runtime_error("Cannot replace verification cache");
     pending_.clear();
   } catch(...) {if(!temporary.empty())DeleteFileW(temporary.c_str());}
-}
-std::string FileDigest(const fs::path& file,VerificationCache* cache){return cache?cache->Digest(file):Sha256(file);}
-std::string FileDigestRange(const fs::path& file,uint64_t offset,uint64_t bytes,VerificationCache* cache) {
-  return cache?cache->DigestRange(file,offset,bytes):Sha256Range(file,offset,bytes);
 }
 }

@@ -12,9 +12,13 @@ void Write(const fs::path& path,std::string_view text="abc") {
   if(!output)throw std::runtime_error("fixture write");
 }
 }
+#ifdef _WIN32
 int wmain(int argc,wchar_t** argv) {
+#else
+int main(int argc,char** argv) {
+#endif
   try {
-    if(argc==5 && std::wstring_view(argv[1])==L"--real") {
+    if(argc==5 && fs::path(argv[1])=="--real") {
       const auto root=fs::absolute(argv[2]),source=fs::canonical(argv[3]),old=fs::canonical(argv[4]);
       Require(!fs::exists(root),"Fixture already exists");fs::create_directories(root);
       const auto paths=Paths(root,"futari",root/"game-data/futari");

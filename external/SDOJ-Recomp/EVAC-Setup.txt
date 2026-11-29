@@ -1,5 +1,7 @@
 SDOJ-Recomp（eandis）安装说明
 
+Windows
+
 1. 打开 eandis 的官方发布页，从 Assets 下载 Windows x64 ZIP。
    https://github.com/eandis/SDOJ-Recomp/releases/latest
    标准 Windows 包的文件名形如 sdoj.recomp.1.51.4.win-amd64.zip。
@@ -7,7 +9,11 @@ SDOJ-Recomp（eandis）安装说明
    解压后，DoDonPachi SaiDaiOuJou.exe 应和本说明在同一层。
    DLL 和 tools 文件夹也按压缩包里的位置保留。
 
-Installation
+Linux
+
+从同一发布页下载 linux-amd64.tar.gz，完整解压到本目录。可保留包内的 sdoj-recomp-linux-amd64 文件夹。保留程序的可执行权限。将 TU 1.01 补丁放在合集的 game-data/sdoj/，然后在桌面启动器打开「eandis」开关。
+
+Windows installation
 
 1. Download the Windows x64 ZIP from Assets on eandis's official release page.
    https://github.com/eandis/SDOJ-Recomp/releases/latest
@@ -15,3 +21,7 @@ Installation
 2. Extract the entire ZIP into this folder and keep its directory structure.
    DoDonPachi SaiDaiOuJou.exe should be next to this guide.
    Keep the DLLs and tools folder in their original locations.
+
+Linux installation
+
+Download the linux-amd64.tar.gz asset from the same release. Extract it here with its executable permissions intact. You can leave the sdoj-recomp-linux-amd64 folder in place. Put the TU 1.01 patch in game-data/sdoj/ and turn on eandis on the desktop launcher card.

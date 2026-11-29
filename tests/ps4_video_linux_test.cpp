@@ -2,6 +2,8 @@
 #include "native_host_timing.h"
 #include "native_memory.h"
 #include "native_profile.h"
+#include "native_resident_gpu.h"
+#include <SDL3/SDL.h>
 #include "native_video.h"
 #include "video/sdl_window.h"
 
@@ -22,11 +24,36 @@ template<class Function>
 Function Video(const char* nid) {
     return reinterpret_cast<Function>(ResolveVideoImport(nid, "libSceVideoOut", "libSceVideoOut"));
 }
-int main() {
+int CheckDeathLabelWindow() {
+    const auto open = Video<int(*)(int, int, int, const void*)>("Up36PTk687E");
+    const auto close = Video<int(*)(int)>("uquVH4-Du78");
+    const int handle = open(0xff, 0, 0, nullptr);
+    if (handle <= 0) return 1;
+    SDL_WindowID original{};
+    cave::DeathLabelHost host;
+    host.padContext = &original;
+    auto borrow = [](const cave::DeathLabelHost* request) noexcept {
+        auto& previous = *static_cast<SDL_WindowID*>(request->padContext);
+        const auto current = SDL_GetWindowID(static_cast<SDL_Window*>(request->window));
+        if (!current || (previous && previous != current) || !request->closeEvent ||
+            !request->readPad || !request->readKeys) return cave::DeathLabelResult::Failed;
+        previous = current;
+        return cave::DeathLabelResult::Exit;
+    };
+    for (int visit = 0; visit < 2; ++visit)
+        if (RunNativeVideoDeathLabel(host, borrow) != cave::DeathLabelResult::Exit) return 2;
+    return close(handle) == 0 ? 0 : 3;
+}
+
+int main(int argc, char** argv) {
     NativeDisplaySettings settings;
     settings.window_width = 640;
     settings.window_height = 360;
     ConfigureNativeDisplay(settings);
+    if (argc == 2) {
+        NativeResidentGpu gpu(argv[1], false);
+        return RunNativeVideoSession(CheckDeathLabelWindow);
+    }
     return RunNativeVideoSession([] {
         const auto open = Video<int(*)(int, int, int, const void*)>("Up36PTk687E");
         const auto close = Video<int(*)(int)>("uquVH4-Du78");

@@ -89,24 +89,6 @@ std::wstring QuoteArgument(std::wstring_view argument) {
   result+=L'\"';
   return result;
 }
-Inspection InspectLaunchData(const Game& game, const fs::path& root, const fs::path& data,
-                             CheckLevel level, VerificationCache& cache) {
-  if (game.title_update) {
-    try {
-      const auto paths = Paths(root, game.id, data);
-      ValidateOutputs(paths);
-      InstallTitleUpdate(game, paths.data, &cache);
-    } catch (const std::exception& error) {
-      auto inspection = Inspect(game, root, data, CheckLevel::Quick, &cache);
-      if (inspection.data_state == DataState::Invalid) return inspection;
-      inspection.state = "title_update_failed";
-      inspection.data_state = DataState::Incomplete;
-      inspection.reason = error.what();
-      return inspection;
-    }
-  }
-  return Inspect(game, root, data, level, &cache, TitleUpdateInput::PatchesOnly);
-}
 LaunchSpec PrepareLaunch(const Game& game,const fs::path& root,const Ini& ini,std::string_view profile,const fs::path& override_data) {
   if (game.coming_soon || !game.integrated) throw std::runtime_error("This game is not integrated yet");
   if (game.backend!="xbox360" && game.backend!="ps4" && game.backend!="ps2") throw std::runtime_error("The selected runtime backend is not integrated yet");
@@ -141,24 +123,6 @@ LaunchSpec PrepareLaunch(const Game& game,const fs::path& root,const Ini& ini,st
                     L"--game_data_root="+result.paths.data.native(),L"--user_data_root="+result.paths.profile.native()};
   return result;
 }
-void SetDataDirectory(const fs::path& root,const Game& game,const fs::path& requested) {
-  const auto data=fs::canonical(requested);
-  const bool arcade_archive=game.id=="dodonpachi" && fs::is_regular_file(data) &&
-      (!_wcsicmp(data.extension().c_str(),L".zip") || !_wcsicmp(data.extension().c_str(),L".7z"));
-  const bool ps2_disc=game.backend=="ps2" && fs::is_regular_file(data) &&
-      (!_wcsicmp(data.extension().c_str(),L".iso") || !_wcsicmp(data.extension().c_str(),L".chd"));
-  if (!fs::is_directory(data) && !arcade_archive && !ps2_disc) throw std::runtime_error("Select a game-data directory or a supported game image");
-  ValidateOutputs(Paths(root,game.id,data));
-  const auto config=EnsureConfig(root);
-  const auto before=Ini::ReadText(config);
-  const auto base=fs::canonical(root);
-  const auto value=Utf8(Within(data,base)?data.lexically_relative(base):data);
-  if (value.find_first_of("\r\n")!=value.npos) throw std::runtime_error("Invalid INI directory value");
-  const auto section="game."+std::string(game.id);
-  const std::array edits{IniEdit{section,"data_dir",value}};
-  UpdateConfig(root,before,edits);
-}
-
 GameSession::GameSession(const fs::path& root) {
   const auto name=SessionName(root);
   HANDLE handle=CreateMutexW(nullptr,FALSE,name.c_str());

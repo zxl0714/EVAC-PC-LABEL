@@ -6,7 +6,9 @@
 #include "ps2_runtime.h"
 #include "runtime/ee_scheduler.h"
 #include "state_menu_input.h"
-#ifndef _WIN32
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <pango/pangocairo.h>
 #endif
 #include <chrono>

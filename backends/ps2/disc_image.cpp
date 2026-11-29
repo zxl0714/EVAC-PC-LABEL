@@ -18,14 +18,14 @@ bool DiscImage::IsChd(const std::filesystem::path& path) {
 
 class DiscImage::Buffer final : public std::streambuf {
  public:
-  explicit Buffer(const std::filesystem::path& path)
+  Buffer(const std::filesystem::path& path,Format format)
 #ifdef _WIN32
       : file_(_wfopen(path.c_str(),L"rb"),std::fclose), chd_(nullptr,chd_close) {
 #else
       : file_(std::fopen(path.c_str(),"rb"),std::fclose), chd_(nullptr,chd_close) {
 #endif
     if(!file_)throw std::runtime_error("Cannot open disc image");
-    if(!IsChd(path)) {
+    if(format==Format::Iso) {
       size=std::filesystem::file_size(path);
       return;
     }
@@ -114,7 +114,8 @@ class DiscImage::Buffer final : public std::streambuf {
   uint32_t cached_=UINT32_MAX,stride_=2048,prefix_{};
 };
 
-DiscImage::DiscImage(const std::filesystem::path& path):std::istream(nullptr),buffer_(std::make_unique<Buffer>(path)) {
+DiscImage::DiscImage(const std::filesystem::path& path):DiscImage(path,IsChd(path)?Format::Chd:Format::Iso) {}
+DiscImage::DiscImage(const std::filesystem::path& path,Format format):std::istream(nullptr),buffer_(std::make_unique<Buffer>(path,format)) {
   rdbuf(buffer_.get());
 }
 DiscImage::~DiscImage()=default;

@@ -1,0 +1,186 @@
+name: Build and test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64 (VS 2022)
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Install Qt
+        shell: pwsh
+        run: |
+          python -m pip install aqtinstall==3.3.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 --archives qtbase --outputdir "$env:RUNNER_TEMP/Qt"
+      - name: Build launcher and Xbox 360, PS2 and PS4 runtimes without game data
+        shell: pwsh
+        run: |
+          cmake -P cmake/Bootstrap.cmake
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:CMAKE_PREFIX_PATH = "$env:RUNNER_TEMP/Qt/6.8.3/msvc2022_64"
+          $cmake = (Resolve-Path tools/apps/cmake/bin/cmake.exe).Path
+          & $cmake --preset windows -DEVAC_STAGE_LAUNCHER=OFF "-DEVAC_PACKAGE_OUTPUT=$pwd/releases/ci"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $cmake --build --preset windows --target launcher launcher-checks xbox360-checks ps2-checks ps4
+      - name: Test launcher and common code
+        run: ctest --test-dir out/common --output-on-failure --no-tests=error -R '^(common|launch|ps2_data|arrange_import|verification_cache|launcher_preview|launcher_input|update_check)$'
+      - name: Exercise runtime contracts
+        shell: pwsh
+        run: |
+          $suites = [ordered]@{
+            'out/launcher-checks' = 'launcher_ui', 'launcher_controller_ui', 'launcher_controls'
+            'out/xbox360-native' = 'procedure_thunks', 'community_sync', 'content_source', 'content_prepare'
+            'out/ps2-native-check' = 'ps2_sdk_contract', 'ps2_state_slots_contract', 'ps2_kernel_contract'
+            'out/ps4-native' = 'ps4_compatibility', 'ps4_image_memory', 'ps4_cpu_compatibility'
+          }
+          foreach ($suite in $suites.GetEnumerator()) {
+            foreach ($test in $suite.Value) {
+              ctest --test-dir $suite.Key --no-tests=error --output-on-failure -R "^$test$"
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+          }
+      - name: Test imports, player reports and ZIP assembly with synthetic inputs
+        shell: pwsh
+        run: |
+          $env:EVAC_REPORT_TEST_EXE = (Resolve-Path 'out/common/bin/cave_report_tests.exe').Path
+          foreach ($suite in 'test_xbox360_extract_native.py', 'test_log_reports.py', 'test_file_uploads.py', 'test_release_package.py') {
+            python -m unittest discover -s tests -p $suite -b
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Assemble and open the extracted Windows test package
+        shell: pwsh
+        run: |
+          & tools/apps/cmake/bin/cmake.exe --build --preset package-public
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $archive = Get-Item 'releases/ci/*-partial.zip' -ErrorAction Stop
+          $install = "$env:RUNNER_TEMP/EVAC clean install"
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath $install
+          python tests/player_package_layout.py "$install" --platform windows
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$install/runtime/ps4/daioujou.exe" --user-self-test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tests/launcher_preview_test.py "$install/EVAC PC LABEL.exe" --output-dir out/packaged-previews
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: launcher-previews-windows-2022
+          path: out/packaged-previews/*.png
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    name: ${{ matrix.distribution }} x86-64 (Clang ${{ matrix.clang }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distribution: Ubuntu 24.04
+            image: ubuntu:24.04
+            clang: 18
+          - distribution: Debian 13
+            image: debian:13
+            clang: 19
+    container: ${{ matrix.image }}
+    steps:
+      - name: Install build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          CLANG_VERSION: ${{ matrix.clang }}
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git build-essential "clang-$CLANG_VERSION" cmake ninja-build python3 pkg-config libglib2.0-dev qt6-base-dev qt6-qpa-plugins qt6-wayland fonts-noto-cjk patchelf \
+            "lld-$CLANG_VERSION" libvulkan-dev mesa-vulkan-drivers libgtk-3-dev mono-devel xvfb xauth libgl1-mesa-dev libx11-xcb-dev libxss-dev \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libcurl4-openssl-dev libarchive-dev libpng-dev libexpat1-dev zlib1g-dev nasm
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Restore SDK sources
+        run: |
+          git config --global --add safe.directory "$PWD"
+          git submodule update --init --recursive --depth 1
+      - name: Compile launcher and runtimes from the public checkout
+        run: |
+          cmake --preset linux-collection -DEVAC_JOBS=2
+          cmake --build out/linux-collection --target runtime-checks
+      - name: Run launcher, import and community tests
+        run: ctest --test-dir out/linux-collection/collection --no-tests=error --output-on-failure
+      - name: Assemble the ROM-free test package on Ubuntu
+        if: matrix.image == 'ubuntu:24.04'
+        run: |
+          cmake --build out/linux-collection/collection --target package
+          install_dir=$(mktemp -d)
+          tar -xzf out/linux-collection/collection/*-partial.tar.gz -C "$install_dir"
+          python3 tests/player_package_layout.py "$install_dir" --platform linux
+          "$install_dir/runtime/ps4/evac-ps4" --user-self-test
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: matrix.image == 'ubuntu:24.04'
+        with:
+          name: linux-runtime-test-package
+          path: |
+            out/linux-collection/collection/*-partial.tar.gz
+            out/linux-collection/collection/Testing/ps4-import-base.pkg
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: launcher-previews-linux-clang-${{ matrix.clang }}
+          path: out/linux-collection/collection/Testing/launcher-previews/*.png
+          if-no-files-found: error
+          retention-days: 7
+
+  linux-player:
+    name: Run packaged Ubuntu launcher on Debian 13
+    needs: linux
+    runs-on: ubuntu-24.04
+    container: debian:13
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-runtime-test-package
+      - name: Check the extracted launcher and PKG importer
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          QT_QPA_PLATFORM: xcb
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends xvfb xauth libglx0 libopengl0 libegl1 libx11-xcb1 libwayland-client0 libwayland-egl1 libgbm1 libudev1 xkb-data fontconfig-config
+          test -z "$(find /usr/lib -name 'libQt6Core.so*' -print -quit)"
+          install_dir="$RUNNER_TEMP/EVAC clean install"
+          mkdir -p "$install_dir"
+          tar -xzf ./*-partial.tar.gz -C "$install_dir"
+          "$install_dir/runtime/ps4/evac-ps4" --user-self-test
+          test -z "$(command -v mono || true)"
+          helper="$install_dir/runtime/ps4-pkg"
+          framework="$helper/lib/mono/4.5"
+          printf '%032d\n' 0 | MONO_PATH="$framework" MONO_CFG_DIR="$helper/etc" "$helper/bin/mono-sgen" \
+            "$framework/ImportPkg.exe" "$RUNNER_TEMP/ps4-import" Testing/ps4-import-base.pkg
+          test "$(cat "$RUNNER_TEMP/ps4-import/base-only")" = base
+          test "$(sort "$install_dir/runtime/included-games.txt" | xargs)" = "daioujou esprade feveron garegga ketsui"
+          if "$install_dir/EVAC PC LABEL" --game ibara > /tmp/launch.log 2>&1; then exit 1; fi
+          grep -F 'This build does not include this game' /tmp/launch.log
+          cd /tmp
+          XDG_RUNTIME_DIR=$(mktemp -d)
+          export XDG_RUNTIME_DIR
+          xvfb-run -a "$install_dir/EVAC PC LABEL" --language ja --big-picture --render-preview "$RUNNER_TEMP/portable.png"
+          test -s "$RUNNER_TEMP/portable.png"

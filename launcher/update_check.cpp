@@ -3,8 +3,12 @@
 #include "common/paths.h"
 #include "common/config_update.h"
 #include "common/settings.h"
+#ifdef _WIN32
 #include <Windows.h>
 #include <winhttp.h>
+#else
+#include <QSaveFile>
+#endif
 #include <nlohmann/json.hpp>
 #include <charconv>
 #include <chrono>
@@ -18,7 +22,11 @@ constexpr size_t kResponseLimit=128*1024,kCacheLimit=256*1024,kNotesLimit=12000;
 constexpr std::string_view kProgramPrefix="https://github.com/zxl0714/EVAC-PC-LABEL/releases/download/";
 constexpr uint64_t kMaxDownload=1024ull*1024*1024;
 std::string ProgramName(std::string_view tag) {
+#ifdef _WIN32
   return "EVAC-PC-LABEL-"+std::string(tag)+"-win-x64.zip";
+#else
+  return "EVAC-PC-LABEL-"+std::string(tag)+"-linux-x64.tar.gz";
+#endif
 }
 std::string Notes(std::string value) {
   if(value.size()>kNotesLimit) {
@@ -33,8 +41,7 @@ std::string Notes(std::string value) {
 fs::path CacheFile(const fs::path& root) {
   const auto base=fs::canonical(root),path=base/"user-data/update-check.json";
   for(auto current=path;current!=base;current=current.parent_path()) {
-    const auto flags=GetFileAttributesW(current.c_str());
-    if(flags!=INVALID_FILE_ATTRIBUTES && (flags&FILE_ATTRIBUTE_REPARSE_POINT))
+    if(IsLinkedPath(current))
       throw std::runtime_error("Update cache cannot use linked paths");
   }
   const auto ini=Ini::Load(ConfigPath(base));
@@ -47,6 +54,7 @@ fs::path CacheFile(const fs::path& root) {
   }
   return path;
 }
+#ifdef _WIN32
 struct Internet {
   HINTERNET value{};
   explicit Internet(HINTERNET handle):value(handle) {if(!value)throw std::runtime_error("GitHub connection failed");}
@@ -54,6 +62,7 @@ struct Internet {
   Internet(const Internet&)=delete;
 };
 void Check(BOOL result){if(!result)throw std::runtime_error("GitHub request failed ("+std::to_string(GetLastError())+")");}
+#endif
 }
 std::optional<Version> ParseVersion(std::string_view value) {
   if(value.starts_with('v'))value.remove_prefix(1);
@@ -165,6 +174,7 @@ void Save(const fs::path& root,const State& state) {
   }
   const auto bytes=json.dump(2);if(bytes.size()>kCacheLimit || state.notified.size()>1024)throw std::runtime_error("Update cache too large");
   const auto path=CacheFile(root);fs::create_directories(path.parent_path());
+#ifdef _WIN32
   const auto pending=fs::path(path.native()+L".pending-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
   const auto file=CreateFileW(pending.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
   if(file==INVALID_HANDLE_VALUE)throw std::runtime_error("Cannot write update cache");
@@ -173,15 +183,19 @@ void Save(const fs::path& root,const State& state) {
   if(!okay || !MoveFileExW(pending.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) {
     DeleteFileW(pending.c_str());throw std::runtime_error("Cannot save update cache");
   }
+#else
+  QSaveFile file(QString::fromStdString(path.string()));
+  if(!file.open(QIODevice::WriteOnly) || file.write(bytes.data(),bytes.size())!=qint64(bytes.size()) || !file.commit())
+    throw std::runtime_error("Cannot save update cache");
+#endif
 }
 fs::path UpdateStorage(const fs::path& root) {
   const auto directory=CacheFile(root).parent_path()/"updates";
-  const auto flags=GetFileAttributesW(directory.c_str());
-  if(flags!=INVALID_FILE_ATTRIBUTES &&
-     (!(flags&FILE_ATTRIBUTE_DIRECTORY) || (flags&FILE_ATTRIBUTE_REPARSE_POINT)))
+  if(IsLinkedPath(directory) || (fs::exists(directory) && !fs::is_directory(directory)))
     throw std::runtime_error("Update storage must be a local directory");
   return directory;
 }
+#ifdef _WIN32
 Result Fetch() {
   try {
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(8);
@@ -209,6 +223,7 @@ Result Fetch() {
     return {true,ParseRelease(body),{}};
   }catch(const std::exception& error){return {false,{},error.what()};}
 }
+#endif
 void Apply(State& state,const Result& result,int64_t now) {
   state.attempted=now;
   if(result.okay) {state.checked=now;state.latest=result.release;}

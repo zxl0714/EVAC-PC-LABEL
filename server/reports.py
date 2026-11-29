@@ -18,7 +18,8 @@ else:
 MAX_ZIP = 32 * 1024 * 1024
 MAX_TEXT = 128 * 1024 * 1024
 GAMES = {'futari', 'espgaluda2', 'sdoj', 'guwange', 'ketsui', 'daioujou',
-         'esprade', 'feveron', 'garegga', 'espgaluda', 'ibara'}
+         'esprade', 'feveron', 'garegga', 'espgaluda', 'ibara', 'daioujou-ps2',
+         'rtype-final', 'donpachi', 'dodonpachi'}
 EXTENSIONS = {'.json', '.jsonl', '.log', '.txt', '.csv', '.ini'}
 
 

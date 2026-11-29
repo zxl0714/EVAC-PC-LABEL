@@ -1,0 +1,6 @@
+ESP Ra.De. Ψ / エスプレイドΨ
+PS4 · Japan CUSA15155 (01.00, 01.04)
+
+Copy the complete extracted base game here, with eboot.bin, sce_sys/ and the 102/movie/ folder. For 01.04, overlay the extracted update on the base game and keep the remaining files. On Linux, you can also select the base PKG and its optional update using the “Import PS4 PKG…” option in Game data.
+
+将完整解包的本体放到本目录，保留 eboot.bin、sce_sys/ 和 102/movie/ 等全部文件。使用 01.04 时，将更新覆盖到本体，保留其余文件。在 Linux 上也可在「游戏数据… → 导入 PS4 PKG…」中选择本体及可选的更新包。

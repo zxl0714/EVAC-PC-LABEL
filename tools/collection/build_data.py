@@ -1,5 +1,6 @@
 """Resolve build data through the native INI reader, including an Internal pack."""
 import argparse
+import configparser
 import json
 from pathlib import Path
 import subprocess
@@ -36,10 +37,42 @@ def build_data(game, explicit=None, root=ROOT):
     return Path(report['dataDirectory']).resolve(strict=True)
 
 
+def missing_build_input(game, data, update=None):
+    """Probe for build inputs. The generator still verifies every selected file."""
+    if game in ('daioujou-ps2', 'espgaluda', 'ibara', 'rtype-final'):
+        candidates = data.iterdir() if data.is_dir() else [data]
+        return '' if any(p.suffix.lower() == '.iso' and p.is_file() for p in candidates) else 'disc ISO'
+    if not (data / 'default.xex').is_file():
+        return 'default.xex'
+    metadata = json.loads((ROOT / 'games' / game / 'data.json').read_bytes())
+    for item in metadata['files']:
+        if not (data / item['path']).is_file():
+            return item['path']
+    tu = metadata.get('titleUpdate')
+    if tu and not (update or data / tu['container']['path']).is_file():
+        if update or not all((data / p['path']).is_file() for p in tu['patches']):
+            return 'SDOJ disc TU 1.01'
+    return ''
+
+
+def configured_directory(game):
+    root = ROOT
+    if root.name.lower() == 'source' and (root.parent / 'release.json').is_file() and config_path(root.parent).is_file():
+        root = root.parent
+    ini = configparser.ConfigParser(interpolation=None, strict=False)
+    ini.read(config_path(root), encoding='utf-8-sig')
+    return root / ini.get('game.' + game, 'data_dir', fallback='game-data/' + game)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--game', required=True)
     parser.add_argument('--data-dir', type=Path)
+    parser.add_argument('--probe', action='store_true')
+    parser.add_argument('--title-update', type=Path)
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding='utf-8')
-    print(build_data(args.game, args.data_dir))
+    if args.probe:
+        print(missing_build_input(args.game, args.data_dir or configured_directory(args.game), args.title_update))
+    else:
+        print(build_data(args.game, args.data_dir))

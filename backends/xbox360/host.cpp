@@ -7,6 +7,8 @@
 #include "common/windows_fullscreen_cursor.h"
 #include "common/windows_drive.h"
 #include <rex/ui/d3d12/adapter_info.h>
+#else
+#include "input/game_exit_linux.h"
 #endif
 #include <chrono>
 #include <rex/cvar.h>
@@ -47,7 +49,8 @@ fs::path FindRoot() {
     auto candidate=rex::filesystem::GetExecutableFolder();
     for (int level=0;level<5 && !candidate.empty();++level,candidate=candidate.parent_path())
         if (fs::is_regular_file(candidate/"user-data/config.ini") || fs::is_regular_file(candidate/"config.ini") ||
-            fs::is_regular_file(candidate/"games/catalogue.json") || fs::is_regular_file(candidate/"evac-pc-label"))
+            fs::is_regular_file(candidate/"games/catalogue.json") || fs::is_regular_file(candidate/"EVAC PC LABEL") ||
+            fs::is_regular_file(candidate/"evac-pc-label"))
             return fs::canonical(candidate);
     throw std::runtime_error("Cannot find collection root; specify --collection_root");
 }
@@ -196,6 +199,13 @@ void CollectionApp::OnCreateDialogs(rex::ui::ImGuiDrawer*) {
 #endif
     window()->SetTitle("EVAC PC LABEL — "+std::string(cave::FindGame(game_).DisplayName()));
     rex::ui::UnregisterBind("bind_settings");shortcuts_=std::make_unique<Shortcuts>(window());
+#ifndef _WIN32
+    exit_shortcut_ = LinuxGameExit::Attach(*window(), Ini::Load(run_->directory/"config.ini"), game_, [this] {
+        auto* target = window();
+        rex::ui::UIEvent event(target);
+        if (static_cast<rex::ui::WindowListener*>(this)->OnCloseRequested(event)) target->RequestClose();
+    });
+#endif
 }
 void CollectionApp::OnPostLoadXexImage() {
     auto module=runtime()->kernel_state()->GetExecutableModule();
@@ -231,7 +241,12 @@ void CollectionApp::StopGame() {
     timer_resolution_.Reset();
 #endif
 }
-void CollectionApp::OnShutdown() {StopGame();shortcuts_.reset();}
+void CollectionApp::OnShutdown() {
+#ifndef _WIN32
+    exit_shortcut_.reset();
+#endif
+    StopGame();shortcuts_.reset();
+}
 bool CollectionApp::OnWindowCloseRequested() {
     REXLOG_INFO("User requested close");StopGame();rex::FlushLogging();return true;
 }

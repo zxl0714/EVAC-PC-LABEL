@@ -499,6 +499,11 @@ GsDisplay::GsDisplay(unsigned width,unsigned height,const std::wstring& title,bo
     });
     impl->window.Show();
 }
+#ifndef _WIN32
+void GsDisplay::SetCloseShortcut(std::function<bool(const SDL_Event*,bool)> handler) {
+    impl->window.window.closeShortcut = std::move(handler);
+}
+#endif
 GsDisplay::~GsDisplay()=default;
 GsDevice& GsDisplay::Device(){return *impl->gs;}
 void GsDisplay::BeforeInput(uint64_t field,unsigned budgetUs){impl->window.BeforeRead(field,budgetUs);}

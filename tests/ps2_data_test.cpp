@@ -3,7 +3,7 @@
 #include "common/paths.h"
 #include "common/verification_cache.h"
 #include "common/ps2_prepare.h"
-#include <Windows.h>
+#include "tests/data_fixture.h"
 #include <array>
 #include <fstream>
 #include <iostream>
@@ -55,26 +55,11 @@ std::string DvdChd(const std::string& iso) {
   for(size_t i=0;i<iso.size()/hunk;++i)number(124+4*i,i+1,4);
   return bytes+iso;
 }
-struct Fixture {
-  fs::path directory,root,data;
-  Fixture() {
-    const auto temporary=fs::canonical(fs::temp_directory_path());
-    directory=temporary/(L"evac-ps2-data-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
-    if(!fs::create_directory(directory))throw std::runtime_error("Fixture directory collision");
-    root=directory/L"collection";data=directory/L"originals";
-    fs::create_directory(root);fs::create_directory(data);
-  }
-  ~Fixture() {
-    try {
-      const auto actual=fs::canonical(directory),temporary=fs::canonical(fs::temp_directory_path());
-      if(actual.parent_path()==temporary && actual.filename().native().starts_with(L"evac-ps2-data-"))fs::remove_all(actual);
-    } catch(...) {}
-  }
-};
+
 }
 int main() {
   try {
-    Fixture fixture;const auto bytes=Iso();
+    DataFixture fixture;const auto bytes=Iso();
     const auto original=fixture.data/FromUtf8("Original name 空格.ISO");Write(original,bytes);
     const auto hash=Sha256(original);
     const std::array files{DataFile{"SLPS_253.52",3,"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",true},
@@ -85,6 +70,15 @@ int main() {
     Require(result.data_state==DataState::Verified && result.disc_image==original,"Original Unicode ISO name was not recognized");
     Require(result.hashes_checked==2 && result.layout=="iso","Boot and disc identities were not checked");
     Require(inspect(CheckLevel::Quick).data_state==DataState::Unverified,"Quick inspection falsely certified the entire disc");
+    const auto marker=fixture.root/"runtime"/"included-games.txt";
+    fs::create_directories(marker.parent_path());
+    std::ofstream(marker)<<"ketsui\n";
+    Require(inspect().state=="not_built","A partial build enabled a game with existing data");
+    Require(InspectData(game,fixture.root,fixture.data,CheckLevel::Full).data_state==DataState::Verified,
+            "Data verification depends on the selected build");
+    std::ofstream(marker)<<"espgaluda\n";
+    Require(inspect().state!="not_built","An included game is disabled");
+    fs::remove(marker);
     const std::array prepared{Ps2PreparedFile{"SLPS_253.52","boot.elf",3,files[0].sha256}};
     const auto paths=Paths(fixture.root,game.id,fixture.data);
     const auto cache=PreparePs2Disc(paths,original,hash,prepared);
@@ -95,7 +89,7 @@ int main() {
             "Unexpected prepared resources were accepted");
     bool retained=false;
     for(const auto& entry:fs::directory_iterator(paths.prepared))
-      if(entry.path().filename().native().starts_with(L"previous-") && fs::exists(entry.path()/"unexpected.bin"))retained=true;
+      if(entry.path().filename().string().starts_with("previous-") && fs::exists(entry.path()/"unexpected.bin"))retained=true;
     Require(retained,"Previous prepared cache was not preserved");
     auto changed=bytes;changed[23*2048]=1;Write(original,changed);
     Require(inspect(CheckLevel::Programs).data_state==DataState::Unverified,"Unchanged boot was rejected by program inspection");
@@ -114,7 +108,7 @@ int main() {
     Require(Sha256(original)==hash && fs::file_size(fixture.data/"private.txt")==23,"Import modified original data");
     changed=bytes;Pair(changed,16*2048+156+2,24,4);Write(original,changed);
     Require(inspect().data_state==DataState::Unsupported,"Out-of-bounds ISO extent was accepted");
-    Fixture compressed;
+    DataFixture compressed;
     const auto chd=compressed.data/FromUtf8("圧縮.chd");
     Write(chd,DvdChd(bytes));
     VerificationCache verification(compressed.root);

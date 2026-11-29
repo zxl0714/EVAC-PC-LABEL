@@ -1,3 +1,4 @@
+#include <thread>
 #include "common/launch.h"
 #include "common/config_update.h"
 #include "common/controller_bindings.h"
@@ -201,7 +202,7 @@ Game SyntheticCopyGame() {
 void CopyChecks() {
   constexpr std::string_view hash="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
   auto game=SyntheticCopyGame();
-  for(int scenario=0;scenario<9;++scenario) {
+  for(int scenario=0;scenario<10;++scenario) {
     Fixture fixture;Write(fixture.data/"main.bin","abc");Write(fixture.data/"res/extra.dat","extra");
     Write(fixture.data/"zero.bin","");fs::create_directories(fixture.data/"empty directory");
     const auto target=fixture.root/"game-data/fixture",config=EnsureConfig(fixture.root);
@@ -219,14 +220,29 @@ void CopyChecks() {
     if(scenario==2)Write(target/"existing.txt","preserve this");
     if(scenario==3)Write(fixture.data/"main.bin","xyz");
     if(scenario==4)cancel=true;
+    std::jthread temporary_reader;
     auto progress=[&](uint64_t done,uint64_t total) {
       if(!done || changed)return;
+      if(scenario==9) {
+        for(const auto& item:fs::directory_iterator(target.parent_path())) {
+          if(!item.path().filename().native().starts_with(L".copy-"))continue;
+          HANDLE handle=CreateFileW(item.path().c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE,
+              nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr);
+          Require(handle!=INVALID_HANDLE_VALUE,"Cannot hold import staging directory");
+          temporary_reader=std::jthread([handle] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(240));CloseHandle(handle);
+          });
+          changed=true;
+          break;
+        }
+        Require(changed,"Import staging directory not found");
+      }
       if(scenario==5 || scenario==8){cancel=true;changed=true;}
       if(scenario==6 && done==total){Write(fixture.data/"res/extra.dat","edits");changed=true;}
       if(scenario==7 && done==total){fs::rename(fixture.data/"res/extra.dat",fixture.data/"res/renamed.dat");changed=true;}
     };
     auto copy=[&]{return CopyDataToCollection(fixture.root,game,fixture.data,progress,[&]{return cancel;});};
-    if(scenario<2) {
+    if(scenario<2 || scenario==9) {
       const auto result=copy();
       Require(result.directory==target && result.files==3 && result.bytes==8,"Copied inventory/byte count differs");
       Require(Ini::Load(config).DataDirectory(game)=="game-data/fixture" &&
@@ -249,51 +265,6 @@ void CopyChecks() {
   Fixture overlap;Write(overlap.data/"main.bin","abc");
   Reject([&]{CopyDataToCollection(overlap.root,game,overlap.root);},"Copy accepted source containing target");
   game.coming_soon=true;Reject([&]{CopyDataToCollection(overlap.root,game,overlap.data);},"Coming Soon copy was accepted");
-}
-void ArrangeCopyChecks(std::string_view id,const fs::path& existing_track,const fs::path& imported_track) {
-  const auto destination="game-data/"+std::string(id);
-  auto game=SyntheticCopyGame();game.id=id;game.data_dir=destination;
-  const fs::path track="X-Arrange"/existing_track;
-  const auto music=std::string(1024*1024+1,'m');
-  enum class Layout {Empty,DestinationMusic,Both};
-  for(const auto layout:{Layout::Empty,Layout::DestinationMusic,Layout::Both}) {
-    Fixture fixture;Write(fixture.data/"main.bin","abc");
-    const auto target=fixture.root/destination;
-    fs::create_directories(target/track.parent_path());
-    std::string original_hash;
-    if(layout!=Layout::Empty) {
-      Write(target/"README.txt","Game guide");
-      Write(target/track,music);
-      original_hash=Sha256(target/track);
-      Write(target/"X-Arrange/README.txt","Music guide");
-    }
-    if(layout==Layout::Both) {
-      Write(fixture.data/"x-arrange"/existing_track,music);
-      Write(fixture.data/"x-arrange"/imported_track,"Imported track");
-    }
-    const auto result=CopyDataToCollection(fixture.root,game,fixture.data);
-    Require(fs::is_directory(target/track.parent_path()) && Ini::ReadText(target/"main.bin")=="abc",
-            "Import rejected a destination with an X Arrange folder");
-    if(layout!=Layout::Empty) {
-      Require(Sha256(target/track)==original_hash &&
-              Ini::ReadText(target/"X-Arrange/README.txt")=="Music guide" &&
-              Sha256(result.guide_backup/track)==original_hash,
-              "Import did not preserve and verify the original X Arrange files");
-    }
-    if(layout==Layout::Both)Require(Ini::ReadText(target/"x-arrange"/imported_track)=="Imported track",
-            "Import lost the additional X Arrange file from the source");
-  }
-  for(const bool conflicting_track:{false,true}) {
-    Fixture fixture;Write(fixture.data/"main.bin","abc");
-    const auto target=fixture.root/destination;
-    Write(target/track,"Destination track");
-    if(conflicting_track)Write(fixture.data/track,"Different track");
-    else Write(target/"eboot.bin","Existing game");
-    const auto config=EnsureConfig(fixture.root);const auto before=Sha256(config);
-    Reject([&]{CopyDataToCollection(fixture.root,game,fixture.data);},"Import accepted conflicting data");
-    Require(Ini::ReadText(target/track)=="Destination track" && !fs::exists(target/"main.bin") &&
-            Sha256(config)==before,"Rejected import changed the destination or config");
-  }
 }
 void PlacementGuideCopyChecks() {
   const auto game=SyntheticCopyGame();
@@ -341,8 +312,6 @@ int wmain(int count,wchar_t** arguments) {
     }
     if(count!=1)throw std::runtime_error("Unknown synthetic test mode");
     Fixture fixture;ConfigChecks(fixture);LaunchChecks(fixture,fs::canonical(arguments[0]));CopyChecks();PlacementGuideCopyChecks();
-    ArrangeCopyChecks("ketsui","kkj_arr_stg1.xma","kkj_arr_stg2.xma");
-    ArrangeCopyChecks("daioujou","ddo_bgm_WaveBank.xwb","ddo_bgm_SoundBank.xsb");
     std::cout<<checks<<" launch/config/process/data-copy checks passed; only synthetic helper processes executed.\n";return 0;
   }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

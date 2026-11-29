@@ -1,4 +1,6 @@
 #pragma once
+#include "launcher/sdoj_project.h"
+#include "launcher/external_program.h"
 #include "common/controller_bindings.h"
 #include "common/launch.h"
 #include "common/settings.h"
@@ -7,17 +9,8 @@
 #include <stdexcept>
 
 namespace cave::launcher {
-inline constexpr auto kSdojRecompDirectory="external/SDOJ-Recomp";
-inline constexpr auto kSdojRecompProject=L"https://github.com/eandis/SDOJ-Recomp";
-inline constexpr auto kSdojRecompRelease=L"https://github.com/eandis/SDOJ-Recomp/releases/latest";
-
-inline bool ReadSdojRecomp(const Ini& ini) {
-  const auto choice=ini.Get("game.sdoj","eandis");
-  return choice && choice->text=="true";
-}
-
 inline fs::path SdojRecompExecutable(const fs::path& root) {
-  return DataChild(root,std::string(kSdojRecompDirectory)+"/DoDonPachi SaiDaiOuJou.exe");
+  return ExternalProgram(root,std::string(kSdojRecompDirectory)+"/DoDonPachi SaiDaiOuJou.exe");
 }
 
 inline std::string RecompKey(const Binding& binding) {
@@ -37,6 +30,7 @@ inline std::string RecompKey(const Binding& binding) {
 inline LaunchSpec PrepareSdojRecomp(const fs::path& root,const Ini& ini,const fs::path& data_override,
                                     unsigned display_dpi) {
   const auto& game=FindGame("sdoj");
+  if(!PackageIncludesGame(root,game.id))throw std::runtime_error("This build does not include this game");
   LaunchSpec launch;
   launch.game=game.id;
   launch.executable=SdojRecompExecutable(root);
@@ -49,20 +43,18 @@ inline LaunchSpec PrepareSdojRecomp(const fs::path& root,const Ini& ini,const fs
   const auto dpi=display_dpi?display_dpi:96u;
   const auto logical=[dpi](unsigned pixels) {return (pixels*96u+dpi/2)/dpi;};
   // The Windows release defaults to XInput. SDL also supports HID arcade sticks.
-  launch.arguments={L"--input_backend=sdl",
-                    settings.fullscreen?L"--fullscreen=true":L"--fullscreen=false",
-                    L"--window_width="+std::to_wstring(logical(settings.window_width)),
-                    L"--window_height="+std::to_wstring(logical(settings.window_height))};
-  constexpr std::array keys{L"up",L"down",L"left",L"right",L"shot",L"bomb",L"rapid_shot",L"extra"};
+  const auto add=[&](std::string argument){launch.arguments.push_back(FromUtf8(argument).native());};
+  add("--input_backend=sdl");
+  add(settings.fullscreen?"--fullscreen=true":"--fullscreen=false");
+  add("--window_width="+std::to_string(logical(settings.window_width)));
+  add("--window_height="+std::to_string(logical(settings.window_height)));
+  constexpr std::array keys{"up","down","left","right","shot","bomb","rapid_shot","extra"};
   for(size_t index=0;index<keys.size();++index) {
-    const auto key=RecompKey(settings.keyboard[index]);
-    launch.arguments.push_back(std::wstring(L"--keyboard_p1_")+keys[index]+L"="+FromUtf8(key).native());
+    add(std::string("--keyboard_p1_")+keys[index]+"="+RecompKey(settings.keyboard[index]));
     const auto& second=settings.keyboard_p2[index];
-    if(second.line)
-      launch.arguments.push_back(std::wstring(L"--keyboard_p2_")+keys[index]+L"="+FromUtf8(RecompKey(second)).native());
+    if(second.line)add(std::string("--keyboard_p2_")+keys[index]+"="+RecompKey(second));
   }
-  if(settings.keyboard_p2[9].line)
-    launch.arguments.push_back(L"--keyboard_p2_back="+FromUtf8(RecompKey(settings.keyboard_p2[9])).native());
+  if(settings.keyboard_p2[9].line)add("--keyboard_p2_back="+RecompKey(settings.keyboard_p2[9]));
 
   // Explicitly sharing data is safe for the optical TU that both players support.
   // Otherwise upstream uses its own prepared data and first-run setup, including GoD.
@@ -71,7 +63,7 @@ inline LaunchSpec PrepareSdojRecomp(const fs::path& root,const Ini& ini,const fs
     const auto data=InspectLaunchData(game,root,launch.paths.data,CheckLevel::Programs,cache);
     if(data.variant==game.title_update->id &&
        (data.data_state==DataState::Verified || data.data_state==DataState::Unverified))
-      launch.arguments.push_back(L"--game_data_root="+data.data_dir.native());
+      add("--game_data_root="+Utf8(data.data_dir));
   }
   return launch;
 }

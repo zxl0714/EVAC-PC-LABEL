@@ -1,5 +1,6 @@
 #pragma once
 #include "common/settings.h"
+#include "common/controller_bindings.h"
 #include "launcher/input_devices.h"
 #include "common/virtual_key.h"
 #include <optional>
@@ -111,6 +112,33 @@ inline std::optional<ExitPadBinding> ParseExitPadBinding(std::string_view value)
     return ExitPadBinding{std::move(first),std::move(second)};
 }
 
+template<class Log>
+GameExitShortcuts ReadGameExitShortcuts(const Ini& ini,std::string_view game,Log log) {
+  GameExitShortcuts shortcuts;
+  if(const auto entry=ExitKeySetting(ini)) {
+    const auto keys=ParseExitKeys(entry->text);
+    shortcuts.keyboard=keys.value_or(ExitKeys{});
+    if(!keys)log("Invalid [collection].game_exit_key; keyboard exit disabled");
+  }
+  if(const auto entry=ini.Get("collection",kExitButtonsSetting)) {
+    auto buttons=ParseExitButtons(entry->text);
+    if(buttons)shortcuts.buttons=std::move(*buttons);
+    else log("Invalid [collection].big_picture_exit_buttons; shared controller exit disabled");
+  }
+  if(!shortcuts.buttons.empty()) {
+    try {
+      for(const auto& [guid,source]:ControllerMappings(ini,game))
+        shortcuts.controller_mappings.emplace(guid,controls::ParsePadMap(source));
+    }catch(const std::exception& error) {log(error.what());}
+  }
+  for(const auto& [address,entry]:ini.Values()) {
+    if(address.first!=kExitControllerSection)continue;
+    const auto binding=ParseExitPadBinding(entry.text);
+    if(ControllerGuid(address.second) && binding)shortcuts.controller_bindings.emplace(address.second,*binding);
+    else log("Invalid game exit controller binding at config.ini line "+std::to_string(entry.line));
+  }
+  return shortcuts;
+}
 template<class Input>
 std::optional<std::array<Input,2>> RecordExitBinding(Input& first,std::span<const Input> pressed) {
     if(first!=Input{} && std::ranges::find(pressed,first)==pressed.end())return std::array<Input,2>{first};

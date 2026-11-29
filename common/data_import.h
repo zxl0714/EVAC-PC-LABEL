@@ -17,4 +17,10 @@ inline bool PreservesXArrangeOnImport(std::string_view game) {
 // Counts describe source data.
 CopyResult CopyDataToCollection(const fs::path& root,const Game& game,const fs::path& source,
                                 CopyProgress progress={},std::function<bool()> cancelled={});
+// The extractor writes to a new private directory. Verify the game manifest before
+// publishing that directory, so importing a disc does not require a second copy.
+using ExtractGameData=std::function<void(const fs::path&)>;
+CopyResult ExtractDataToCollection(const fs::path& root,const Game& game,const fs::path& file,
+                                  const ExtractGameData& extract,std::function<bool()> cancelled={});
+
 }

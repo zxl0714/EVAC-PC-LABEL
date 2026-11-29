@@ -24,8 +24,8 @@ set(ENV{EVAC_PS2_TOOL_DIR} "${tools}/bin")
 capture(gs "${PYTHON}" "${build_tools}/ps2_gs_sources.py" --output "${WORK}/ps2-gs-source")
 include("${CMAKE_CURRENT_LIST_DIR}/Ps2Programs.cmake")
 run("${CMAKE_COMMAND}" -S "${src}" -B "${build}" ${compiler} ${program_args}
-  -DPS2_BUILD_RUNTIME=ON "-DPS2_GS_SOURCE=${gs}")
-set(contracts ps2_state_slots_contract ps2_gs_gpu_contract ps2_gs_trace_gpu_contract)
+  -DPS2_BUILD_RUNTIME=ON "-DPS2_GS_SOURCE=${gs}" "-DEVAC_MEDIA_PREFIX=${MEDIA_PREFIX}")
+set(contracts ps2_sdk_contract ps2_state_slots_contract ps2_gs_gpu_contract ps2_gs_trace_gpu_contract)
 set(targets)
 foreach(game IN LISTS games)
   if(game STREQUAL "ibara")
@@ -43,5 +43,5 @@ foreach(game IN LISTS games)
 endforeach()
 run("${CMAKE_COMMAND}" --build "${build}" --parallel "${JOBS}" --target ${targets} ${contracts})
 list(JOIN contracts "|" contract_regex)
-run("${CMAKE_CTEST_COMMAND}" --test-dir "${build}" --output-on-failure
+run("${CMAKE_CTEST_COMMAND}" --test-dir "${build}" --output-on-failure --no-tests=error
   -R "^(${contract_regex})$")

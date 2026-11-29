@@ -1,10 +1,15 @@
 #include "common/data_import.h"
 #include "common/launch.h"
 #include "common/settings.h"
-#include <Windows.h>
-#include <bcrypt.h>
+#ifdef _WIN32
+#include "common/windows_publish.h"
+#else
+#include <fcntl.h>
+#include <stdio.h>
+#include <sys/stat.h>
+#endif
+#include <random>
 #include <algorithm>
-#include <array>
 #include <limits>
 #include <map>
 #include <optional>
@@ -19,18 +24,28 @@ void NoLinks(const fs::path& path,const fs::path& root) {
   if (!Within(path.lexically_normal(),root) || SamePath(path.lexically_normal(),root))
     throw std::runtime_error("Copy target must stay inside the collection");
   for (auto item=path;!SamePath(item,root);) {
+#ifdef _WIN32
     const auto attributes=GetFileAttributesW(item.c_str());
     if (attributes!=INVALID_FILE_ATTRIBUTES && (attributes&FILE_ATTRIBUTE_REPARSE_POINT))
       throw std::runtime_error("Copy paths must not contain file links or directory junctions");
     if (attributes==INVALID_FILE_ATTRIBUTES && GetLastError()!=ERROR_FILE_NOT_FOUND && GetLastError()!=ERROR_PATH_NOT_FOUND)
       throw std::runtime_error("Cannot inspect copy path");
+#else
+    if(fs::is_symlink(fs::symlink_status(item)))throw std::runtime_error("Copy paths must not contain symbolic links");
+#endif
     const auto parent=item.parent_path();
     if(parent.empty() || parent==item)throw std::runtime_error("Copy path cannot reach its collection root");
     item=parent;
   }
 }
+bool RenameNew(const fs::path& source,const fs::path& target) {
+#ifdef _WIN32
+  return PublishNewDirectory(source,target,[]{})==ERROR_SUCCESS;
+#else
+  return renameat2(AT_FDCWD,source.c_str(),AT_FDCWD,target.c_str(),RENAME_NOREPLACE)==0;
+#endif
+}
 constexpr auto kGuide=L"README.txt";
-const fs::path kArrange=L"x-arrange";
 struct PreservedFile {
   uint64_t bytes{};std::string hash;
   bool operator==(const PreservedFile&) const=default;
@@ -51,7 +66,7 @@ std::optional<PreservedTarget> AvailableTarget(const fs::path& target,const fs::
   for(const auto& item:fs::recursive_directory_iterator(target)) {
     NoLinks(item.path(),root);
     const auto relative=item.path().lexically_relative(target);
-    const bool arrange=preserves_arrange && Within(relative,kArrange);
+    const bool arrange=preserves_arrange && IsXArrangeName(*relative.begin());
     if(item.is_directory() && arrange) {
       preserved.directories.insert(relative);
       continue;
@@ -62,7 +77,6 @@ std::optional<PreservedTarget> AvailableTarget(const fs::path& target,const fs::
     if(!guide && !(arrange && relative.has_parent_path()))fail();
     preserved.files.emplace(relative,PreservedFile{bytes,Sha256(item.path())});
   }
-  if(preserved.files.empty() && preserved.directories.empty())return {};
   return preserved;
 }
 struct Stage {
@@ -81,6 +95,90 @@ struct Stage {
     } catch (...) {} // A retained .copy-* directory is never an installed game.
   }
 };
+fs::path ImportDestination(const fs::path& root,const Game& game,const fs::path& source) {
+  NoLinks(root/FromUtf8(game.data_dir),root);
+  const auto target=DataChild(root,game.data_dir),container=root/"game-data";
+  if (!SamePath(target.parent_path(),container)) throw std::runtime_error("Copy target must be game-data/<game>");
+  NoLinks(target,root);
+  if (Within(target,source) || Within(source,target))
+    throw std::runtime_error("Source and collection copy must not overlap");
+  ValidateOutputs(Paths(root,game.id,source));
+  ValidateOutputs(Paths(root,game.id,target));
+  (void)AvailableTarget(target,root,game.id);
+  return target;
+}
+Stage CreateStage(const fs::path& root,const fs::path& container,std::string_view id) {
+  std::random_device random;
+  std::uniform_int_distribution<unsigned> byte(0,255);
+  std::string name=".copy-"+std::string(id)+"-";
+  constexpr auto hex="0123456789abcdef";
+  for(unsigned i=0;i<16;++i) {
+    const auto value=byte(random);
+    name.push_back(hex[value>>4]);name.push_back(hex[value&15]);
+  }
+  NoLinks(container,root);fs::create_directories(container);NoLinks(container,root);
+  const auto directory=container/name;
+#ifdef _WIN32
+  if(!fs::create_directory(directory))throw std::runtime_error("Cannot create import staging folder");
+#else
+  if(::mkdir(directory.c_str(),0700)!=0)throw std::system_error(errno,std::generic_category(),"Cannot create import staging folder");
+#endif
+  return Stage{directory,container,root,true};
+}
+CopyResult Publish(const fs::path& root,const Game& game,const fs::path& source,const fs::path& target,
+                   Stage& stage,const fs::path& staged_directory,const std::function<void()>& check,
+                   uint64_t files,uint64_t total) {
+  check();NoLinks(target,root);const auto existing=AvailableTarget(target,root,game.id);
+  fs::path guide_backup;
+  if(existing) {
+    const auto staged=[&](const fs::path& relative) {
+      const auto top=*relative.begin();
+      if(!IsXArrangeName(top))return DataChild(staged_directory,Utf8(relative));
+      return XArrangePath(staged_directory,relative==top?fs::path{}:relative.lexically_relative(top));
+    };
+    for(const auto& relative:existing->directories)fs::create_directories(staged(relative));
+    for(const auto& [relative,entry]:existing->files) {
+      check();
+      const auto original=DataChild(target,Utf8(relative)),preserved=staged(relative);
+      if(fs::exists(preserved)) {
+        if(!fs::is_regular_file(preserved) || fs::file_size(preserved)!=entry.bytes || Sha256(preserved)!=entry.hash)
+          throw std::runtime_error("Source and destination have different files at "+Utf8(relative)+"; existing files were preserved");
+      } else if(!fs::copy_file(original,preserved,fs::copy_options::none))throw std::runtime_error("Cannot preserve "+Utf8(relative));
+      fs::permissions(preserved,fs::perms::owner_write,fs::perm_options::add);
+      if(fs::file_size(preserved)!=entry.bytes || Sha256(preserved)!=entry.hash)
+        throw std::runtime_error("Destination file changed during copy; existing files were preserved");
+    }
+    check();
+    if(AvailableTarget(target,root,game.id)!=existing)
+      throw std::runtime_error("Destination changed during copy; existing files were preserved");
+    // Retain the original destination as a recoverable cache backup. The
+    // game-data target is still published with one non-overwriting rename.
+    const auto parent=root/"cache"/FromUtf8(game.id)/"contract-1"/"import-guides";
+    NoLinks(parent,root);
+    if(Within(parent,source) || Within(source,parent))throw std::runtime_error("Guide backup overlaps read-only source data");
+    fs::create_directories(parent);NoLinks(parent,root);guide_backup=parent/stage.directory.filename();NoLinks(guide_backup,root);
+    if(!RenameNew(target,guide_backup))throw std::runtime_error("Cannot preserve the original destination files");
+    try {
+      if(AvailableTarget(guide_backup,root,game.id)!=existing)throw std::runtime_error("Destination changed during copy");
+      if(!RenameNew(staged_directory,target))throw std::runtime_error("Cannot publish copied game data");
+    } catch(const std::exception& error) {
+      if(!RenameNew(guide_backup,target))
+        throw std::runtime_error(std::string(error.what())+"; original destination retained at "+Utf8(guide_backup));
+      throw;
+    }
+  } else {
+    // A concurrent import may have published its directory since we checked.
+    if (!RenameNew(staged_directory,target))
+      throw std::runtime_error("Cannot publish copied game data; existing target was preserved");
+  }
+  if(staged_directory==stage.directory)stage.owned=false;
+  try {SetDataDirectory(root,game,target);}
+  catch(const std::exception& error) {
+    throw std::runtime_error("Data copied and verified, but config.ini was not updated: "+std::string(error.what()));
+  }
+  return {target,files,total,guide_backup};
+}
+
 }
 CopyResult CopyDataToCollection(const fs::path& requested_root,const Game& game,const fs::path& requested_source,
                                 CopyProgress progress,std::function<bool()> cancelled) {
@@ -91,19 +189,11 @@ CopyResult CopyDataToCollection(const fs::path& requested_root,const Game& game,
   const bool single_disc=disc_only && fs::is_regular_file(source);
   const auto source_root=single_disc?source.parent_path():source;
   if (!single_disc && !fs::is_directory(source)) throw std::runtime_error("Select the original game-data directory");
-  NoLinks(root/FromUtf8(game.data_dir),root);
-  const auto target=DataChild(root,game.data_dir),container=root/"game-data";
-  if (!SamePath(target.parent_path(),container)) throw std::runtime_error("Copy target must be game-data/<game>");
-  NoLinks(target,root);
-  if (Within(target,source) || Within(source,target))
-    throw std::runtime_error("Source and collection copy must not overlap");
-  ValidateOutputs(Paths(root,game.id,source));
-  ValidateOutputs(Paths(root,game.id,target));
-  (void)AvailableTarget(target,root,game.id);
+  const auto target=ImportDestination(root,game,source),container=target.parent_path();
   GameSession session(root);
   auto check=[&] {if(cancelled && cancelled())throw std::runtime_error("Game-data copy cancelled");};
   check();
-  const auto inspection=Inspect(game,root,source,CheckLevel::Full);
+  const auto inspection=InspectData(game,root,source,CheckLevel::Full);
   if (inspection.data_state!=DataState::Verified) {
     auto reason=inspection.reason;
     if (!inspection.problems.empty())reason+=" / "+inspection.problems.front();
@@ -136,20 +226,8 @@ CopyResult CopyDataToCollection(const fs::path& requested_root,const Game& game,
   }
   if (entries.empty())throw std::runtime_error("The source data directory is empty");
   check();
-  std::array<unsigned char,16> nonce{};
-  if (BCryptGenRandom(nullptr,nonce.data(),ULONG(nonce.size()),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0)
-    throw std::runtime_error("Cannot name copy transaction");
-  std::wstring name=L".copy-"+FromUtf8(game.id).native()+L"-";
-  constexpr auto hex=L"0123456789abcdef";
-  for(auto byte:nonce) {
-    name.push_back(hex[byte>>4]);
-    name.push_back(hex[byte&15]);
-  }
-  NoLinks(container,root);fs::create_directories(container);NoLinks(container,root);
-  if (fs::space(container).available<total)throw std::runtime_error("Not enough free space for this game-data copy");
-  Stage stage{container/name,container,root};
-  if (!fs::create_directory(stage.directory))throw std::runtime_error("Copy transaction collision");
-  stage.owned=true;
+  auto stage=CreateStage(root,container,game.id);
+  if(fs::space(stage.directory).available<total)throw std::runtime_error("Not enough free space for this game-data copy");
   for (const auto& directory:directories)fs::create_directories(DataChild(stage.directory,Utf8(directory)));
   uint64_t copied{};
   if(progress)progress(0,total);
@@ -169,7 +247,7 @@ CopyResult CopyDataToCollection(const fs::path& requested_root,const Game& game,
     copied+=entry.bytes;if(progress)progress(copied,total);
   }
   check();
-  if (Inspect(game,root,stage.directory,disc_only?CheckLevel::Programs:CheckLevel::Full).data_state!=
+  if (InspectData(game,root,stage.directory,disc_only?CheckLevel::Programs:CheckLevel::Full).data_state!=
       (disc_only?DataState::Unverified:DataState::Verified))
     throw std::runtime_error("Copied data no longer matches the supported version");
   // Compare exact inventories, not just counts. Re-read all bytes, including
@@ -179,7 +257,7 @@ CopyResult CopyDataToCollection(const fs::path& requested_root,const Game& game,
   const std::set<fs::path> expected_directories(directories.begin(),directories.end());
   for(const auto& directory:{source,stage.directory}) {
     if(disc_only && directory==source) {
-      const auto current=Inspect(game,root,source,CheckLevel::Programs);
+      const auto current=InspectData(game,root,source,CheckLevel::Programs);
       if(current.disc_image!=inspection.disc_image || current.data_state!=DataState::Unverified ||
          fs::last_write_time(current.disc_image)!=disc_source_time)
         throw std::runtime_error("The source disc image changed during copy verification");
@@ -199,50 +277,35 @@ CopyResult CopyDataToCollection(const fs::path& requested_root,const Game& game,
     if(current_files!=entries.size() || current_directories!=expected_directories)
       throw std::runtime_error("Game-data layout changed during copy verification");
   }
-  check();NoLinks(target,root);const auto existing=AvailableTarget(target,root,game.id);
-  fs::path guide_backup;
-  if(existing) {
-    for(const auto& relative:existing->directories)fs::create_directories(DataChild(stage.directory,Utf8(relative)));
-    for(const auto& [relative,entry]:existing->files) {
-      check();
-      const auto original=DataChild(target,Utf8(relative)),preserved=DataChild(stage.directory,Utf8(relative));
-      if(fs::exists(preserved)) {
-        if(!fs::is_regular_file(preserved) || fs::file_size(preserved)!=entry.bytes || Sha256(preserved)!=entry.hash)
-          throw std::runtime_error("Source and destination have different files at "+Utf8(relative)+"; existing files were preserved");
-      } else if(!fs::copy_file(original,preserved,fs::copy_options::none))throw std::runtime_error("Cannot preserve "+Utf8(relative));
-      fs::permissions(preserved,fs::perms::owner_write,fs::perm_options::add);
-      if(fs::file_size(preserved)!=entry.bytes || Sha256(preserved)!=entry.hash)
-        throw std::runtime_error("Destination file changed during copy; existing files were preserved");
-    }
-    check();
-    if(AvailableTarget(target,root,game.id)!=existing)
-      throw std::runtime_error("Destination changed during copy; existing files were preserved");
-    // Retain the original destination as a recoverable cache backup. The
-    // game-data target is still published with one non-overwriting rename.
-    const auto parent=root/"cache"/FromUtf8(game.id)/"contract-1"/"import-guides";
-    NoLinks(parent,root);
-    if(Within(parent,source) || Within(source,parent))throw std::runtime_error("Guide backup overlaps read-only source data");
-    fs::create_directories(parent);NoLinks(parent,root);guide_backup=parent/name;NoLinks(guide_backup,root);
-    if(!MoveFileExW(target.c_str(),guide_backup.c_str(),MOVEFILE_WRITE_THROUGH))throw std::runtime_error("Cannot preserve the original destination files");
-    try {
-      if(AvailableTarget(guide_backup,root,game.id)!=existing)throw std::runtime_error("Destination changed during copy");
-      if(!MoveFileExW(stage.directory.c_str(),target.c_str(),MOVEFILE_WRITE_THROUGH))throw std::runtime_error("Cannot publish copied game data");
-    } catch(const std::exception& error) {
-      if(!MoveFileExW(guide_backup.c_str(),target.c_str(),MOVEFILE_WRITE_THROUGH))
-        throw std::runtime_error(std::string(error.what())+"; original destination retained at "+Utf8(guide_backup));
-      throw;
-    }
-  } else {
-    if (fs::exists(target) && !fs::remove(target))throw std::runtime_error("Cannot use empty data directory");
-  // Windows rename refuses an existing target. Never merge or replace files.
-    if (!MoveFileExW(stage.directory.c_str(),target.c_str(),MOVEFILE_WRITE_THROUGH))
-      throw std::runtime_error("Cannot publish copied game data; existing target was preserved");
-  }
-  stage.owned=false;
-  try {SetDataDirectory(root,game,target);}
-  catch(const std::exception& error) {
-    throw std::runtime_error("Data copied and verified, but config.ini was not updated: "+std::string(error.what()));
-  }
-  return {target,uint64_t(entries.size()),total,guide_backup};
+  return Publish(root,game,source,target,stage,stage.directory,check,entries.size(),total);
 }
+CopyResult ExtractDataToCollection(const fs::path& requested_root,const Game& game,const fs::path& requested_file,
+                                   const ExtractGameData& extract,std::function<bool()> cancelled) {
+  const auto root=fs::canonical(requested_root),source=fs::canonical(requested_file);
+  if(!game.integrated || game.coming_soon || game.files.empty() || !fs::is_regular_file(source))
+    throw std::runtime_error("Select a supported game's data container");
+  const auto target=ImportDestination(root,game,source);
+  GameSession session(root);
+  auto check=[&] {if(cancelled && cancelled())throw std::runtime_error("Game-data copy cancelled");};
+  check();
+  auto stage=CreateStage(root,target.parent_path(),game.id);
+  const auto data=stage.directory/"data";
+  extract(data);
+  check();
+  const auto inspection=InspectData(game,root,data,CheckLevel::Full);
+  if(inspection.data_state!=DataState::Verified) {
+    auto reason=inspection.reason;
+    if(!inspection.problems.empty())reason+=" / "+inspection.problems.front();
+    throw std::runtime_error("Unsupported or incomplete extracted data: "+reason);
+  }
+  uint64_t files{},bytes{};
+  for(const auto& entry:fs::recursive_directory_iterator(data)) {
+    check();NoLinks(entry.path(),stage.directory);
+    if(entry.is_directory())continue;
+    if(!entry.is_regular_file())throw std::runtime_error("Unsupported extracted file");
+    ++files;bytes+=entry.file_size();
+  }
+  return Publish(root,game,source,target,stage,data,check,files,bytes);
+}
+
 }

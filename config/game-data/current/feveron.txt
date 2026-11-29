@@ -1,0 +1,6 @@
+Dangun Feveron / 弾銃フィーバロン
+PS4 · USA CUSA06735 (01.00)
+
+Copy the complete extracted US game into this folder. eboot.bin, ps4data_body.bin, sce_sys/ and sce_module/ belong directly here, alongside the other game files. On Linux, you can also select the base PKG and its optional update using the “Import PS4 PKG…” option in Game data.
+
+将完整解包的美版本体放到本目录。这里应能直接看到 eboot.bin、ps4data_body.bin、sce_sys/ 和 sce_module/，保留其余游戏文件。在 Linux 上也可在「游戏数据… → 导入 PS4 PKG…」中选择本体及可选的更新包。

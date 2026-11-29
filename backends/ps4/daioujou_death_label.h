@@ -4,7 +4,9 @@
 #include "common/launch.h"
 #include <span>
 
+#ifdef _WIN32
 struct _CONTEXT;
+#endif
 
 namespace cave::ps4 {
 class DaioujouDeathLabel final {
@@ -18,7 +20,9 @@ public:
     void SetGadgetSprites(fs::path path) { gadget_sprites_ = std::move(path); }
     DeathLabelResult Run(const DeathLabelActions& actions, const DeathLabelScreen& screen,
                          const DeathLabelAudio& audio);
+#ifdef _WIN32
     static void WriteGraphicsCrashTrace(void* file, const _CONTEXT& fault) noexcept;
+#endif
     static void InstallBinding(std::span<std::uint8_t> image, std::span<const std::uint8_t,32> identity);
 
 private:
@@ -28,7 +32,9 @@ private:
     void* session_{};
     RunDeathLabel entry_{};
     ReleaseDeathLabel release_{};
+#ifdef _WIN32
     WriteDeathLabelGraphicsTrace graphics_trace_{};
+#endif
     float volume_{};
 };
 }

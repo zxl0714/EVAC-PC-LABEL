@@ -136,6 +136,15 @@ struct WindowJob
     std::mutex key_mutex;
     std::array<cave::DeathLabelKeyEvent,128> key_events{};
     unsigned key_count{};
+
+    void* ResidentSurface() {
+#ifdef _WIN32
+        return window.load();
+#else
+        return &surface;
+#endif
+    }
+
     void QueueKey(unsigned code,bool down,uint16_t buttons=0) {
         std::lock_guard lock(key_mutex);
         if (!code || key_count==key_events.size()) {
@@ -464,11 +473,7 @@ int Open(int user, int bus, int index, const void* parameter, bool visible, cons
 #endif
     state.handle = state.next++;
     if (auto* resident = CurrentNativeResidentGpu()) {
-#ifdef _WIN32
-        resident->SetWindow(job->window.load());
-#else
-        resident->SetWindow(&job->surface);
-#endif
+        resident->SetWindow(job->ResidentSurface());
     }
 #ifdef _WIN32
     std::printf("{\"event\":\"native_video_open\",\"handle\":%d,\"user\":%d,\"width\":%u,\"height\":%u,\"dpi\":%u,\"renderer\":false}\n",
@@ -839,7 +844,7 @@ cave::DeathLabelResult RunNativeVideoDeathLabel(cave::DeathLabelHost request, ca
         if (job->quit_requested.load()) {
             result = DeathLabelResult::Closed;
         } else {
-            CurrentNativeResidentGpu()->SetWindow(job->window.load());
+            CurrentNativeResidentGpu()->SetWindow(job->ResidentSurface());
         }
     }
     return result;

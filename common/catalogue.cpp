@@ -1,3 +1,5 @@
+#include "common/launch.h"
+#include "common/title_update.h"
 #include "common/catalogue.h"
 #include "common/verification_cache.h"
 #include "common/paths.h"
@@ -386,13 +388,38 @@ Inspection InspectData(const Game& game, const fs::path& collection_root, const 
   }
   return result;
 }
-#ifdef _WIN32
+bool PackageIncludesGame(const fs::path& root, std::string_view game) {
+  const auto path=root/"runtime"/"included-games.txt";
+  if(!fs::exists(path))return true;  // Development trees and older packages.
+  std::ifstream input(path);
+  if(!input)throw std::runtime_error("Cannot read the packaged game list");
+  std::string id;
+  while(std::getline(input,id)) {
+    if(!id.empty() && id.back()=='\r')id.pop_back();
+    if(id==game)return true;
+  }
+  return false;
+}
 Inspection Inspect(const Game& game,const fs::path& root,const fs::path& data,CheckLevel level,
                    VerificationCache* cache,TitleUpdateInput title_update) {
+  if(!PackageIncludesGame(root,game.id)) {
+    Inspection result;
+    result.game=game.id;
+    result.state="not_built";
+    result.reason="This build does not include this game";
+    result.data_dir=Resolve(root,data);
+    return result;
+  }
   auto result=InspectData(game,root,data,level,cache,title_update);
   if(game.coming_soon || game.files.empty() || result.data_state==DataState::Invalid)return result;
   try {
+#ifdef _WIN32
     for(const auto& issue:InspectRuntime(game,fs::absolute(root)))result.missing_runtime.push_back(issue.path);
+#else
+    auto program=DataChild(fs::absolute(root),game.executable);
+    program.replace_extension();
+    if(!fs::is_regular_file(program))result.missing_runtime.push_back(Utf8(program));
+#endif
     if(!game.integrated) {
       result.state="not_integrated";result.reason="Collection backend not integrated";
     } else if(result.data_state==DataState::Verified || result.data_state==DataState::Unverified) {
@@ -405,5 +432,22 @@ Inspection Inspect(const Game& game,const fs::path& root,const fs::path& data,Ch
   }
   return result;
 }
-#endif
+Inspection InspectLaunchData(const Game& game, const fs::path& root, const fs::path& data,
+                             CheckLevel level, VerificationCache& cache) {
+  if (game.title_update && PackageIncludesGame(root,game.id)) {
+    try {
+      const auto paths = Paths(root, game.id, data);
+      ValidateOutputs(paths);
+      InstallTitleUpdate(game, paths.data, &cache);
+    } catch (const std::exception& error) {
+      auto inspection = Inspect(game, root, data, CheckLevel::Quick, &cache);
+      if (inspection.data_state == DataState::Invalid) return inspection;
+      inspection.state = "title_update_failed";
+      inspection.data_state = DataState::Incomplete;
+      inspection.reason = error.what();
+      return inspection;
+    }
+  }
+  return Inspect(game, root, data, level, &cache, TitleUpdateInput::PatchesOnly);
+}
 }  // namespace cave

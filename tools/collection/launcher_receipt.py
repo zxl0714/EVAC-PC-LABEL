@@ -16,13 +16,16 @@ RECEIPT = ROOT / 'out/launcher/build-receipt.json'
 OUTPUT_NAMES = (NAME, 'cave_inspect', 'Extract-PS4', 'Extract-XBLA', 'Extract-Xbox360')
 
 
+QT_RUNTIME = ('Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'platforms/qwindows.dll', 'imageformats/qjpeg.dll')
+
+
 def snapshot():
     raw = subprocess.check_output(['git', '--no-optional-locks', '-C', str(ROOT),
                                    'ls-files', '-z', '--cached', '--others', '--exclude-standard'])
     names = {name.decode() for name in raw.split(b'\0') if name}
     explicit = {'CMakeLists.txt', 'games/catalogue.json', 'config/default.ini', 'tools/packages.lock.json',
                 'backends/ps4/content/sfo.cpp', 'backends/ps4/content/sfo.h',
-                'CMakePresets.json', 'cmake/Launcher.cmake', 'cmake/Collection.cmake', 'cmake/Bootstrap.cmake',
+                'CMakePresets.json', 'cmake/Launcher.cmake', 'cmake/LauncherQt.cmake', 'cmake/LauncherInput.cmake', 'cmake/Collection.cmake', 'cmake/Bootstrap.cmake',
                 'cmake/Configure.cmake', 'cmake/WindowsBuild.cmake', 'tools/collection/generate_catalogue.py',
                 'tools/collection/generate_artwork.py', 'tools/collection/product.py', 'tools/collection/launcher_receipt.py', 'tools/collection/toolchain.py',
                 'tools/ps4-extract.lock.json', 'tools/collection/ps4_extract_tools.py'}
@@ -38,7 +41,13 @@ def snapshot():
         raise ValueError('Restore launcher JSON dependency: git submodule update --init -- third_party/rexglue/thirdparty/inja')
     files[json_header] = digest(ROOT / json_header)
     tools = tool_snapshot(ROOT)
-    state = dict(files=files, tools=tools)
+    sdl = 'third_party/rexglue/thirdparty/sdl3'
+    revision = subprocess.check_output(['git', '-C', str(ROOT), 'submodule', 'status', '--', sdl],
+                                       text=True)
+    if not revision.startswith(' ') or subprocess.check_output(
+            ['git', '-C', str(ROOT / sdl), 'status', '--porcelain', '--untracked-files=normal']):
+        raise ValueError('Restore the pinned SDL launcher dependency before building')
+    state = dict(files=files, tools=tools, sdl=revision.split()[0])
     state['sha256'] = hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
     return state
 
@@ -69,6 +78,10 @@ def finish(state_path, build, stage_root=True):
             reject_link(path)
             outputs.append(dict(path=path.relative_to(ROOT).as_posix(), bytes=path.stat().st_size,
                                 sha256=digest(path), codeView=identity))
+    for relative in QT_RUNTIME:
+        path = build / 'bin' / relative
+        reject_link(path)
+        outputs.append(dict(path=path.relative_to(ROOT).as_posix(), bytes=path.stat().st_size, sha256=digest(path)))
     for extension in ('exe', 'pdb') if stage_root else ():
         if digest(ROOT / (NAME + '.' + extension)) != digest(build / 'bin' / (NAME + '.' + extension)):
             raise ValueError('Root launcher does not match this build')
@@ -83,6 +96,7 @@ def verify():
     if record.get('format') != 1 or record.get('backend') != 'launcher' or record['sourceSnapshot'] != snapshot():
         raise ValueError('Launcher source/tool inputs changed; rebuild')
     expected = {name + extension for name in OUTPUT_NAMES for extension in ('.exe', '.pdb')}
+    expected.update(Path(path).name for path in QT_RUNTIME)
     if len(record['outputs']) != len(expected) or {Path(item['path']).name for item in record['outputs']} != expected:
         raise ValueError('Incomplete launcher receipt')
     for item in record['outputs']:

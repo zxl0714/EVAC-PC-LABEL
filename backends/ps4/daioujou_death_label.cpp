@@ -1,12 +1,17 @@
 #include "daioujou_death_label.h"
-#include "backends/ps2/crash_unwind.h"
 #include <atomic>
 #include "loader/image_memory.h"
 #include "native_video.h"
 #include "common/settings.h"
 #include "common/verification_cache.h"
 #include "games/daioujou-ps2/disc_files.h"
+#ifdef _WIN32
+#include "backends/ps2/crash_unwind.h"
 #include <Windows.h>
+#else
+#include <dlfcn.h>
+#include <sys/mman.h>
+#endif
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -17,7 +22,17 @@
 
 namespace cave::ps4 {
 namespace {
+#ifdef _WIN32
 std::atomic<WriteDeathLabelGraphicsTrace> borrowed_graphics_trace{};
+#endif
+
+void FreeMenuBinding(void* address) {
+#ifdef _WIN32
+    VirtualFree(address, 0, MEM_RELEASE);
+#else
+    munmap(address, kImageAllocationAlignment);
+#endif
+}
 using Vm = void*;
 using Closure = int(KT_SYSV*)(Vm);
 struct SquirrelApi {
@@ -110,30 +125,52 @@ DaioujouDeathLabel::~DaioujouDeathLabel() {
         active = nullptr;
         squirrel = {};
     }
-    if (thunk_) VirtualFree(thunk_, 0, MEM_RELEASE);
+    if (thunk_) FreeMenuBinding(thunk_);
     if (session_) release_(session_);
+#ifdef _WIN32
     if (library_) FreeLibrary(static_cast<HMODULE>(library_));
+#else
+    if (library_) dlclose(library_);
+#endif
 }
 
 bool DaioujouDeathLabel::Prepare(const fs::path& root, const Ini& ini, std::string_view profile) {
     const auto& game = FindGame("daioujou-ps2");
     try {
-        const auto spec = PrepareLaunch(game, root, ini, profile);
+#ifdef _WIN32
+        const auto paths = PrepareLaunch(game, root, ini, profile).paths;
         VerificationCache verification(root);
-        const auto disc = Inspect(game, root, spec.paths.data, CheckLevel::Programs, &verification);
+        const auto disc = Inspect(game, root, paths.data, CheckLevel::Programs, &verification);
+#else
+        if (!PackageIncludesGame(root, game.id))
+            throw std::runtime_error("This package does not include the PS2 DaiOuJou runtime");
+        const auto paths = Paths(root, game.id, ini.DataDirectory(game), profile);
+        ValidateOutputs(paths);
+        VerificationCache verification(root);
+        const auto disc = InspectData(game, root, paths.data, CheckLevel::Full, &verification);
+        if (disc.data_state != DataState::Verified) throw std::runtime_error(disc.reason);
+#endif
         if (disc.disc_image.empty()) throw std::runtime_error("PS2 DaiOuJou disc image disappeared during startup");
         disc_ = disc.disc_image;
-        prepared_ = PreparePs2Disc(spec.paths, disc_, daioujou_ps2::DiscSha256, daioujou_ps2::DiscFiles);
-        profile_ = spec.paths.profile;
+        prepared_ = PreparePs2Disc(paths, disc_, daioujou_ps2::DiscSha256, daioujou_ps2::DiscFiles);
+        profile_ = paths.profile;
         controls_config_ = root / "user-data" / "config.ini";
         volume_ = static_cast<float>(ResolveSettings(ini, "daioujou").volume);
 
+#ifdef _WIN32
         const auto dll = DataChild(root, "runtime/ps2/daioujou-ps2-runtime.dll");
         library_ = LoadLibraryExW(dll.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
         if (!library_) throw std::runtime_error("Cannot load the PS2 DaiOuJou runtime");
         entry_ = reinterpret_cast<RunDeathLabel>(GetProcAddress(static_cast<HMODULE>(library_), DeathLabelEntry));
         release_ = reinterpret_cast<ReleaseDeathLabel>(GetProcAddress(static_cast<HMODULE>(library_), DeathLabelRelease));
         graphics_trace_ = reinterpret_cast<WriteDeathLabelGraphicsTrace>(GetProcAddress(static_cast<HMODULE>(library_), DeathLabelGraphicsTrace));
+#else
+        const auto module = DataChild(root, "runtime/ps2/libdaioujou-ps2-runtime.so");
+        library_ = dlopen(module.c_str(), RTLD_NOW | RTLD_LOCAL);
+        if (!library_) throw std::runtime_error(dlerror());
+        entry_ = reinterpret_cast<RunDeathLabel>(dlsym(library_, DeathLabelEntry));
+        release_ = reinterpret_cast<ReleaseDeathLabel>(dlsym(library_, DeathLabelRelease));
+#endif
         if (!entry_ || !release_) throw std::runtime_error("PS2 DaiOuJou runtime has an incompatible Death Label ABI");
         active = this;
         std::puts("{\"event\":\"daioujou_death_label_data_ready\"}");
@@ -159,21 +196,25 @@ DeathLabelResult DaioujouDeathLabel::Run(const DeathLabelActions& actions, const
     host.session = &session_;
     std::printf("{\"event\":\"daioujou_death_label_audio\",\"music\":%u,\"effects\":%u,\"master\":%g}\n",
         audio.music, audio.effects, volume_);
+#ifdef _WIN32
     struct TraceLease {
         explicit TraceLease(WriteDeathLabelGraphicsTrace write) {
             borrowed_graphics_trace.store(write, std::memory_order_release);
         }
         ~TraceLease() { borrowed_graphics_trace.store(nullptr, std::memory_order_release); }
     } trace_lease(graphics_trace_);
+#endif
     return RunNativeVideoDeathLabel(host, entry_);
 }
 
+#ifdef _WIN32
 void DaioujouDeathLabel::WriteGraphicsCrashTrace(void* file, const CONTEXT& fault) noexcept {
     if (const auto write = borrowed_graphics_trace.load(std::memory_order_acquire)) {
         write(file);
         cave::ps2::WriteFaultingCallstack(static_cast<HANDLE>(file), fault);
     }
 }
+#endif
 
 void DaioujouDeathLabel::InstallBinding(std::span<std::uint8_t> image, std::span<const std::uint8_t,32> identity) {
     if (!active || active->thunk_) return;
@@ -195,15 +236,22 @@ void DaioujouDeathLabel::InstallBinding(std::span<std::uint8_t> image, std::span
     // so the replacement CALL is in range regardless of host DLL placement.
     const auto reservation = ReserveImageMemory(kImageAllocationAlignment);
     if (!reservation.address) return;
-    const auto release = [](void* p) { VirtualFree(p, 0, MEM_RELEASE); };
-    std::unique_ptr<void, decltype(release)> thunk(reservation.address, release);
+    std::unique_ptr<void, decltype(&FreeMenuBinding)> thunk(reservation.address, FreeMenuBinding);
+#ifdef _WIN32
     if (!VirtualAlloc(thunk.get(), 4096, MEM_COMMIT, PAGE_READWRITE)) return;
+#else
+    if (mprotect(thunk.get(), 4096, PROT_READ | PROT_WRITE) != 0) return;
+#endif
     std::array<std::uint8_t,12> jump{0x48, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xe0};
     const auto target = reinterpret_cast<std::uintptr_t>(&RegisterDeathLabel);
     std::memcpy(jump.data() + 2, &target, sizeof(target));
     std::memcpy(thunk.get(), jump.data(), jump.size());
+#ifdef _WIN32
     DWORD previous{};
     if (!VirtualProtect(thunk.get(), 4096, PAGE_EXECUTE_READ, &previous)) return;
+#else
+    if (mprotect(thunk.get(), 4096, PROT_READ | PROT_EXEC) != 0) return;
+#endif
 
     auto* code = image.data() + layout->registration;
     const auto next = reinterpret_cast<std::intptr_t>(code + call.size());

@@ -9,12 +9,16 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 LOCAL = {'.local', '.deps', 'game-data', 'prepared', 'generated', 'runtime', 'out',
          'build', 'releases', 'reports', 'logs', 'cache', 'source'}
-TEXT = {'.py', '.ps1', '.md', '.txt', '.json', '.ini', '.cpp', '.h', '.hpp', '.c',
+TEXT = {'.py', '.ps1', '.md', '.txt', '.json', '.ini', '.cpp', '.h', '.hpp', '.c', '.cs',
         '.cmake', '.toml', '.in', '.manifest', '.yml', '.yaml', '.bat', '.gitignore',
         '.s', '.inc', '.inja', '.glsl', '.hlsl', '.vert', '.frag', '.comp',
         '.psm1', '.psd1', '.html', '.rc', '.java'}
 SECRET = re.compile(rb'-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----|'
                     rb'gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}')
+LAUNCHER_FONTS = {
+    'launcher/fonts/selawik/selawk.ttf': 'e9d98518d8ac2817782a9a382430463a2e0793ea68350b695bb727d9a830ee1c',
+    'launcher/fonts/selawik/selawksb.ttf': '0a9e9d0549a10f24bef9b3a29e06fe6e0b5c21e7a784c503b048a307841a7783',
+}
 RUNTIME_ARTWORK = {
     'backends/ps4/artwork/x-arrange-184x40.png':
         '63d2b6995a805c840f2f6c93d4ce30ca8a7009b9c36cfbe213192f8a2a3c8777',
@@ -137,6 +141,12 @@ def audit_source(root=ROOT):
         if name in movie_fixtures:
             if digest(path) != movie_fixtures[name]:
                 raise ValueError(f'Decoder test fixture differs from its synthetic source: {name}')
+            count += 1
+            total += path.stat().st_size
+            continue
+        if name in LAUNCHER_FONTS:
+            if digest(path) != LAUNCHER_FONTS[name]:
+                raise ValueError(f'Launcher font differs from the reviewed file: {name}')
             count += 1
             total += path.stat().st_size
             continue

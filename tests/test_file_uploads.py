@@ -1,6 +1,8 @@
 import io
 import json
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -42,6 +44,31 @@ class Storage:
 
 
 class FileUploadsTest(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get('EVAC_REPORT_TEST_EXE'), 'requires compiled Windows report fixture')
+    def test_native_file_upload_retries_a_lost_part_receipt(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            storage = Storage()
+            service = reports.serve(root / 'received', 0, storage)
+            service.file_uploads.part_size = 1 << 20
+            threading.Thread(target=service.serve_forever, daemon=True).start()
+            try:
+                (root / 'user-data').mkdir()
+                endpoint = f'http://127.0.0.1:{service.server_port}/cave/api/v1'
+                (root / 'user-data/config.ini').write_text(f'[community]\nendpoint={endpoint}\n')
+                payload = b'abc' * 800000
+                file = root / 'player file.bin'
+                file.write_bytes(payload)
+                result = subprocess.run([os.environ['EVAC_REPORT_TEST_EXE'], '--upload-file', root,
+                                         'rtype-final', file, 'fixture note'], capture_output=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                identifier = result.stdout.decode().strip()
+                self.assertEqual(storage.objects['player-file-reports/' + identifier], payload)
+                self.assertEqual(storage.calls, [1, 2, 2, 3])
+            finally:
+                service.shutdown()
+                service.server_close()
+
     def test_retry_and_dashboard_download(self):
         with tempfile.TemporaryDirectory() as temporary:
             storage = Storage()

@@ -152,6 +152,22 @@ public sealed class XblaExtractor {
         result.ContentType=expectedType.ToString("X8");
         result.CheckedBlocks=used.Count;
     }
+    static void Publish(string staging, string output) {
+        var wait = System.Diagnostics.Stopwatch.StartNew();
+        for (;;) {
+            NoLinks(staging); NoLinks(output);
+            try {
+                Directory.Move(staging, output);
+                return;
+            } catch (Exception error) {
+                // A temporary reader may open the staging tree without delete sharing.
+                int code = error.HResult;
+                if ((code != unchecked((int)0x80070005) && code != unchecked((int)0x80070020)) ||
+                    wait.ElapsedMilliseconds >= 2000 || File.Exists(output) || Directory.Exists(output)) throw;
+                System.Threading.Thread.Sleep(40);
+            }
+        }
+    }
     public static XblaResult Extract(string input, string output, uint expectedType) {
         input=System.IO.Path.GetFullPath(input); output=System.IO.Path.GetFullPath(output);
         Need(File.Exists(input), "InputPackage is not a file.");
@@ -187,10 +203,9 @@ public sealed class XblaExtractor {
                     }
                     using (var file=File.OpenRead(target)) using (var hash=SHA256.Create()) entry.Sha256=Hex(hash.ComputeHash(file));
                 }
-                NoLinks(staging); NoLinks(output);
-                Directory.Move(staging,output); // Atomic publish; never merge into existing user data.
+                Publish(staging,output);
             } catch (Exception error) {
-                throw new IOException("Extraction failed. Partial output was retained at " + staging + ".",error);
+                throw new IOException("Extraction failed: " + error.Message + " Partial output was retained at " + staging + ".",error);
             }
             archive.result.OutputDirectory=output;
             return archive.result;

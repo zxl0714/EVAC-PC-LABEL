@@ -4,7 +4,7 @@
 
 namespace cave {
 // Reuse file digests, then compare them with the current manifest as usual.
-// File identity and NTFS/ReFS change time invalidate entries across replacement,
+// File identity and filesystem change times invalidate entries across replacement,
 // in-place edits (including restored modification times), and volume changes.
 class VerificationCache {
  public:

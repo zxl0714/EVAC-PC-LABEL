@@ -21,6 +21,8 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <chrono>
+#include <thread>
 
 using namespace cave;
 namespace {
@@ -705,6 +707,17 @@ void PreferenceChecks(Fixture& fixture) {
     }
     const std::array injection{IniEdit{"display","fullscreen","true\n[community]\nnickname=Injected"}};
     Reject([&]{EditIni("",injection);},"Multiline INI edit accepted");
+    const auto previous = Ini::ReadText(config);
+    const auto reader = CreateFileW(config.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                    nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Require(reader != INVALID_HANDLE_VALUE, "Could not hold a temporary reader on the configuration");
+    std::jthread releaseReader([reader] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(160));
+        CloseHandle(reader);
+    });
+    SaveSharedPreferences(fixture.root,previous,false,"ReaderTest");
+    Require(ResolveSharedSettings(Ini::Load(config)).nickname=="ReaderTest",
+            "A temporary reader prevented saving player preferences");
     for(const auto& entry:fs::directory_iterator(config.parent_path()))
         Require(!entry.path().filename().native().starts_with(L"config.ini.pending-"),"Quick-settings transaction leaked");
 }

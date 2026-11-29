@@ -33,14 +33,13 @@ constexpr std::array kTracks{
     Track{"kkj_arr_govr.xma", 116832, "f26057f1434c55410de8585dbbb086ffbc9e01c52a15deb91edd569ed0aab0c9"},
     Track{"kkj_arr_name.xma", 1224868, "25c001d91b0ebf08e21b45a19ec8872355a98640247001ac879b5a15dc3ae257"},
 };
-constexpr std::string_view kDirectory = "x-arrange/";
 static_assert(kTracks.size() == kKetsuiArrangeCueCount);
 void Require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
 fs::path TrackPath(const fs::path& data, const Track& track) {
-    return DataChild(data, std::string(kDirectory) + std::string(track.name));
+    return XArrangePath(data, track.name);
 }
 
 bool HasTag(Bytes bytes, std::string_view tag) {

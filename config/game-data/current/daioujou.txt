@@ -1,0 +1,6 @@
+DoDonPachi DaiOuJou Re:Incarnation / 怒首領蜂 大往生 臨廻転生
+PS4 · Japan CUSA32997 (01.00, 01.04)
+
+Copy the complete extracted base game here, with eboot.bin and sce_sys/ directly in this folder. For 01.04, overlay the extracted update on the base game, replacing matching files. To install the optional Xbox 360 soundtrack, follow x-arrange/README.txt. On Linux, you can also select the base PKG and its optional update using the “Import PS4 PKG…” option in Game data.
+
+将完整解包的本体放到本目录，确保这里能直接看到 eboot.bin 和 sce_sys/。使用 01.04 时，把解包的更新覆盖到本体，保留其余文件。可选的 Xbox 360 曲包见 x-arrange/README.txt。在 Linux 上也可在「游戏数据… → 导入 PS4 PKG…」中选择本体及可选的更新包。

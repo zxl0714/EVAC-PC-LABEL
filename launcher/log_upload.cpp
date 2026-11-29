@@ -1,4 +1,5 @@
 #include "log_upload.h"
+#include "report_transfer.h"
 #include "windows_fault_event.h"
 #include "launcher/arcade_recomp.h"
 #include "common/launch.h"
@@ -28,7 +29,6 @@ namespace cave::launcher::reports {
 namespace {
 using Json=nlohmann::json;
 constexpr uint64_t Limit=128ull*1024*1024,ZipLimit=32ull*1024*1024;
-constexpr uint64_t FileLimit=16ull*1024*1024*1024;
 bool Plain(const fs::path& path) {
   const auto flags=GetFileAttributesW(path.c_str());
   return flags!=INVALID_FILE_ATTRIBUTES && !(flags&FILE_ATTRIBUTE_REPARSE_POINT);
@@ -77,10 +77,6 @@ void Write(const fs::path& path,std::string_view text) {
 struct Internet {
   HINTERNET value{};
   ~Internet(){if(value)WinHttpCloseHandle(value);}
-};
-struct RequestError:std::runtime_error {
-  RequestError(std::string message,bool canRetry):std::runtime_error(std::move(message)),retryable(canRetry){}
-  bool retryable;
 };
 void Check(BOOL okay){if(!okay)throw RequestError("Network request failed ("+std::to_string(GetLastError())+")",true);}
 
@@ -138,13 +134,6 @@ private:
   std::wstring path_;
   bool https_{};
 };
-
-std::string Receipt(const Json& response) {
-  const auto id=response.at("id").get<std::string>();
-  if(id.empty() || id.size()>80 || id.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyz-")!=std::string::npos)
-    throw std::runtime_error("Invalid report ID");
-  return id;
-}
 
 std::string Version(const fs::path& root) {
   try {return Json::parse(Read(root/L"release.json",128*1024)).at("version").get<std::string>();}
@@ -326,19 +315,11 @@ std::string Upload(std::string endpoint,const fs::path& archive) {
 namespace {
 constexpr UINT Finished=WM_APP+41,Progress=WM_APP+42;
 
-struct FileUpload {
-  fs::path file;
-  fs::file_time_type modified;
+struct FileUpload : FileTransfer {
   std::wstring authorization;
-  std::string endpoint,metadata;
-  uint64_t bytes{},sent{},partSize{};
-
+  std::string endpoint;
   FileUpload(const fs::path& root,std::string_view game,const fs::path& path,std::string_view note)
-      :file(path),modified(fs::last_write_time(path)),bytes(fs::file_size(path)) {
-    if(!bytes || bytes>FileLimit)throw std::runtime_error("Select a file between 1 byte and 16 GiB");
-    if(note.size()>8000 || !ValidUtf8(note))throw std::runtime_error("Message is too long");
-    metadata=Json{{"game",game},{"version",Version(root)},{"name",Utf8(file.filename())},{"message",note},{"bytes",bytes}}.dump();
-    endpoint=ResolveSharedSettings(Ini::Load(ConfigPath(root))).endpoint;
+      :FileTransfer(path,game,note,Version(root)),endpoint(ResolveSharedSettings(Ini::Load(ConfigPath(root))).endpoint) {
     GUID guid{};
     if(FAILED(CoCreateGuid(&guid)))throw std::runtime_error("Cannot create upload ID");
     wchar_t token[40]{};StringFromGUID2(guid,token,40);
@@ -346,50 +327,14 @@ struct FileUpload {
     for(const auto ch:std::wstring_view(token+1,36))if(ch!=L'-')authorization+=static_cast<wchar_t>(towlower(ch));
     authorization+=L"\r\n";
   }
-
-  std::string Run(const std::atomic_bool& cancel,const std::function<void(uint64_t,uint64_t)>& progress) {
+  std::string Run(const std::atomic_bool& cancel,const UploadProgress& progress) {
     ReportClient client(endpoint,"/file-reports");
-    const auto request=[&](const wchar_t* method,std::wstring_view suffix,std::wstring_view type,std::string_view body,DWORD status) {
-      for(unsigned attempt=0;;++attempt) {
-        if(cancel.load())return Json{};
-        try {return client.Request(method,suffix,authorization+std::wstring(type),body,status);}
-        catch(const RequestError& error) {
-          if(!error.retryable || attempt==2)throw;
-          std::this_thread::sleep_for(std::chrono::milliseconds(500*(attempt+1)));
-        }
-      }
-    };
-    const auto finishCancelled=[&] {
-      try {client.Request(L"DELETE",L"",authorization,{},200);}catch(const std::exception&){}
-      return std::string{};
-    };
-    if(fs::file_size(file)!=bytes || fs::last_write_time(file)!=modified)throw std::runtime_error("The selected file changed. Select it again.");
-    std::ifstream input(file,std::ios::binary);
-    if(!input)throw std::runtime_error("Cannot read the selected file");
-    if(!partSize) {
-      const auto reply=request(L"POST",L"",L"Content-Type: application/json\r\n",metadata,200);
-      if(cancel.load())return finishCancelled();
-      const auto requested=reply.at("part_size").get<uint64_t>();
-      if(requested<1024*1024 || requested>32*1024*1024)throw std::runtime_error("Invalid upload part size");
-      partSize=requested;
-    }
-    input.seekg(std::streamoff(sent));
-    std::string body(static_cast<size_t>(partSize),'\0');
-    progress(sent,bytes);
-    while(sent<bytes && !cancel.load()) {
-      const auto read=static_cast<size_t>((std::min)(partSize,bytes-sent));
-      if(!input.read(body.data(),static_cast<std::streamsize>(read)))throw std::runtime_error("Cannot read the selected file");
-      const auto part=sent/partSize+1;
-      const auto reply=request(L"PUT",L"/"+std::to_wstring(part),L"Content-Type: application/octet-stream\r\n",std::string_view(body).substr(0,read),200);
-      if(cancel.load())break;
-      if(reply.at("part").get<uint64_t>()!=part)throw std::runtime_error("Invalid upload part receipt");
-      sent+=read;
-      progress(sent,bytes);
-    }
-    if(cancel.load())return finishCancelled();
-    const auto reply=request(L"POST",L"/complete",L"",{},201);
-    if(cancel.load() && reply.is_null())return finishCancelled();
-    return Receipt(reply);
+    return FileTransfer::Run(cancel,progress,[&](const char* method,const std::string& suffix,const char* type,
+                                               std::string_view body,unsigned expected) {
+      auto headers=authorization;
+      if(*type)headers+=L"Content-Type: "+FromUtf8(type).wstring()+L"\r\n";
+      return client.Request(FromUtf8(method).c_str(),FromUtf8(suffix).wstring(),headers,body,expected);
+    });
   }
 };
 struct Dialog {

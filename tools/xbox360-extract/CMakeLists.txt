@@ -1,5 +1,5 @@
 add_library(xbox360_extract_core STATIC extract.cpp)
-target_include_directories(xbox360_extract_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(xbox360_extract_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE "${PROJECT_SOURCE_DIR}")
 target_compile_definitions(xbox360_extract_core PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 if(MSVC)
   target_compile_options(xbox360_extract_core PUBLIC /utf-8)

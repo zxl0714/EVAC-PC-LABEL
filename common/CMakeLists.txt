@@ -13,11 +13,11 @@ add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/include/catalogue_generated.h"
   DEPENDS "${CATALOGUE}" ${DATA_MANIFESTS} "${CAVE_COMMON_ROOT}/tools/collection/generate_catalogue.py" VERBATIM)
 add_library(cave_common STATIC game_list.cpp catalogue.cpp ps4_program.cpp "${CAVE_COMMON_ROOT}/backends/ps4/content/sfo.cpp"
   title_update.cpp daioujou_music.cpp content_inspection.cpp stfs.cpp stfs_inspection.cpp
-  ps2_data.cpp ps2_prepare.cpp "${CAVE_COMMON_ROOT}/backends/ps2/iso_disc.cpp" ini.cpp paths.cpp settings.cpp
+  data_import.cpp verification_store.cpp ps2_data.cpp ps2_prepare.cpp "${CAVE_COMMON_ROOT}/backends/ps2/iso_disc.cpp" ini.cpp paths.cpp settings.cpp
   config_update.cpp nickname.cpp "${CMAKE_BINARY_DIR}/include/catalogue_generated.h")
 if(WIN32)
   target_sources(cave_common PRIVATE
-    verification_cache.cpp launch.cpp data_import.cpp crash_details.cpp)
+    verification_cache.cpp launch.cpp crash_details.cpp)
 else()
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(COMMON_GLIB REQUIRED IMPORTED_TARGET glib-2.0)

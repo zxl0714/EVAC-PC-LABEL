@@ -8,6 +8,8 @@ namespace cave::ps2 {
 // Exposes 2048-byte user sectors at the same offsets for ISO and CHD images.
 class DiscImage final : public std::istream {
  public:
+  enum class Format { Iso, Chd };
+  DiscImage(const std::filesystem::path& path,Format format);
   explicit DiscImage(const std::filesystem::path& path);
   ~DiscImage() override;
   uint64_t Size() const;

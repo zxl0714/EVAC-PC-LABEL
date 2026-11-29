@@ -26,3 +26,6 @@ game-data/
 
 Place the complete extracted files as shown above; keep all folder contents.
 Click Refresh in the launcher, select the game, then start it.
+
+Linux：选中本作，在「游戏数据…」里选择「导入 Xbox 360 光盘镜像…」，打开原始 ISO 即可。
+On Linux, select this game and use Game data… → Import Xbox 360 disc image… to import the original ISO.

@@ -25,10 +25,9 @@
 #include <Windows.h>
 #include <hidusage.h>
 #include <windowsx.h>
-#include <d2d1.h>
-#include <dwrite.h>
+#include "launcher/library_view.h"
+#include <QApplication>
 #include <dwmapi.h>
-#include <wincodec.h>
 #include <shobjidl.h>
 #include <shellapi.h>
 #include <commctrl.h>
@@ -58,6 +57,7 @@ using cave::launcher::GameExitShortcuts;
 using cave::launcher::ExitKeys;
 using cave::launcher::MenuKey;
 #pragma comment(linker,"/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
+using namespace cave::launcher;
 namespace {
 constexpr UINT kWorkDone=WM_APP+1;
 constexpr UINT kCopyProgress=WM_APP+2;
@@ -69,13 +69,6 @@ constexpr auto kUpdateRefreshInterval=std::chrono::minutes(15);
 constexpr UINT_PTR kMenuControllerTimer=3;
 constexpr UINT kMenuPollInterval=16;
 constexpr int kFullscreenControl=101,kNicknameControl=102,kSaveControl=103;
-constexpr int kProjectLinkFocus=16;
-enum class ExternalControl { None, SdojToggle, ProjectIcon, ProjectLink };
-struct ExternalHit {
-  ExternalControl control{};
-  std::wstring_view url{};
-  bool operator==(const ExternalHit&) const = default;
-};
 constexpr wchar_t kWindowClass[]=L"EVACPCLabel.Launcher.v1";
 constexpr wchar_t kWindowTitle[]=L"EVAC PC LABEL";
 HICON BrandIcon(HINSTANCE instance,int size) {
@@ -95,15 +88,6 @@ void Check(HRESULT status,const char* operation) {
   if (FAILED(status)) throw std::runtime_error(std::string(operation)+" (HRESULT "+std::to_string(static_cast<unsigned>(status))+")");
 }
 std::wstring Wide(std::string_view text) {return FromUtf8(text).native();}
-std::wstring_view RecompProject(const Game& game,bool sdoj_external) {
-  if(const auto* arcade=FindArcadeRecomp(game.id))return arcade->project;
-  if(game.id=="sdoj" && sdoj_external)return cave::launcher::kSdojRecompProject;
-  return {};
-}
-const std::wstring& LauncherCaption() {
-  static const auto caption=std::wstring(kWindowTitle)+L" v"+Wide(cave::launcher::kProductVersion);
-  return caption;
-}
 void Error(HWND window,std::string_view message) {
   std::wstring value;
   try {value=Wide(message.size()<16000?message:std::string_view("Error message is too long; check the log."));}
@@ -217,30 +201,7 @@ void Log(const fs::path& root,std::string_view message) {
   } catch (...) {}
 }
 GameExitShortcuts ReadGameExitShortcuts(const Ini& ini,const fs::path& root,std::string_view game) {
-  GameExitShortcuts shortcuts;
-  if(const auto entry=cave::launcher::ExitKeySetting(ini)) {
-    const auto keys=cave::launcher::ParseExitKeys(entry->text);
-    shortcuts.keyboard=keys.value_or(ExitKeys{});
-    if(!keys)Log(root,"Invalid [collection].game_exit_key; keyboard exit disabled");
-  }
-  if(const auto entry=ini.Get("collection",cave::launcher::kExitButtonsSetting)) {
-    auto buttons=cave::launcher::ParseExitButtons(entry->text);
-    if(buttons)shortcuts.buttons=std::move(*buttons);
-    else Log(root,"Invalid [collection].big_picture_exit_buttons; shared controller exit disabled");
-  }
-  if(!shortcuts.buttons.empty()) {
-    try {
-      for(const auto& [guid,source]:ControllerMappings(ini,game))
-        shortcuts.controller_mappings.emplace(guid,cave::launcher::controls::ParsePadMap(source));
-    }catch(const std::exception& error) {Log(root,error.what());}
-  }
-  for(const auto& [address,entry]:ini.Values()) {
-    if(address.first!=cave::launcher::kExitControllerSection)continue;
-    const auto binding=cave::launcher::ParseExitPadBinding(entry.text);
-    if(ControllerGuid(address.second) && binding)shortcuts.controller_bindings.emplace(address.second,*binding);
-    else Log(root,"Invalid game exit controller binding at config.ini line "+std::to_string(entry.line));
-  }
-  return shortcuts;
+  return cave::launcher::ReadGameExitShortcuts(ini,game,[&](std::string_view warning){Log(root,warning);});
 }
 bool KeyHeld(std::uint16_t key) {
   return key && (GetAsyncKeyState(key)&0x8000);
@@ -293,7 +254,6 @@ Options Arguments() {
   if (!options.game.empty() && !options.selection.empty())throw std::runtime_error("Use --game to launch directly, or --select to open the launcher");
   return options;
 }
-struct Row {Inspection inspection;daioujou::ArrangeStatus arrange;};
 std::vector<Row> InspectRows(const fs::path& root,size_t selected,bool prepare_title_updates) {
   const auto started=std::chrono::steady_clock::now();
   VerificationCache cache(root);
@@ -335,138 +295,6 @@ std::vector<Row> InspectRows(const fs::path& root,size_t selected,bool prepare_t
       " cache_hits="+std::to_string(cache.hits)+" bytes="+std::to_string(cache.bytes_read));
   return rows;
 }
-std::wstring Status(const Inspection& inspection) {
-  const auto& state=inspection.state;
-  if (state=="ready") return T(L"已就绪");
-  if (state=="needs_verification") return T(L"数据已找到 · 启动时校验");
-  if (state=="missing_data") return T(L"未找到游戏数据");
-  if (state=="incomplete_data") return T(L"游戏数据不完整");
-  if (state=="nested_data") return T(L"解压目录层级不正确");
-  if (state=="raw_disc_image") return T(L"请选择已解密的 PS4 游戏目录");
-  if (state=="unknown_layout") return T(L"请检查游戏数据目录");
-  if (state=="unsupported_version") return T(L"数据版本不支持");
-  if (state=="title_update_failed") return T(L"无法解包游戏更新 · 点击详情");
-  if (state=="missing_runtime") return T(L"运行组件不可用");
-  if (state=="arcade_program_missing") return T(FindArcadeRecomp(inspection.game)->setup_title);
-  if (state=="arcade_rom_missing") return T(FindArcadeRecomp(inspection.game)->rom_hint);
-  if (state=="invalid_config") return T(L"配置有误 · 请检查 config.ini");
-  if (state=="invalid_path") return T(L"数据路径不可用");
-  if (state=="not_integrated") return T(L"正在接入");
-  if (state=="coming_soon") return T(L"敬请期待");
-  return T(L"正在检测…");
-}
-bool CanPlay(const Inspection& inspection) {return inspection.state=="ready" || inspection.state=="needs_verification";}
-bool ArcadeNeedsSetup(const Inspection& inspection) {
-  return inspection.state=="arcade_program_missing" || inspection.state=="arcade_rom_missing";
-}
-std::string Details(const Inspection& inspection) {
-  auto result=inspection.reason.empty()?inspection.state:inspection.reason;
-  if(!inspection.version.empty())result+="\n"+inspection.game+" "+inspection.version+" ("+inspection.layout+")";
-  if (!inspection.problems.empty()) result+="\n"+inspection.problems.front();
-  if (!inspection.missing_runtime.empty()) result+="\n"+inspection.missing_runtime.front();
-  return result;
-}
-struct Layout {
-  float width{},height{},scroll{};
-  size_t game_count=LauncherCatalogue().size();
-  bool narrow() const {return width<800;}
-  float margin() const {return cave::launcher::CoverMargin(width);}
-  float header() const {return cave::launcher::kCoverHeaderHeight;}
-  float footer() const {return height-cave::launcher::kFooterHeight;}
-  float row_height() const {return cave::launcher::CoverHeight(cover_width());}
-  float viewport_height() const {return std::max(0.f,footer()-header());}
-  size_t columns() const {return cave::launcher::CoverColumns(width);}
-  float cover_width() const {return cave::launcher::CoverWidth(width);}
-  float row_gap() const {return cave::launcher::kCoverRowGap;}
-  float content_height() const {
-    return game_count?float((game_count+columns()-1)/columns())*(row_height()+row_gap())-row_gap():0.f;
-  }
-  float max_scroll() const {return std::max(0.f,content_height()-viewport_height());}
-  D2D1_RECT_F card(size_t index) const {
-    const auto top=header()+float(index/columns())*(row_height()+row_gap())-scroll;
-    const auto left=margin()+float(index%columns())*(cover_width()+cave::launcher::kCoverColumnGap);
-    return {left,top,left+cover_width(),top+row_height()};
-  }
-  D2D1_RECT_F play() const {
-    const auto right=width-margin();
-    return {right-(narrow()?150.f:176.f),height-64,right,height-14};
-  }
-  D2D1_RECT_F utility_button(size_t index) const {
-    constexpr std::array widths{85.f,75.f,70.f,77.f,80.f,98.f};
-    constexpr float total=std::accumulate(widths.begin(),widths.end(),0.f);
-    const float gap=narrow()?5.f:7.f;
-    const auto available=play().left-margin()-gap*widths.size();
-    const auto scale=std::clamp(available/total,0.f,1.f);
-    const auto left=margin()+gap*index+scale*std::accumulate(widths.begin(),widths.begin()+index,0.f);
-    return {left,height-45,left+scale*widths[index],height-14};
-  }
-  D2D1_RECT_F data() const {return utility_button(0);}
-  D2D1_RECT_F file_upload() const {return utility_button(1);}
-  D2D1_RECT_F controls() const {return utility_button(2);}
-  D2D1_RECT_F config() const {return utility_button(3);}
-  D2D1_RECT_F logs() const {return utility_button(4);}
-  D2D1_RECT_F big_picture_button() const {return utility_button(5);}
-  D2D1_RECT_F brand() const {return {margin(),16,margin()+216,96};}
-  D2D1_RECT_F language_choice(size_t index) const {
-    const auto left=width-margin()-112+float(index)*40;
-    return {left,16,left+32,44};
-  }
-  D2D1_RECT_F hidden_games() const {
-    const auto left=language_choice(0).left-36;
-    return {left,16,left+28,44};
-  }
-  D2D1_RECT_F update_badge() const {
-    const auto right=hidden_games().left-6;
-    return {right-24,16,right,44};
-  }
-  D2D1_RECT_F project_link(std::wstring_view url) const {
-    const bool arcade=!url.empty() && url!=cave::launcher::kSdojRecompProject;
-    const float status_width=arcade?168.f:124.f;
-    const float link_width=arcade?275.f:202.f;
-    const auto right=play().left-18;
-    const auto left=margin()+(right-margin()>=status_width+link_width?status_width:0);
-    return {left,height-80,std::min(left+link_width,right),height-64};
-  }
-  D2D1_RECT_F focus_button(int slot) const {
-    switch(slot) {
-    case 4:return config(); case 5:return logs(); case 6:return data();
-    case 7:return file_upload(); case 8:return play(); case 13:return controls(); case 14:return hidden_games(); case 15:return update_badge();
-    default:return big_picture_button();
-    }
-  }
-  int footer_button_at(float x,float y) const;
-  D2D1_RECT_F fullscreen() const {const auto r=play();return {r.left,r.top-33,r.right,r.top-5};}
-  D2D1_RECT_F nickname() const {const auto right=width-margin();return {right-263,66,right-73,96};}
-  D2D1_RECT_F nickname_label() const {const auto r=nickname();return {r.left-80,r.top+7,r.left-6,r.bottom};}
-  D2D1_RECT_F save() const {const auto right=width-margin();return {right-62,66,right,96};}
-};
-bool Inside(D2D1_RECT_F r,float x,float y) {return x>=r.left && x<r.right && y>=r.top && y<r.bottom;}
-D2D1_RECT_F LayoutSdojSwitch(D2D1_RECT_F card) {
-  const auto right=card.right-8.f;
-  const auto top=card.bottom-25.f;
-  // Keep room for the complete English title on the narrowest cover card.
-  const auto width=std::clamp((card.right-card.left)-138.f,46.f,52.f);
-  return {right-width,top,right,top+16};
-}
-D2D1_RECT_F LayoutProjectIcon(D2D1_RECT_F card) {
-  const auto left=card.right-31.f;
-  const auto top=card.bottom-66.f;
-  return {left,top,left+22,top+22};
-}
-D2D1_RECT_F ArtworkSource(ID2D1Bitmap* image,const cave::launcher::Artwork& artwork) {
-  const auto size=image->GetSize();
-  const auto& trim=artwork.trim;
-  return {size.width*trim[0],size.height*trim[1],size.width*(1-trim[2]),size.height*(1-trim[3])};
-}
-int Layout::footer_button_at(float x,float y) const {
-  for(int slot:{6,7,13,4,5,9,8})if(Inside(focus_button(slot),x,y))return slot;
-  return -1;
-}
-struct CardDrag {
-  size_t game{};
-  D2D1_RECT_F rectangle{};
-  std::optional<D2D1_RECT_F> insertion;
-};
 RECT FitToWorkArea(RECT bounds) {
   MONITORINFO monitor{};monitor.cbSize=sizeof(monitor);
   if(!GetMonitorInfoW(MonitorFromRect(&bounds,MONITOR_DEFAULTTONEAREST),&monitor))return bounds;
@@ -515,411 +343,6 @@ void FitInitialWindow(HWND window,std::optional<cave::launcher::WindowSize> save
   SetWindowPos(window,nullptr,work.left+(work.right-work.left-size.width)/2,
       work.top+(work.bottom-work.top-size.height)/2,size.width,size.height,SWP_NOZORDER|SWP_NOACTIVATE);
 }
-class Renderer {
- public:
-  Renderer() {
-    Check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory.GetAddressOf()),"Create Direct2D factory");
-    Check(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),reinterpret_cast<IUnknown**>(write.GetAddressOf())),"Create text factory");
-    Check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&wic)),"Create image factory");
-  }
-  void Text(ID2D1RenderTarget* target,std::wstring_view value,D2D1_RECT_F rectangle,float size,UINT32 color,
-            DWRITE_TEXT_ALIGNMENT align=DWRITE_TEXT_ALIGNMENT_LEADING,bool wrap=false,bool underline=false) {
-    auto found=formats.find(size);
-    if(found==formats.end()) {
-      ComPtr<IDWriteTextFormat> format;
-      Check(write->CreateTextFormat(L"Segoe UI",nullptr,size>=20?DWRITE_FONT_WEIGHT_SEMI_BOLD:DWRITE_FONT_WEIGHT_NORMAL,
-          DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,L"zh-CN",&format),"Create launcher font");
-      format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-      found=formats.emplace(size,std::move(format)).first;
-    }
-    auto format=found->second;format->SetTextAlignment(align);
-    format->SetWordWrapping(wrap?DWRITE_WORD_WRAPPING_WRAP:DWRITE_WORD_WRAPPING_NO_WRAP);
-    ComPtr<ID2D1SolidColorBrush> brush;Check(target->CreateSolidColorBrush(D2D1::ColorF(color),&brush),"Create text brush");
-    if(underline) {
-      ComPtr<IDWriteTextLayout> text;
-      Check(write->CreateTextLayout(value.data(),UINT32(value.size()),format.Get(),
-          rectangle.right-rectangle.left,rectangle.bottom-rectangle.top,&text),"Lay out project link");
-      Check(text->SetUnderline(TRUE,{0,UINT32(value.size())}),"Underline project link");
-      target->DrawTextLayout({rectangle.left,rectangle.top},text.Get(),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
-      return;
-    }
-    target->DrawText(value.data(),UINT32(value.size()),format.Get(),rectangle,brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
-  }
-  void Button(ID2D1RenderTarget* target,D2D1_RECT_F rectangle,std::wstring_view text,bool play=false,bool disabled=false,bool hovered=false) {
-    play=play&&!disabled;
-    hovered=hovered&&!disabled;
-    auto background=disabled?0xe7ebe5:0xffffff;
-    auto outline=0xd9dfd6;
-    if(play)background=outline=hovered?0x3c7152:0x2f5b42;
-    else if(hovered) {background=0xeaf2eb;outline=0x82a18a;}
-    ComPtr<ID2D1SolidColorBrush> fill,border;
-    Check(target->CreateSolidColorBrush(D2D1::ColorF(background),&fill),"Create button fill");
-    Check(target->CreateSolidColorBrush(D2D1::ColorF(outline),&border),"Create button border");
-    const auto rounded=D2D1::RoundedRect(rectangle,8,8);target->FillRoundedRectangle(rounded,fill.Get());target->DrawRoundedRectangle(rounded,border.Get());
-    Text(target,text,{rectangle.left+6,rectangle.top+(rectangle.bottom-rectangle.top-16)/2,rectangle.right-6,rectangle.bottom},12,play?0xffffff:(disabled?0x78857b:0x495a50),DWRITE_TEXT_ALIGNMENT_CENTER);
-  }
-  void SdojSwitch(ID2D1RenderTarget* target,D2D1_RECT_F bounds,bool enabled,bool hovered) {
-    const auto fill=enabled?(hovered?0x2c513e:0x37644c):(hovered?0xd7ded9:0xe5e9e6);
-    const float height=bounds.bottom-bounds.top;
-    const float radius=height/2;
-    ComPtr<ID2D1SolidColorBrush> brush;
-    Check(target->CreateSolidColorBrush(D2D1::ColorF(fill),&brush),"Create eandis switch brush");
-    target->FillRoundedRectangle(D2D1::RoundedRect(bounds,radius,radius),brush.Get());
-
-    const float center_y=bounds.top+radius;
-    const float thumb_x=enabled?bounds.right-radius:bounds.left+radius;
-    const float thumb_radius=radius-2.5f;
-    brush->SetColor(D2D1::ColorF(enabled?0xffffff:0x69766d));
-    target->FillEllipse(D2D1::Ellipse({thumb_x,center_y},thumb_radius,thumb_radius),brush.Get());
-
-    const auto font=bounds.right-bounds.left>=50.f?10.f:9.f;
-    const float label_left=bounds.left+(enabled?4.f:height);
-    const float label_right=bounds.right-(enabled?height:4.f);
-    Text(target,L"eandis",{label_left,center_y-font*.61f,label_right,bounds.bottom},
-        font,enabled?0xffffff:0x47564c,DWRITE_TEXT_ALIGNMENT_CENTER);
-  }
-  void ExternalLinkIcon(ID2D1RenderTarget* target,D2D1_RECT_F bounds,bool hovered) {
-    ComPtr<ID2D1SolidColorBrush> brush;
-    Check(target->CreateSolidColorBrush(D2D1::ColorF(hovered?0xeaf2eb:0xf3f6f2),&brush),"Create project icon brush");
-    if(hovered)target->FillRoundedRectangle(D2D1::RoundedRect(bounds,5,5),brush.Get());
-    brush->SetColor(D2D1::ColorF(hovered?0x2f5b42:0x687b6d));
-    const auto x=(bounds.left+bounds.right)/2,y=(bounds.top+bounds.bottom)/2;
-    target->DrawLine({x-5,y-4},{x-5,y+5},brush.Get(),1.3f);
-    target->DrawLine({x-5,y+5},{x+4,y+5},brush.Get(),1.3f);
-    target->DrawLine({x+4,y+5},{x+4,y},brush.Get(),1.3f);
-    target->DrawLine({x-5,y-4},{x,y-4},brush.Get(),1.3f);
-    target->DrawLine({x-1,y+1},{x+6,y-6},brush.Get(),1.3f);
-    target->DrawLine({x+1,y-6},{x+6,y-6},brush.Get(),1.3f);
-    target->DrawLine({x+6,y-6},{x+6,y-1},brush.Get(),1.3f);
-  }
-  ID2D1Bitmap* Image(ID2D1RenderTarget* target,size_t index,bool grey=false) {
-    SelectTarget(target);
-    auto& bitmap=grey?grey_covers[index]:covers[index];
-    if(!bitmap)bitmap=DecodeImage(target,cave::launcher::kCoverArtwork[index].resource,grey);
-    return bitmap.Get();
-  }
-  ID2D1Bitmap* Logo(ID2D1RenderTarget* target) {
-    SelectTarget(target);
-    if(!logo)logo=DecodeImage(target,cave::launcher::kBrandLogoResource);
-    return logo.Get();
-  }
-  void SelectTarget(ID2D1RenderTarget* target) {
-    if(last_target!=target) {
-      for(auto& bitmap:covers)bitmap.Reset();
-      for(auto& bitmap:grey_covers)bitmap.Reset();
-      logo.Reset();last_target=target;
-    }
-  }
-  ComPtr<ID2D1Bitmap> DecodeImage(ID2D1RenderTarget* target,unsigned identity,bool grey=false) {
-    const auto resource=FindResourceW(nullptr,MAKEINTRESOURCEW(identity),RT_RCDATA);
-    if (!resource) throw std::runtime_error("Missing embedded artwork resource");
-    const auto bytes=SizeofResource(nullptr,resource);auto data=LockResource(LoadResource(nullptr,resource));
-    if (!bytes || bytes>5*1024*1024 || !data) throw std::runtime_error("Invalid embedded artwork");
-    ComPtr<IWICStream> stream;Check(wic->CreateStream(&stream),"Create artwork stream");
-    Check(stream->InitializeFromMemory(static_cast<BYTE*>(data),bytes),"Read embedded artwork");
-    ComPtr<IWICBitmapDecoder> decoder;Check(wic->CreateDecoderFromStream(stream.Get(),nullptr,WICDecodeMetadataCacheOnLoad,&decoder),"Decode launcher artwork");
-    ComPtr<IWICBitmapFrameDecode> frame;Check(decoder->GetFrame(0,&frame),"Read artwork frame");
-    UINT width{},height{};Check(frame->GetSize(&width,&height),"Read artwork bounds");
-    if (!width || !height || width>8192 || height>8192) throw std::runtime_error("Artwork dimensions exceed bounds");
-    ComPtr<IWICFormatConverter> converter;Check(wic->CreateFormatConverter(&converter),"Create artwork converter");
-    Check(converter->Initialize(frame.Get(),GUID_WICPixelFormat32bppPBGRA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom),"Convert artwork");
-    ComPtr<ID2D1Bitmap> bitmap;
-    if(grey) {
-      const auto stride=width*4;
-      std::vector<BYTE> pixels(size_t(stride)*height);
-      Check(converter->CopyPixels(nullptr,stride,UINT(pixels.size()),pixels.data()),"Read artwork pixels");
-      for(size_t offset=0;offset<pixels.size();offset+=4) {
-        const auto luminance=BYTE((29*unsigned(pixels[offset])+150*unsigned(pixels[offset+1])+77*unsigned(pixels[offset+2])+128)>>8);
-        pixels[offset]=pixels[offset+1]=pixels[offset+2]=luminance;
-      }
-      const auto properties=D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
-      Check(target->CreateBitmap({width,height},pixels.data(),stride,properties,&bitmap),"Upload grey artwork");
-    } else Check(target->CreateBitmapFromWicBitmap(converter.Get(),nullptr,&bitmap),"Upload artwork");
-    return bitmap;
-  }
-  void Card(ID2D1RenderTarget* target,const std::vector<Row>& rows,
-            size_t index,D2D1_RECT_F rectangle,size_t selected,int hover,bool hidden,
-            bool sdoj_external=false,ExternalHit external_hover={}) {
-    const auto& game=LauncherCatalogue()[index];const bool soon=game.coming_soon;
-    const bool sdoj=game.id=="sdoj";
-    const auto project=RecompProject(game,sdoj_external);
-    const auto project_icon=LayoutProjectIcon(rectangle);
-    const bool show_project=!project.empty();
-    const bool project_hover=external_hover==ExternalHit{ExternalControl::ProjectIcon,project};
-    const auto* arcade=FindArcadeRecomp(game.id);
-    const auto subtitle=arcade?std::wstring(arcade->project_name):Wide(game.name);
-    const bool missing=cave::launcher::MissingGameData(rows[index].inspection);
-    const bool muted=soon||missing||hidden;
-    const auto color=muted?0xf6f7f4:0xffffff;
-    ComPtr<ID2D1SolidColorBrush> background,border;
-    Check(target->CreateSolidColorBrush(D2D1::ColorF(color),&background),"Create card fill");
-    Check(target->CreateSolidColorBrush(D2D1::ColorF(selected==index?0x37644c:(hover==int(index)?0xa0b1a3:0xdee3db)),&border),"Create card border");
-    auto round=D2D1::RoundedRect(rectangle,13,13);target->FillRoundedRectangle(round,background.Get());
-    ComPtr<ID2D1RoundedRectangleGeometry> clip;Check(factory->CreateRoundedRectangleGeometry(round,&clip),"Create card clip");
-    target->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(),clip.Get()),nullptr);
-    const auto inset=cave::launcher::kCoverInset;
-    const D2D1_RECT_F art{rectangle.left+inset,rectangle.top+inset,rectangle.right-inset,rectangle.bottom-74};
-    auto bitmap=Image(target,index,muted);
-    const auto& artwork=cave::launcher::kCoverArtwork[index];
-    const auto source=ArtworkSource(bitmap,artwork);
-    const float width=source.right-source.left,height=source.bottom-source.top;
-    const float scale=artwork.contain?std::min((art.right-art.left)/width,(art.bottom-art.top)/height):
-                                      std::max((art.right-art.left)/width,(art.bottom-art.top)/height);
-    const float x=art.left-((width*scale)-(art.right-art.left))*.5f;
-    const float y=artwork.contain?art.top:art.top-((height*scale)-(art.bottom-art.top))*artwork.focus_y;
-    const D2D1_RECT_F cover{x,y,x+width*scale,y+height*scale};
-    target->PushAxisAlignedClip(art,D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-    target->DrawBitmap(bitmap,cover,soon?.26f:(muted?.55f:1.f),D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,source);
-    target->PopAxisAlignedClip();
-    if(soon || hidden) {
-      ComPtr<ID2D1SolidColorBrush> shade;
-      Check(target->CreateSolidColorBrush(D2D1::ColorF(0xf3f4f0,.87f),&shade),"Create future-cover label");
-      const D2D1_RECT_F label{art.left,art.bottom-29,art.right,art.bottom};
-      target->FillRectangle(label,shade.Get());
-      Text(target,T(hidden?L"已隐藏":L"敬请期待"),{label.left+10,label.top+6,label.right-10,label.bottom},11,0x647168);
-    }
-    const auto left=rectangle.left+12;
-    const auto title_right=show_project?project_icon.left-4:rectangle.right-12;
-    Text(target,Wide(game.DisplayName()),{left,rectangle.bottom-64,title_right,rectangle.bottom-27},
-        13,muted?0x647168:(selected==index?0x2f5b42:0x23312d),DWRITE_TEXT_ALIGNMENT_LEADING,true);
-    if(show_project)ExternalLinkIcon(target,project_icon,project_hover);
-    const auto subtitle_top=rectangle.bottom-24;
-    const auto switch_bounds=LayoutSdojSwitch(rectangle);
-    const auto subtitle_right=sdoj?switch_bounds.left-4:rectangle.right-12;
-    Text(target,subtitle,{left,subtitle_top,subtitle_right,subtitle_top+14},10,0x748179);
-    if(sdoj)SdojSwitch(target,switch_bounds,sdoj_external,external_hover.control==ExternalControl::SdojToggle);
-    target->PopLayer();
-    target->DrawRoundedRectangle(round,border.Get(),selected==index?2.5f:1.f);
-  }
-  void DrawBigPicture(ID2D1RenderTarget* target, const BigPictureLayout& view,
-                      const std::vector<Row>& rows, const cave::launcher::GameLibrary& library,
-                      std::wstring_view message, bool busy, bool menu, size_t menu_selection,bool sdoj_external=false) {
-    constexpr UINT32 background=0x141520, panel=0x202332, text=0xf7f5ff, secondary=0xbfc1d1, accent=0xcfacff;
-    const float scale=view.Scale(), margin=view.Margin();
-    target->Clear(D2D1::ColorF(background));
-    const auto fill=[&](D2D1_RECT_F area, UINT32 color, float radius=0) {
-      ComPtr<ID2D1SolidColorBrush> brush;
-      Check(target->CreateSolidColorBrush(D2D1::ColorF(color),&brush),"Create big picture brush");
-      if(radius>0)target->FillRoundedRectangle(D2D1::RoundedRect(area,radius,radius),brush.Get());
-      else target->FillRectangle(area,brush.Get());
-    };
-    const auto outline=[&](D2D1_RECT_F area, UINT32 color, float weight) {
-      ComPtr<ID2D1SolidColorBrush> brush;
-      Check(target->CreateSolidColorBrush(D2D1::ColorF(color),&brush),"Create big picture focus brush");
-      target->DrawRoundedRectangle(D2D1::RoundedRect(area,6*scale,6*scale),brush.Get(),weight*scale);
-    };
-    const auto label=[&](std::wstring_view value, D2D1_RECT_F area, float size, UINT32 color,
-                         DWRITE_TEXT_ALIGNMENT align=DWRITE_TEXT_ALIGNMENT_LEADING, bool wrap=false) {
-      Text(target,value,area,std::round(size*scale),color,align,wrap);
-    };
-    const auto desktop=view.DesktopButton();
-    fill(desktop,panel,7*scale);
-    label(T(L"桌面模式"),{desktop.left,desktop.top+7*scale,desktop.right,desktop.bottom},15,text,DWRITE_TEXT_ALIGNMENT_CENTER);
-    label(LauncherCaption(),{margin,19*scale,desktop.left-12*scale,59*scale},28,text);
-
-    if(view.count) {
-      label(std::to_wstring(view.Page()+1)+L" / "+std::to_wstring(view.PageCount()),
-          {margin,62*scale,view.width-margin,86*scale},14,secondary,DWRITE_TEXT_ALIGNMENT_TRAILING);
-    }
-    for(size_t position=view.First();position<view.Last();++position) {
-      const size_t index=library.visible[position];
-      const bool selected=position==view.selected;
-      const auto& game=LauncherCatalogue()[index];
-      const bool available=CanPlay(rows[index].inspection) || (game.id=="sdoj" && sdoj_external);
-      const auto bitmap=Image(target,index,!available);
-      const auto& artwork=cave::launcher::kCoverArtwork[index];
-      const auto source=ArtworkSource(bitmap,artwork);
-      const auto aspect=(source.right-source.left)/(source.bottom-source.top);
-      const auto cover=view.Cover(position,aspect);
-      if(cover.bottom<=cover.top)continue;
-      const auto padding=view.CoverPadding();
-      const D2D1_RECT_F frame{cover.left-padding,cover.top-padding,cover.right+padding,cover.bottom+padding};
-      fill(frame,panel,6*scale);
-      target->DrawBitmap(bitmap,cover,available?1.f:.57f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,source);
-      if(selected)outline(frame,accent,3);
-    }
-
-    const float footer=view.height-119*scale;
-    fill({0,footer,view.width,view.height},panel);
-    bool play=false,setup=false;
-    if(view.count) {
-      const auto index=library.visible[view.selected];
-      const auto& inspection=rows[index].inspection;
-      const auto& game=LauncherCatalogue()[index];
-      const bool sdoj=game.id=="sdoj",external=sdoj&&sdoj_external;
-      play=external||CanPlay(inspection);
-      setup=ArcadeNeedsSetup(inspection);
-      auto title=Wide(game.DisplayName());
-      if(sdoj && external)title+=L"   ·   SDOJ-Recomp (eandis)";
-      if(const auto* arcade=FindArcadeRecomp(game.id)){title+=L"   ·   ";title+=arcade->project_name;}
-      label(title,{margin,footer+8*scale,view.width-margin,footer+48*scale},24,text);
-      const auto caption=message.empty() ? (external?L"SDOJ-Recomp":std::wstring(Status(inspection))) : std::wstring(message);
-      label(caption,{margin,footer+46*scale,view.width-margin,footer+78*scale},15,secondary);
-    } else {
-      label(T(L"没有可显示的游戏"),{margin,footer+11*scale,view.width-margin,footer+54*scale},22,text);
-    }
-    const float control_top=footer+86*scale;
-    const float control_width=(view.width-2*margin)/3;
-    auto controls=[&](size_t item,const wchar_t* value) {
-      const auto left=margin+item*control_width;
-      label(value,{left,control_top,left+control_width,view.height},15,secondary,DWRITE_TEXT_ALIGNMENT_CENTER);
-    };
-    controls(0,T(L"方向键　选择"));
-    if(play && !busy)
-      controls(1,T(L"A / Enter　启动"));
-    else if(setup && !busy)
-      controls(1,T(L"A / Enter　安装"));
-    controls(2,T(L"B / Esc　返回"));
-
-    if(!menu)return;
-    ComPtr<ID2D1SolidColorBrush> veil;
-    Check(target->CreateSolidColorBrush(D2D1::ColorF(background,0.86f),&veil),"Create big picture menu backdrop");
-    target->FillRectangle({0,0,view.width,view.height},veil.Get());
-    const std::array actions{T(L"桌面模式"),T(L"退出启动器")};
-    for(size_t item=0;item<actions.size();++item) {
-      const auto bounds=view.MenuItem(item);
-      fill(bounds,panel,7*scale);
-      if(item==menu_selection)outline(bounds,accent,2);
-      label(actions[item],{bounds.left,bounds.top+9*scale,bounds.right,bounds.bottom},18,text,DWRITE_TEXT_ALIGNMENT_CENTER);
-    }
-  }
-  void Draw(ID2D1RenderTarget* target,const Layout& layout,const std::vector<Row>& rows,size_t selected,int hover,bool busy,
-            std::wstring_view message,std::string_view running_game={},bool preview=false,int focus=0,
-            std::wstring_view override_hint={},const cave::launcher::GameLibrary* library=nullptr,bool update_ready=false,
-            const CardDrag* drag=nullptr,int button_hover=-1,bool sdoj_external=false,ExternalHit external_hover={}) {
-    const bool running=!running_game.empty();
-    const auto margin=layout.margin();target->Clear(D2D1::ColorF(0xf3f4f0));
-    const auto brand=Logo(target);const auto brand_size=brand->GetSize();
-    const auto brand_box=layout.brand();
-    const auto brand_scale=std::min((brand_box.right-brand_box.left)/brand_size.width,(brand_box.bottom-brand_box.top)/brand_size.height);
-    target->DrawBitmap(brand,{brand_box.left,brand_box.top,brand_box.left+brand_size.width*brand_scale,brand_box.top+brand_size.height*brand_scale},
-        1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-    const std::array language_codes{L"CN",L"EN",L"JP"};
-    const std::array language_choices{Language::Chinese,Language::English,Language::Japanese};
-    for(size_t index=0;index<language_choices.size();++index) {
-      const auto rectangle=layout.language_choice(index);
-      const bool active=language==language_choices[index];
-      const bool focused=focus==10+int(index);
-      Text(target,language_codes[index],{rectangle.left,rectangle.top+4,rectangle.right,rectangle.bottom},12,
-          active?0x2f5b42:(busy||running?0xadb5ad:0x7d8881),DWRITE_TEXT_ALIGNMENT_CENTER);
-      if(active||focused) {
-        ComPtr<ID2D1SolidColorBrush> brush;
-        Check(target->CreateSolidColorBrush(D2D1::ColorF(active?0x2f5b42:0x7d8881),&brush),"Create language accent");
-        target->DrawLine({rectangle.left+11,rectangle.bottom-3},{rectangle.right-11,rectangle.bottom-3},brush.Get(),active?2.f:1.f);
-      }
-      if(index+1<language_choices.size())
-        Text(target,L"/",{rectangle.right,rectangle.top+4,rectangle.right+10,rectangle.bottom},12,0xb7bfb5,DWRITE_TEXT_ALIGNMENT_CENTER);
-    }
-    if(library) {
-      const auto eye=layout.hidden_games();
-      const D2D1_POINT_2F center{(eye.left+eye.right)/2,(eye.top+eye.bottom)/2};
-      ComPtr<ID2D1SolidColorBrush> brush;
-      Check(target->CreateSolidColorBrush(D2D1::ColorF(library->show_hidden?0x2f5b42:0x7d8881),&brush),"Create visibility icon");
-      target->DrawEllipse(D2D1::Ellipse(center,8.f,5.f),brush.Get(),1.35f);
-      target->FillEllipse(D2D1::Ellipse(center,2.2f,2.2f),brush.Get());
-      if(!library->show_hidden)
-        target->DrawLine({center.x-8,center.y+7},{center.x+8,center.y-7},brush.Get(),1.35f);
-    }
-    if(update_ready) {
-      const auto badge=layout.update_badge();
-      const D2D1_POINT_2F center{(badge.left+badge.right)/2,(badge.top+badge.bottom)/2};
-      ComPtr<ID2D1SolidColorBrush> brush;
-      Check(target->CreateSolidColorBrush(D2D1::ColorF(0xb93836),&brush),"Create update indicator");
-      target->FillEllipse(D2D1::Ellipse(center,4.5f,4.5f),brush.Get());
-    }
-    {
-      const auto r=layout.nickname();
-      ComPtr<ID2D1SolidColorBrush> fill,border;
-      Check(target->CreateSolidColorBrush(D2D1::ColorF(busy||running?0xf3f4f0:0xffffff),&fill),"Create nickname fill");
-      Check(target->CreateSolidColorBrush(D2D1::ColorF(focus==2?0x37644c:0xd9dfd6),&border),"Create nickname border");
-      target->FillRectangle(r,fill.Get());
-      target->DrawRectangle({r.left+.5f,r.top+.5f,r.right-.5f,r.bottom-.5f},border.Get());
-      if(preview)Text(target,L"Player",{r.left+6,r.top+6,r.right-6,r.bottom},13,0x23312d);
-    }
-    if(preview) {
-      Button(target,layout.fullscreen(),L"1280 × 720     ▾");
-      Button(target,layout.save(),T(L"保存"),false,true);
-    }
-    Text(target,T(L"排行榜昵称"),layout.nickname_label(),10,0x627368);
-    target->PushAxisAlignedClip({0,layout.header()-2,layout.width,layout.footer()},D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-    for (size_t position=0;position<layout.game_count;++position) {
-      const auto index=library?library->visible[position]:position;
-      const auto rectangle=layout.card(position);if(rectangle.bottom<layout.header() || rectangle.top>layout.footer())continue;
-      if(drag && drag->game==index) {
-        ComPtr<ID2D1SolidColorBrush> fill,border;
-        Check(target->CreateSolidColorBrush(D2D1::ColorF(0xe7ece5),&fill),"Create drag placeholder");
-        Check(target->CreateSolidColorBrush(D2D1::ColorF(0xb4c3b5),&border),"Create drag placeholder border");
-        const auto round=D2D1::RoundedRect(rectangle,13,13);
-        target->FillRoundedRectangle(round,fill.Get());target->DrawRoundedRectangle(round,border.Get());
-        continue;
-      }
-      Card(target,rows,index,rectangle,selected,hover,library&&library->Hidden(index),sdoj_external,external_hover);
-    }
-    if(drag) {
-      ComPtr<ID2D1SolidColorBrush> shadow,accent;
-      Check(target->CreateSolidColorBrush(D2D1::ColorF(0x23312d,.12f),&shadow),"Create drag shadow");
-      Check(target->CreateSolidColorBrush(D2D1::ColorF(0x37644c),&accent),"Create drop marker");
-      if(drag->insertion)target->FillRoundedRectangle(D2D1::RoundedRect(*drag->insertion,2,2),accent.Get());
-      // Paint the moving card last, in the same logical coordinates as the
-      // pointer. Keep its grab point fixed instead of snapping it to a slot.
-      const auto r=drag->rectangle;
-      target->FillRoundedRectangle(D2D1::RoundedRect({r.left-3,r.top+3,r.right+3,r.bottom+9},16,16),shadow.Get());
-      auto layer=D2D1::LayerParameters();layer.opacity=.94f;
-      target->PushLayer(layer,nullptr);
-      Card(target,rows,drag->game,r,drag->game,-1,library&&library->Hidden(drag->game),sdoj_external);
-      target->PopLayer();
-    }
-    target->PopAxisAlignedClip();
-    const bool has_games=layout.game_count!=0;
-    const auto& inspection=rows[selected].inspection;
-    const bool external=has_games && LauncherCatalogue()[selected].id=="sdoj" && sdoj_external;
-    const bool setup=has_games && ArcadeNeedsSetup(inspection);
-    const auto project=has_games && !busy && !running?
-        RecompProject(LauncherCatalogue()[selected],sdoj_external):std::wstring_view{};
-    const bool show_project=!project.empty();
-    const auto project_link=layout.project_link(project);
-    const bool stacked=show_project && project_link.left==margin;
-    const float offset=stacked?13.f:0.f;
-    Text(target,has_games?Wide(LauncherCatalogue()[selected].DisplayName()):T(L"没有显示的游戏"),
-        {margin,layout.height-105-offset,layout.play().left-18,layout.height-76-offset},18,0x23312d);
-    const auto status=running?T(L"请先退出正在运行的游戏"):busy?T(L"正在读取／校验所选游戏…"):
-        external?L"SDOJ-Recomp (eandis)":has_games?Status(inspection):L"";
-    const auto status_right=show_project && !stacked?project_link.left-8:layout.play().left-18;
-    Text(target,status,{margin,layout.height-80-offset,status_right,layout.height-64-offset},
-        11,CanPlay(inspection)?0x356c4b:0x90754f);
-    if(show_project && project_link.right>project_link.left)
-      Text(target,project,project_link,11,external_hover.control==ExternalControl::ProjectLink?0x254b35:0x37644c,
-          DWRITE_TEXT_ALIGNMENT_LEADING,false,true);
-    Button(target,layout.play(),running?T(L"游戏运行中"):setup?T(FindArcadeRecomp(inspection.game)->setup_title):T(L"启动游戏"),true,
-        busy||running||!has_games||(!external&&!setup&&!CanPlay(inspection)),button_hover==8);
-    Button(target,layout.data(),T(L"游戏数据…"),false,
-        busy||running||!has_games||LauncherCatalogue()[selected].coming_soon,button_hover==6);
-    Button(target,layout.file_upload(),T(L"上传文件"),false,busy||running||!has_games,button_hover==7);
-    Button(target,layout.controls(),T(L"输入设置"),false,
-        busy||running||!has_games||FindArcadeRecomp(LauncherCatalogue()[selected].id),button_hover==13);
-    Button(target,layout.config(),T(L"配置文件"),false,false,button_hover==4);
-    Button(target,layout.logs(),T(L"上传日志"),false,busy||running,button_hover==5);
-    Button(target,layout.big_picture_button(),T(L"大屏模式"),false,busy||running,button_hover==9);
-    if ((focus>=4 && focus<10) || focus==13 || focus==14 || (focus==15 && update_ready) ||
-        (focus==kProjectLinkFocus && show_project)) {
-      const auto rectangle=focus==kProjectLinkFocus?project_link:layout.focus_button(focus);
-      ComPtr<ID2D1SolidColorBrush> brush;Check(target->CreateSolidColorBrush(D2D1::ColorF(0x37644c),&brush),"Create focus indicator");
-      target->DrawRoundedRectangle(D2D1::RoundedRect({rectangle.left-3,rectangle.top-3,rectangle.right+3,rectangle.bottom+3},10,10),brush.Get(),2);
-    }
-    const auto music_warning=cave::launcher::ArrangeWarning(rows[selected].arrange,language);
-    Text(target,!busy && !music_warning.empty()?music_warning:busy||running||override_hint.empty()?message:override_hint,
-        {margin,layout.height-62,layout.play().left-18,layout.height-46},11,0x7d8881);
-    if (preview) Text(target,T(L"视觉预览 · 安装状态为示例"),{margin+200,layout.height-12,layout.width-margin,layout.height},10,0x939d94,DWRITE_TEXT_ALIGNMENT_TRAILING);
-  }
-  ComPtr<ID2D1Factory> factory;
-  ComPtr<IWICImagingFactory> wic;
- private:
-  ComPtr<IDWriteFactory> write;
-  std::map<float,ComPtr<IDWriteTextFormat>> formats;
-  std::array<ComPtr<ID2D1Bitmap>,cave::launcher::kCoverArtwork.size()> covers,grey_covers;
-  ComPtr<ID2D1Bitmap> logo;
-  ID2D1RenderTarget* last_target{};
-};
 struct Work {
   std::atomic<bool> alive{true};
   std::atomic<bool> cancelled{false};
@@ -1034,7 +457,7 @@ class RunningGame {
     const auto destroy=[](HWND w){DestroyWindow(w);};
     const std::unique_ptr<std::remove_pointer_t<HWND>,decltype(destroy)> window(hwnd,destroy);
     if(!bindings.buttons.empty() || !bindings.controller_bindings.empty()) {
-      try {menu_controller=std::make_unique<cave::launcher::MenuController>(root);}
+      try {menu_controller=std::make_unique<cave::launcher::MenuController>();}
       catch(const std::exception& e){Log(root,e.what());}
     }
     StartExitMonitor(std::move(bindings));
@@ -1221,35 +644,7 @@ class App : public RunningGame {
     const auto& game=LauncherCatalogue()[index];
     if(busy || child || game.coming_soon)return;
     const auto& row=rows[index];
-    std::wstring body=Wide(game.DisplayName())+L"\n"+Status(row.inspection)+L"\n"+row.inspection.data_dir.native();
-    if(const auto* arcade=FindArcadeRecomp(game.id))body+=L"\n"+std::wstring(T(arcade->edition))+L"\n"+std::wstring(arcade->project_name)+L" · CapsLock4284";
-    if(!CanPlay(row.inspection))body+=L"\n"+Wide(Details(row.inspection));
-    if(!row.inspection.missing_runtime.empty()) {
-      body+=L"\n\n"+std::wstring(T(L"无法读取以下运行组件："));
-      for(const auto& issue:InspectRuntime(game,options.root)) {
-        const auto* kind=issue.kind=="missing"?T(L"文件不存在"):issue.kind=="not_file"?T(L"路径是文件夹"):T(L"文件无法访问");
-        body+=L"\n"+DataChild(options.root,issue.path).native()+L"\n  "+kind+L" (Windows "+std::to_wstring(issue.error)+L")";
-      }
-      body+=L"\n\n"+std::wstring(T(L"请重新解压程序包并替换同名文件，然后按 F5。若文件存在但无法访问，请检查文件权限或占用。仍有问题可点击上传日志。"));
-    }
-    if(!game.content.empty()) {
-      const auto configured=Ini::Load(ConfigPath(options.root)).ContentDirectory(game,row.inspection.data_dir);
-      const auto source=configured.empty()?fs::path{}:Resolve(options.root,configured);
-      body+=L"\n\n"+std::wstring(T(L"DLC 查找目录："))+(source.empty()?T(L"已禁用"):source.native());
-      for(const auto& item:InspectContent(game,source,CheckLevel::Quick)) {
-        const auto* status=item.state==DataState::Verified?T(L"已就绪"):
-          item.state==DataState::Unverified?T(L"数据已找到 · 启动时校验"):
-          item.state==DataState::Missing?T(L"未安装"):
-          item.state==DataState::Nested?T(L"解压目录层级不正确"):
-          item.state==DataState::Incomplete?T(L"资源不完整或不匹配"):T(L"数据路径不可用");
-        body+=L"\n\n"+Wide(item.name)+L" — "+status;
-        if(!item.container.empty())body+=L"\n"+item.container.native();
-        else if(!item.directory.empty())body+=L"\n"+item.directory.native();
-        if(!item.problems.empty())body+=L"\n"+Wide(item.problems.front());
-      }
-    }
-    const auto music_warning=cave::launcher::ArrangeWarning(row.arrange,language);
-    if(!music_warning.empty())body+=L"\n\n"+music_warning;
+    const auto body=GameDataDetails(options.root,game,row,language);
     MessageBoxW(hwnd,body.c_str(),T(L"游戏数据详情"),MB_OK|MB_ICONINFORMATION);
   }
   void PersistSelection() noexcept {
@@ -1436,7 +831,7 @@ class App : public RunningGame {
   }
   void LaunchSelected() {
     if(close_requested)return;
-    if(busy||child||library.visible.empty())return;
+    if(busy||child||library.visible.empty()||rows[selected].inspection.state=="not_built")return;
     if(const auto* arcade=SelectedArcade()) {
       const auto ini=Ini::Load(ConfigPath(options.root));
       const auto data=options.data.empty()?ini.DataDirectory(arcade->game):options.data;
@@ -1590,7 +985,7 @@ class App : public RunningGame {
       return;
     }
     try {
-      menu_controller=std::make_unique<cave::launcher::MenuController>(options.root);
+      menu_controller=std::make_unique<cave::launcher::MenuController>();
       menu_controller->SetMappings(ControllerMappings(Ini::Parse(preferences_text)));
     } catch(const std::exception& error) {
       Log(options.root,"launcher-controller: "+std::string(error.what()));
@@ -1614,22 +1009,12 @@ class App : public RunningGame {
   }
   void BigPictureKeyboard(WPARAM key, bool repeated) {
     if(key && std::ranges::find(exit_keys_awaiting_release,key)!=exit_keys_awaiting_release.end())return;
-    constexpr std::pair<size_t,MenuKey> actions[]={
-      {0,MenuKey::Up},{1,MenuKey::Down},{2,MenuKey::Left},{3,MenuKey::Right},
-      {4,MenuKey::Confirm},{5,MenuKey::Back},{8,MenuKey::Confirm},{9,MenuKey::Back}};
-    for(const auto& [slot,action]:actions) {
-      const auto& keys=menu_keys[slot].keys;
-      if(std::ranges::find(keys,key)==keys.end())continue;
+    const auto action=BigPictureKey(menu_keys,unsigned(key));
+    if(action!=MenuKey::None) {
       if(!repeated || (action!=MenuKey::Confirm && action!=MenuKey::Back))BigPictureAction(action);
       return;
     }
     switch(key) {
-      case VK_NUMPAD8:BigPictureAction(MenuKey::Up);break;
-      case VK_NUMPAD2:BigPictureAction(MenuKey::Down);break;
-      case VK_NUMPAD4:BigPictureAction(MenuKey::Left);break;
-      case VK_NUMPAD6:BigPictureAction(MenuKey::Right);break;
-      case VK_SPACE:if(!repeated)BigPictureAction(MenuKey::Confirm);break;
-      case VK_ESCAPE:if(!repeated)BigPictureAction(MenuKey::Back);break;
       case VK_HOME:ChooseBigPictureGame(0);break;
       case VK_END:if(!library.visible.empty())ChooseBigPictureGame(library.visible.size()-1);break;
       case VK_F5:ManualRefresh();break;
@@ -1886,7 +1271,7 @@ class App : public RunningGame {
     for(size_t position=0;position<library.visible.size();++position) {
       const auto& game=LauncherCatalogue()[library.visible[position]];
       const auto project=RecompProject(game,sdoj_external);
-      const bool toggle=game.id=="sdoj";
+      const bool toggle=game.id=="sdoj" && rows[library.visible[position]].inspection.state!="not_built";
       if(project.empty() && !toggle)continue;
       const auto card=layout.card(position);
       if(!project.empty() && Inside(LayoutProjectIcon(card),x,y))return {ExternalControl::ProjectIcon,project};
@@ -1919,7 +1304,7 @@ class App : public RunningGame {
       const auto rectangle=layout.card(size_t(target-library.visible.begin()));
       const bool after=target>source;
       const auto edge=after?rectangle.right+6:rectangle.left-6;
-      preview.insertion=D2D1_RECT_F{edge-2,rectangle.top+8,edge+2,rectangle.bottom-8};
+      preview.insertion=ViewRect{edge-2,rectangle.top+8,edge+2,rectangle.bottom-8};
     }
     return preview;
   }
@@ -2050,24 +1435,30 @@ class App : public RunningGame {
     PAINTSTRUCT paint{};BeginPaint(hwnd,&paint);
     try {
       RECT rectangle{};GetClientRect(hwnd,&rectangle);
-      // The launcher redraws only on UI events. A DC target avoids a persistent
-      // GPU swap chain and also behaves correctly under capture/remote desktops.
-      if (!surface) {
-        const auto properties=D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE));
-        Check(renderer.factory->CreateDCRenderTarget(&properties,&surface),"Create launcher surface");
-      }
-      Check(surface->BindDC(paint.hdc,&rectangle),"Bind launcher paint surface");
-      const float dpi=float(GetDpiForWindow(hwnd));surface->SetDpi(dpi,dpi);
+      if(rectangle.right<=0 || rectangle.bottom<=0){EndPaint(hwnd,&paint);return;}
+      const float dpi=float(GetDpiForWindow(hwnd));
+      const QSize pixels(rectangle.right,rectangle.bottom);
+      if(surface.size()!=pixels)surface=QImage(pixels,QImage::Format_RGB32);
+      surface.setDevicePixelRatio(dpi/96);
       const auto drag=DragPreview();
-      surface->BeginDraw();
-      if(BigPicture())renderer.DrawBigPicture(surface.Get(),BigView(),rows,library,message,busy,menu_open,menu_selection,sdoj_external);
-      else renderer.Draw(surface.Get(),layout,rows,selected,hover,busy,message,active_game,false,focus,
+      QPainter canvas(&surface);
+      if(BigPicture())renderer.DrawBigPicture(canvas,BigView(),rows,library,message,busy,menu_open,menu_selection,sdoj_external);
+      else renderer.Draw(canvas,layout,rows,selected,hover,busy,message,active_game,false,focus,
           override_hint,&library,UpdateVisible(),drag?&*drag:nullptr,button_hover,sdoj_external,external_hover);
-      const auto status=surface->EndDraw();if(status==D2DERR_RECREATE_TARGET)surface.Reset();else Check(status,"Draw launcher");
+      canvas.end();
+      BITMAPINFO image{};
+      image.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+      image.bmiHeader.biWidth=pixels.width();
+      image.bmiHeader.biHeight=-pixels.height();
+      image.bmiHeader.biPlanes=1;
+      image.bmiHeader.biBitCount=32;
+      image.bmiHeader.biCompression=BI_RGB;
+      if(!SetDIBitsToDevice(paint.hdc,0,0,pixels.width(),pixels.height(),0,0,0,pixels.height(),
+                            surface.constBits(),&image,DIB_RGB_COLORS))
+        throw std::runtime_error("Cannot present launcher window");
       if (!paint_recorded) {
         Log(options.root,"first-paint width="+std::to_string(rectangle.right)+" height="+std::to_string(rectangle.bottom)+
-            " dpi="+std::to_string(dpi)+" result="+std::to_string(status));
+            " dpi="+std::to_string(dpi)+" result=0");
         paint_recorded=true;
       }
     }catch(const std::exception& error){EndPaint(hwnd,&paint);throw;}
@@ -2356,10 +1747,10 @@ class App : public RunningGame {
   bool preferences_available{},preferences_dirty{},loading_preferences{};
   std::string preferences_text;
   std::wstring override_hint;
-  Renderer renderer;
+  LibraryRenderer renderer{language};
   Layout layout;
   cave::launcher::GameLibrary library;
-  struct CardPress { size_t game; POINT origin,current; D2D1_POINT_2F grab; bool dragged{}; };
+  struct CardPress { size_t game; POINT origin,current; struct {float x,y;} grab; bool dragged{}; };
   std::optional<CardPress> card_press;
   bool ignore_card_release{};
   bool sdoj_external{};
@@ -2376,7 +1767,7 @@ class App : public RunningGame {
   bool paint_recorded{};
   bool close_requested{};
   std::wstring message=T(L"正在检测游戏数据…");
-  ComPtr<ID2D1DCRenderTarget> surface;
+  QImage surface;
   std::shared_ptr<Work> work;
   std::thread worker;
   update::State update_state;
@@ -2400,9 +1791,9 @@ void Preview(const Options& options) {
   const auto big_picture_mode=cave::launcher::ReadBigPictureMode(ini);
   const bool portrait=options.big_picture && big_picture_mode==cave::launcher::BigPictureMode::Vertical;
   const UINT width=portrait?720:1080, height=portrait?1280:900;
-  Renderer renderer;
-  ComPtr<IWICBitmap> bitmap;Check(renderer.wic->CreateBitmap(width,height,GUID_WICPixelFormat32bppPBGRA,WICBitmapCacheOnLoad,&bitmap),"Create preview bitmap");
-  ComPtr<ID2D1RenderTarget> target;Check(renderer.factory->CreateWicBitmapRenderTarget(bitmap.Get(),D2D1::RenderTargetProperties(),&target),"Create preview surface");
+  LibraryRenderer renderer{language};
+  QImage bitmap(width,height,QImage::Format_RGB32);
+  QPainter canvas(&bitmap);
   size_t selected=1;
   if(!options.selection.empty())for(size_t index=0;index<LauncherCatalogue().size();++index)
     if(LauncherCatalogue()[index].id==options.selection)selected=index;
@@ -2416,20 +1807,14 @@ void Preview(const Options& options) {
   const cave::launcher::GameLibrary library(Ini::Parse(""));
   const auto position=std::size_t(std::ranges::find(library.visible,selected)-library.visible.begin());
   layout.scroll=std::clamp(layout.card(position).bottom-layout.footer(),0.f,layout.max_scroll());
-  target->BeginDraw();
-  if(options.big_picture)renderer.DrawBigPicture(target.Get(),{float(width),float(height),library.visible.size(),position,big_picture_mode},
+  if(options.big_picture)renderer.DrawBigPicture(canvas,{float(width),float(height),library.visible.size(),position,big_picture_mode},
       rows,library,{},false,false,0,sdoj_external);
-  else renderer.Draw(target.Get(),layout,rows,selected,-1,false,caption,{},true,0,{},&library,
+  else renderer.Draw(canvas,layout,rows,selected,-1,false,caption,{},true,0,{},&library,
       false,nullptr,-1,sdoj_external);
-  Check(target->EndDraw(),"Render preview");
-  ComPtr<IWICStream> stream;Check(renderer.wic->CreateStream(&stream),"Create preview stream");
+  canvas.end();
   if(!options.preview.parent_path().empty())fs::create_directories(options.preview.parent_path());
-  Check(stream->InitializeFromFilename(options.preview.c_str(),GENERIC_WRITE),"Open preview file");
-  ComPtr<IWICBitmapEncoder> encoder;Check(renderer.wic->CreateEncoder(GUID_ContainerFormatPng,nullptr,&encoder),"Create preview encoder");
-  Check(encoder->Initialize(stream.Get(),WICBitmapEncoderNoCache),"Initialize preview encoder");
-  ComPtr<IWICBitmapFrameEncode> frame;Check(encoder->CreateNewFrame(&frame,nullptr),"Create preview frame");Check(frame->Initialize(nullptr),"Initialize preview frame");
-  Check(frame->SetSize(width,height),"Set preview size");WICPixelFormatGUID format=GUID_WICPixelFormat32bppBGRA;Check(frame->SetPixelFormat(&format),"Set preview format");
-  Check(frame->WriteSource(bitmap.Get(),nullptr),"Write preview");Check(frame->Commit(),"Commit preview frame");Check(encoder->Commit(),"Commit preview");
+  if(!bitmap.save(QString::fromStdWString(options.preview.wstring()),"PNG"))
+    throw std::runtime_error("Cannot write launcher preview");
 }
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
@@ -2440,6 +1825,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     auto options=Arguments();
     render_preview=!options.preview.empty();
+    int argc=1;
+    char program[]="EVAC PC LABEL";
+    char* argv[]{program,nullptr};
+    std::unique_ptr<QApplication> qt;
+    if(render_preview || (options.game.empty() && options.update_action.empty()))
+      qt=std::make_unique<QApplication>(argc,argv);
     if(render_preview){Preview(options);return 0;}
     if(!options.update_action.empty()) {
       try {

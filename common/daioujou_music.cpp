@@ -161,16 +161,16 @@ std::span<const ArrangeBank> ArrangeBanks(){return kBanks;}
 ArrangeStatus InspectArrangeMusic(const fs::path& data,CheckLevel level,VerificationCache* cache) {
   ArrangeStatus result;
   try {
-    const auto directory=DataChild(data,"x-arrange");
+    const auto directory=XArrangePath(data);
     if(!fs::exists(directory))return result;
     CheckNoLink(directory);
     Require(fs::is_directory(directory),"X Arrange path must be a directory");
     bool present=false;
-    for(const auto& bank:kBanks)present|=fs::exists(directory/bank.name);
+    for(const auto& bank:kBanks)present|=fs::exists(XArrangePath(data,bank.name));
     if(!present)return result; // A pre-created folder with only README is optional.
     for(const auto& bank:kBanks) {
       result.file=std::string(bank.name);
-      const auto path=DataChild(directory,bank.name);
+      const auto path=XArrangePath(data,bank.name);
       if(!fs::exists(path)) {result.state=ArrangeState::Missing;return result;}
       CheckNoLink(path);
       if(!fs::is_regular_file(path) || fs::file_size(path)!=bank.bytes) {
@@ -188,9 +188,9 @@ ArrangeStatus InspectArrangeMusic(const fs::path& data,CheckLevel level,Verifica
 }
 void ReadArrangeWaves(const fs::path& data,
     const std::function<void(std::string_view,std::span<const uint8_t>)>& consume,VerificationCache* cache) {
-  const auto directory=DataChild(data,"x-arrange");
+  const auto directory=XArrangePath(data);
   CheckNoLink(directory);
-  const auto sound=DataChild(directory,kBanks[0].name),wave=DataChild(directory,kBanks[1].name);
+  const auto sound=XArrangePath(data,kBanks[0].name),wave=XArrangePath(data,kBanks[1].name);
   CheckNoLink(sound);CheckNoLink(wave);
   BankLock sound_lock(sound),wave_lock(wave);
   Require(FileDigest(sound_lock.Path(sound),cache)==kBanks[0].sha256 &&

@@ -89,6 +89,7 @@ struct Inspection {
   std::vector<std::string> candidate_roots;
   std::string variant, version, layout;
 };
+bool PackageIncludesGame(const fs::path& root, std::string_view game);
 struct RuntimeIssue { std::string path, kind; uint32_t error{}; };
 std::vector<RuntimeIssue> InspectRuntime(const Game& game, const fs::path& root);
 std::string RuntimeDiagnostic(const Game& game, const fs::path& root);

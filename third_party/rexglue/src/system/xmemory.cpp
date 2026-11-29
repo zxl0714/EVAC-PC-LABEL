@@ -128,7 +128,10 @@ Memory::~Memory() {
 }
 
 bool Memory::Initialize() {
+#if !REX_PLATFORM_LINUX || REX_PLATFORM_ANDROID
   file_name_ = fmt::format("xenia_memory_{}", chrono::Clock::QueryHostTickCount());
+#endif
+  // On Linux all guest views share one private descriptor, including on abnormal exit.
 
   // Create main page file-backed mapping. This is all reserved but
   // uncommitted (so it shouldn't expand page file).

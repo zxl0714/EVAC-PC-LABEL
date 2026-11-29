@@ -7,6 +7,12 @@
 #include <cstring>
 #include <vector>
 #include <commctrl.h>
+#include <QAbstractButton>
+#include <QApplication>
+#include <QComboBox>
+#include <QDialog>
+#include <QTableWidget>
+#include <QTimer>
 static std::vector<std::filesystem::path> opened_paths;
 static unsigned unexpected_dialogs{};
 static unsigned show_requests{},foreground_requests{};
@@ -134,7 +140,7 @@ struct Frame {
     }
   }
   ~Frame() {Settle();if(app.hwnd && IsWindow(app.hwnd))DestroyWindow(app.hwnd);}
-  void Click(D2D1_RECT_F rectangle) {
+  void Click(ViewRect rectangle) {
     const auto scale=float(GetDpiForWindow(app.hwnd))/96;
     const auto point=MAKELPARAM(int((rectangle.left+rectangle.right)/2*scale),int((rectangle.top+rectangle.bottom)/2*scale));
     App::Window(app.hwnd,WM_LBUTTONUP,0,point);
@@ -588,22 +594,22 @@ void ExternalLauncherControlsChecks() {
     const auto game=std::ranges::find_if(app.library.visible,[](size_t index){return Catalogue()[index].id=="sdoj";});
     Require(game!=app.library.visible.end(),"The SDOJ switch card is missing");
     const auto position=size_t(game-app.library.visible.begin());
-    const auto center=[&](D2D1_RECT_F bounds) {
+    const auto center=[&](ViewRect bounds) {
       const auto scale=float(GetDpiForWindow(app.hwnd))/96;
       return MAKELPARAM(int((bounds.left+bounds.right)/2*scale),int((bounds.top+bounds.bottom)/2*scale));
     };
-    const auto press=[&](D2D1_RECT_F bounds,ExternalHit hit) {
+    const auto press=[&](ViewRect bounds,ExternalHit hit) {
       const auto point=center(bounds);
       App::Window(app.hwnd,WM_LBUTTONDOWN,MK_LBUTTON,point);
       Require(!app.card_press && app.external_pressed==hit,"The external control was treated as a card drag");
       return point;
     };
-    const auto click=[&](D2D1_RECT_F bounds) {
+    const auto click=[&](ViewRect bounds) {
       const auto point=press(bounds,{ExternalControl::SdojToggle});
       App::Window(app.hwnd,WM_LBUTTONUP,0,point);
       Require(Catalogue()[app.selected].id=="futari","Toggling eandis changed the selected game");
     };
-    const auto click_link=[&](D2D1_RECT_F bounds,ExternalHit hit) {
+    const auto click_link=[&](ViewRect bounds,ExternalHit hit) {
       const auto opens=opened_paths.size();
       const auto selected=app.selected;
       const auto point=press(bounds,hit);
@@ -706,7 +712,7 @@ void DragCancelChecks() {
   app.layout.width=1080;app.layout.height=900;app.layout.scroll=0;
   const auto scale=float(GetDpiForWindow(app.hwnd))/96;
   const auto source=app.layout.card(0),destination=app.layout.card(1);
-  const auto at=[&](D2D1_RECT_F r){return MAKELPARAM(int((r.left+30)*scale),int((r.top+30)*scale));};
+  const auto at=[&](ViewRect r){return MAKELPARAM(int((r.left+30)*scale),int((r.top+30)*scale));};
   const auto saved=Ini::ReadText(ConfigPath(fixture.root));
   const auto selected=app.selected;
   for(const auto cancel:{WM_CANCELMODE,WM_CAPTURECHANGED,WM_KEYDOWN}) {
@@ -799,20 +805,13 @@ void FooterHoverChecks() {
   app.layout={1080,900,0};
   auto& inspection=app.rows[app.selected].inspection;
   inspection.state="ready";inspection.data_state=DataState::Verified;
-  ComPtr<IWICBitmap> bitmap;
-  Check(app.renderer.wic->CreateBitmap(1080,900,GUID_WICPixelFormat32bppPBGRA,WICBitmapCacheOnLoad,&bitmap),"Create hover bitmap");
-  ComPtr<ID2D1RenderTarget> target;
-  Check(app.renderer.factory->CreateWicBitmapRenderTarget(bitmap.Get(),D2D1::RenderTargetProperties(),&target),"Create hover target");
-  target->SetDpi(96,96);
+  QImage bitmap(1080,900,QImage::Format_RGB32);
   const auto pixel=[&](int slot,int hovered,bool busy) {
-    target->BeginDraw();
-    app.renderer.Draw(target.Get(),app.layout,app.rows,app.selected,-1,busy,L"",{},false,0,{},&app.library,false,nullptr,hovered);
-    Check(target->EndDraw(),"Render button hover");
+    QPainter canvas(&bitmap);
+    app.renderer.Draw(canvas,app.layout,app.rows,app.selected,-1,busy,L"",{},false,0,{},&app.library,false,nullptr,hovered);
+    canvas.end();
     const auto r=app.layout.focus_button(slot);
-    WICRect sample{INT(r.left)+9,INT(r.top)+6,1,1};
-    std::array<BYTE,4> bgra{};
-    Check(bitmap->CopyPixels(&sample,4,4,bgra.data()),"Read hover color");
-    return bgra;
+    return bitmap.pixel(int(r.left)+9,int(r.top)+6);
   };
   Require(pixel(4,-1,false)!=pixel(4,4,false),"Hovered secondary button did not change color");
   Require(pixel(8,-1,false)!=pixel(8,8,false),"Hovered launch button did not change color");
@@ -859,26 +858,16 @@ void Restart(const fs::path& root,std::wstring_view code,std::wstring_view nickn
   Require(waited==WAIT_OBJECT_0 && exit_code==0,"Independent process did not read back saved settings");
 }
 void ArtworkStateChecks() {
-  Renderer renderer;
-  ComPtr<IWICBitmap> bitmap;
-  Check(renderer.wic->CreateBitmap(64,64,GUID_WICPixelFormat32bppPBGRA,WICBitmapCacheOnLoad,&bitmap),"Create grey artwork fixture");
-  ComPtr<ID2D1RenderTarget> target;
-  Check(renderer.factory->CreateWicBitmapRenderTarget(bitmap.Get(),D2D1::RenderTargetProperties(),&target),"Create grey artwork surface");
-  const auto grey=renderer.Image(target.Get(),0,true);
-  Require(grey==renderer.Image(target.Get(),0,true),"Grey artwork is decoded once per target");
-  Require(grey!=renderer.Image(target.Get(),0,false),"Colour artwork remains available after data import");
+  LibraryRenderer renderer{language};
   for(size_t index=0;index<LauncherCatalogue().size();++index) {
-    const auto cover=renderer.Image(target.Get(),index,false);
-    const auto missing=renderer.Image(target.Get(),index,true);
-    Require(cover==renderer.Image(target.Get(),index,false) && missing==renderer.Image(target.Get(),index,true),
-            "Cover repaint must reuse decoded colour and grey images");
-    Require(cover!=missing,"Missing-data covers lost their independent colour image");
+    const auto& cover=renderer.Image(index,false);
+    const auto& missing=renderer.Image(index,true);
+    Require(cover.cacheKey()==renderer.Image(index,false).cacheKey() &&
+            missing.cacheKey()==renderer.Image(index,true).cacheKey(),"Decoded artwork must be reused");
+    Require(cover.cacheKey()!=missing.cacheKey(),"Missing-data cover lost its colour variant");
   }
-  target->BeginDraw();target->Clear(D2D1::ColorF(0xffffff));
-  target->DrawBitmap(grey,{0,0,64,64});
-  Check(target->EndDraw(),"Render actual grey artwork");
-  std::array<BYTE,64*64*4> pixels{};
-  Check(bitmap->CopyPixels(nullptr,64*4,UINT(pixels.size()),pixels.data()),"Read grey artwork output");
+  const auto image=renderer.Image(0,true).scaled(64,64).convertToFormat(QImage::Format_RGB32);
+  const std::span pixels(image.constBits(),size_t(image.sizeInBytes()));
   unsigned minimum=255,maximum=0;
   for(size_t index=0;index<pixels.size();index+=4) {
     Require(pixels[index]==pixels[index+1] && pixels[index+1]==pixels[index+2],"Missing-data artwork must be neutral grey");
@@ -1130,14 +1119,10 @@ void MainChecks() {
   Require(logo_data && logo_bytes==logo_source.size() && std::memcmp(logo_data,logo_source.data(),logo_bytes)==0,
           "Embedded logo differs from the authored asset");
   {
-    Renderer renderer;ComPtr<IWICStream> stream;Check(renderer.wic->CreateStream(&stream),"Create logo test stream");
-    Check(stream->InitializeFromMemory(logo_data,logo_bytes),"Open logo resource");
-    ComPtr<IWICBitmapDecoder> decoder;Check(renderer.wic->CreateDecoderFromStream(stream.Get(),nullptr,WICDecodeMetadataCacheOnLoad,&decoder),"Decode logo resource");
-    ComPtr<IWICBitmapFrameDecode> frame;Check(decoder->GetFrame(0,&frame),"Get logo test frame");
-    UINT width{},height{};Check(frame->GetSize(&width,&height),"Logo test dimensions");
-    ComPtr<IWICFormatConverter> converter;Check(renderer.wic->CreateFormatConverter(&converter),"Create logo test converter");
-    Check(converter->Initialize(frame.Get(),GUID_WICPixelFormat32bppBGRA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom),"Convert logo test frame");
-    std::vector<BYTE> pixels(size_t(width)*height*4);Check(converter->CopyPixels(nullptr,width*4,UINT(pixels.size()),pixels.data()),"Read logo alpha");
+    const auto image=QImage::fromData(logo_data,logo_bytes).convertToFormat(QImage::Format_ARGB32);
+    Require(!image.isNull(),"Decode the embedded logo");
+    const auto width=image.width(),height=image.height();
+    const std::span pixels(image.constBits(),size_t(image.sizeInBytes()));
     size_t transparent{},foreground{};for(size_t index=3;index<pixels.size();index+=4) {transparent+=pixels[index]==0;foreground+=pixels[index]>=240;}
     Require(pixels[3]==0 && transparent>size_t(width)*height/10 && foreground>size_t(width)*height/10,
             "Logo is not a transparent foreground cutout");
@@ -1315,72 +1300,41 @@ void MainChecks() {
 }
 }
 // Exercise the actual modal settings page, including its draft and Save path.
-std::wstring DialogBinding(HWND dialog,std::wstring_view action) {
-  const auto list=FindWindowExW(dialog,nullptr,WC_LISTVIEWW,nullptr);
-  for(int row=0;row<ListView_GetItemCount(list);++row) {
-    wchar_t value[128]{};
-    LVITEMW item{};
-    item.pszText=value;item.cchTextMax=static_cast<int>(std::size(value));
-    SendMessageW(list,LVM_GETITEMTEXTW,row,reinterpret_cast<LPARAM>(&item));
-    if(std::wstring_view(value)!=action)continue;
-    item.iSubItem=1;
-    SendMessageW(list,LVM_GETITEMTEXTW,row,reinterpret_cast<LPARAM>(&item));
-    return value;
-  }
-  return {};
-}
 void CheckResetAndSwapDialog(HWND owner,const fs::path& root) {
-  static thread_local HWND owner_window;
-  static thread_local std::wstring before,after,keyboard_before,keyboard_after,controller_after;
-  static thread_local std::wstring state_keyboard_after,state_controller_after;
-  owner_window=owner;
-  before.clear();after.clear();
-  const auto callback=[](HWND,UINT,UINT_PTR timer,DWORD) {
-    KillTimer(nullptr,timer);
-    auto dialog=GetWindow(owner_window,GW_ENABLEDPOPUP);
-    if(!dialog || dialog==owner_window) {
-      dialog=FindWindowW(L"EvacInputSettings",L"Input settings");
-      if(!dialog || GetWindow(dialog,GW_OWNER)!=owner_window) {
-        PostQuitMessage(1);
-        return;
-      }
+  std::wstring before,after,keyboard_before,keyboard_after,controller_after,state_keyboard_after,state_controller_after;
+  QTimer::singleShot(80,[&] {
+    auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+    if(!dialog){QApplication::exit(1);return;}
+    const auto binding=[&](const QString& action) {
+      const auto* table=dialog->findChild<QTableWidget*>();
+      if(table)for(int row=0;row<table->rowCount();++row)
+        if(table->item(row,0)->text()==action)return table->item(row,1)->text().toStdWString();
+      return std::wstring{};
+    };
+    const auto click=[&](const QString& text) {
+      for(auto* button:dialog->findChildren<QAbstractButton*>())
+        if(button->text()==text){button->click();return true;}
+      return false;
+    };
+    keyboard_before=binding("Exit game");
+    click("Reset to defaults");
+    keyboard_after=binding("Exit game");
+    state_keyboard_after=binding("PS2 save state menu");
+    click("Controller / stick");
+    controller_after=binding("Exit game");
+    state_controller_after=binding("PS2 save state menu");
+    for(auto* combo:dialog->findChildren<QComboBox*>()) {
+      if(!combo->isVisible())continue;
+      const int row=combo->findText(QStringLiteral("1P · "),Qt::MatchStartsWith);
+      if(row<0)continue;
+      before=combo->itemText(row).toStdWString();
+      click("Swap 1P / 2P");
+      after=combo->itemText(row).toStdWString();
+      break;
     }
-    keyboard_before=DialogBinding(dialog,L"Exit game");
-    const auto reset=FindWindowExW(dialog,nullptr,L"Button",L"Reset to defaults");
-    SendMessageW(reset,BM_CLICK,0,0);
-    keyboard_after=DialogBinding(dialog,L"Exit game");
-    state_keyboard_after=DialogBinding(dialog,L"PS2 save state menu");
-    const auto tab=FindWindowExW(dialog,nullptr,L"Button",L"Controller / stick");
-    SendMessageW(tab,BM_CLICK,0,0);
-    controller_after=DialogBinding(dialog,L"Exit game");
-    state_controller_after=DialogBinding(dialog,L"PS2 save state menu");
-    const auto switcher=FindWindowExW(dialog,nullptr,L"Button",L"Swap 1P / 2P");
-    HWND combo=nullptr;
-    for(HWND item=nullptr;(item=FindWindowExW(dialog,item,L"ComboBox",nullptr));) {
-      if(!IsWindowVisible(item))continue;
-      const auto n=SendMessageW(item,CB_GETCOUNT,0,0);
-      for(LRESULT i=0;i<n;++i) {
-        const auto length=SendMessageW(item,CB_GETLBTEXTLEN,i,0);
-        if(length<=0)continue;
-        std::wstring name(size_t(length)+1,L'\0');
-        SendMessageW(item,CB_GETLBTEXT,i,reinterpret_cast<LPARAM>(name.data()));
-        if(!name.starts_with(L"1P · "))continue;
-        before=name;
-        combo=item;
-        SendMessageW(switcher,BM_CLICK,0,0);
-        const auto updated=SendMessageW(combo,CB_GETLBTEXTLEN,i,0);
-        if(updated>0) {
-          after.resize(size_t(updated)+1);
-          SendMessageW(combo,CB_GETLBTEXT,i,reinterpret_cast<LPARAM>(after.data()));
-        }
-        break;
-      }
-      if(combo)break;
-    }
-    if(combo)SendMessageW(dialog,WM_COMMAND,IDOK,0);
-    if(IsWindow(dialog))SendMessageW(dialog,WM_COMMAND,IDCANCEL,0);
-  };
-  Require(SetTimer(nullptr,0,80,callback)!=0,"Arm controller dialog acceptance");
+    if(!after.empty())click("Save");
+    if(dialog->isVisible())dialog->reject();
+  });
   const bool saved=cave::launcher::controls::Show(owner,root,FindGame("futari"),Language::English);
   Require(saved && before.starts_with(L"1P · ") && after.starts_with(L"2P · ") &&
           before.substr(2)==after.substr(2),"Swap kept the selected device but did not update its player label");
@@ -1393,28 +1347,14 @@ void CheckResetAndSwapDialog(HWND owner,const fs::path& root) {
           "Saving reset bindings revived a custom or legacy exit shortcut");
 }
 
-void MenuControllerChecks(const fs::path& sdl) {
+void MenuControllerChecks() {
   Fixture fixture;
   Write(ConfigPath(fixture.root),"[collection]\ncheck_for_updates=false\n");
-  const auto target=fixture.root/L"runtime/ps2/SDL3.dll";
-  fs::create_directories(target.parent_path());
-  fs::copy_file(sdl,target);
   Frame frame(fixture.root,"futari");
   auto& app=frame.app;
   const auto tick=[&]{App::Window(app.hwnd,WM_TIMER,kMenuControllerTimer,0);};
-  const auto module=LoadLibraryExW(target.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-  const std::unique_ptr<std::remove_pointer_t<HMODULE>,decltype(&FreeLibrary)> library(module,FreeLibrary);
-  Require(module && app.menu_controller && !app.BigPicture(),"SDL3 menu input did not start in desktop mode");
-  const auto init=reinterpret_cast<decltype(&SDL_InitSubSystem)>(GetProcAddress(module,"SDL_InitSubSystem"));
-  const auto quit=reinterpret_cast<decltype(&SDL_QuitSubSystem)>(GetProcAddress(module,"SDL_QuitSubSystem"));
-  Require(init && quit && init(SDL_INIT_GAMEPAD),"Keep the virtual input subsystem alive for detach");
-  const auto attach=reinterpret_cast<decltype(&SDL_AttachVirtualJoystick)>(GetProcAddress(module,"SDL_AttachVirtualJoystick"));
-  const auto detach=reinterpret_cast<decltype(&SDL_DetachVirtualJoystick)>(GetProcAddress(module,"SDL_DetachVirtualJoystick"));
-  const auto open=reinterpret_cast<decltype(&SDL_OpenJoystick)>(GetProcAddress(module,"SDL_OpenJoystick"));
-  const auto close=reinterpret_cast<decltype(&SDL_CloseJoystick)>(GetProcAddress(module,"SDL_CloseJoystick"));
-  const auto hat=reinterpret_cast<decltype(&SDL_SetJoystickVirtualHat)>(GetProcAddress(module,"SDL_SetJoystickVirtualHat"));
-  const auto button=reinterpret_cast<decltype(&SDL_SetJoystickVirtualButton)>(GetProcAddress(module,"SDL_SetJoystickVirtualButton"));
-  Require(attach && detach && open && close && hat && button,"SDL3 virtual controller functions are missing");
+  Require(app.menu_controller && !app.BigPicture(),"SDL3 menu input did not start in desktop mode");
+  Require(SDL_InitSubSystem(SDL_INIT_GAMEPAD),"Keep the virtual input subsystem alive for detach");
   SDL_VirtualJoystickDesc descriptor{};
   descriptor.version=sizeof(descriptor);
   descriptor.type=SDL_JOYSTICK_TYPE_ARCADE_STICK;
@@ -1423,9 +1363,9 @@ void MenuControllerChecks(const fs::path& sdl) {
   descriptor.name="EVAC Test Arcade Stick";
   update_foreground=app.hwnd;
   const auto select=[&](const SDL_VirtualJoystickDesc& info) {
-    const auto id=attach(&info);
+    const auto id=SDL_AttachVirtualJoystick(&info);
     Require(id!=0,"Attach virtual controller");
-    auto* joystick=open(id);
+    auto* joystick=SDL_OpenJoystick(id);
     Require(joystick!=nullptr,"Open virtual controller");
     std::this_thread::sleep_for(std::chrono::milliseconds(375));
     tick();
@@ -1442,34 +1382,34 @@ void MenuControllerChecks(const fs::path& sdl) {
   app.layout.width=720;
   app.layout.height=520;
   const auto initial=app.VisiblePosition().value();
-  Require(hat(stick,0,SDL_HAT_DOWN),"Press arcade stick Down");
+  Require(SDL_SetJoystickVirtualHat(stick,0,SDL_HAT_DOWN),"Press arcade stick Down");
   tick();
   const auto second_row=initial+app.layout.columns();
   Require(app.VisiblePosition()==second_row && app.layout.scroll>0 && !app.work,
           "Desktop controller did not scroll to the next cover row using the library snapshot");
-  Require(button(gamepad,SDL_GAMEPAD_BUTTON_DPAD_RIGHT,true),"Press gamepad Right");
+  Require(SDL_SetJoystickVirtualButton(gamepad,SDL_GAMEPAD_BUTTON_DPAD_RIGHT,true),"Press gamepad Right");
   tick();
   Require(app.VisiblePosition()==second_row+1,"Desktop controller did not select the adjacent cover");
-  Require(hat(stick,0,SDL_HAT_CENTERED) && button(gamepad,SDL_GAMEPAD_BUTTON_DPAD_RIGHT,false),
+  Require(SDL_SetJoystickVirtualHat(stick,0,SDL_HAT_CENTERED) && SDL_SetJoystickVirtualButton(gamepad,SDL_GAMEPAD_BUTTON_DPAD_RIGHT,false),
           "Release desktop directions");
   tick();
-  Require(button(gamepad,SDL_GAMEPAD_BUTTON_SOUTH,true),"Press gamepad Confirm");
+  Require(SDL_SetJoystickVirtualButton(gamepad,SDL_GAMEPAD_BUTTON_SOUTH,true),"Press gamepad Confirm");
   tick();
   Require(!app.work && !app.child,"Desktop controller tried to launch a game with missing data");
-  Require(button(gamepad,SDL_GAMEPAD_BUTTON_SOUTH,false),"Release gamepad Confirm");
+  Require(SDL_SetJoystickVirtualButton(gamepad,SDL_GAMEPAD_BUTTON_SOUTH,false),"Release gamepad Confirm");
   tick();
 
   app.EnsureVisible();
   const auto grid_position=app.VisiblePosition();
   update_foreground=app.nickname_control;
-  Require(hat(stick,0,SDL_HAT_UP),"Hold arcade stick Up while launcher is inactive");
+  Require(SDL_SetJoystickVirtualHat(stick,0,SDL_HAT_UP),"Hold arcade stick Up while launcher is inactive");
   tick();
   update_foreground=app.hwnd;
   tick();
   Require(app.VisiblePosition()==grid_position,"Held direction moved the grid when launcher regained focus");
-  Require(hat(stick,0,SDL_HAT_CENTERED),"Release arcade stick Up");
+  Require(SDL_SetJoystickVirtualHat(stick,0,SDL_HAT_CENTERED),"Release arcade stick Up");
   tick();
-  Require(hat(stick,0,SDL_HAT_UP),"Press arcade stick Up in the grid");
+  Require(SDL_SetJoystickVirtualHat(stick,0,SDL_HAT_UP),"Press arcade stick Up in the grid");
   tick();
   Require(app.VisiblePosition()==grid_position.value()-app.layout.columns(),"The grid did not move by one row");
 
@@ -1480,106 +1420,106 @@ void MenuControllerChecks(const fs::path& sdl) {
   App::Window(app.hwnd,WM_TIMER,kChildTimer,0);
   tick();
   Require(!app.child && app.selected==game,"Returning from a game lost the selected title");
-  Require(hat(stick,0,SDL_HAT_CENTERED),"Release arcade stick after the game");
+  Require(SDL_SetJoystickVirtualHat(stick,0,SDL_HAT_CENTERED),"Release arcade stick after the game");
   tick();
 
   app.SetBigPicture(true);
   tick();
   const size_t selection=app.selected;
-  Require(hat(stick,0,SDL_HAT_RIGHT),"Set virtual stick direction");
+  Require(SDL_SetJoystickVirtualHat(stick,0,SDL_HAT_RIGHT),"Set virtual stick direction");
   tick();
   Require(app.selected!=selection,"SDL arcade stick did not move the Big Picture focus");
-  Require(button(gamepad,SDL_GAMEPAD_BUTTON_DPAD_LEFT,true),"Press the second device's D-pad");
+  Require(SDL_SetJoystickVirtualButton(gamepad,SDL_GAMEPAD_BUTTON_DPAD_LEFT,true),"Press the second device's D-pad");
   tick();
   Require(app.selected==selection,"Second controller did not move focus while the first was held");
-  Require(button(gamepad,SDL_GAMEPAD_BUTTON_DPAD_LEFT,false),"Release the second device's D-pad");
-  close(stick);
-  Require(detach(first),"Detach virtual arcade stick");
+  Require(SDL_SetJoystickVirtualButton(gamepad,SDL_GAMEPAD_BUTTON_DPAD_LEFT,false),"Release the second device's D-pad");
+  SDL_CloseJoystick(stick);
+  Require(SDL_DetachVirtualJoystick(first),"Detach virtual arcade stick");
 
   const auto [second,reconnected]=select(descriptor);
-  Require(button(reconnected,1,true),"Set virtual Back button");
+  Require(SDL_SetJoystickVirtualButton(reconnected,1,true),"Set virtual Back button");
   tick();
   Require(app.menu_open,"Reconnected SDL controller could not open the exit menu");
-  Require(button(reconnected,1,false),"Release virtual Back button");
+  Require(SDL_SetJoystickVirtualButton(reconnected,1,false),"Release virtual Back button");
   tick();
-  Require(button(reconnected,0,true),"Set virtual Confirm button");
+  Require(SDL_SetJoystickVirtualButton(reconnected,0,true),"Set virtual Confirm button");
   tick();
   Require(!app.BigPicture() && app.menu_controller && app.selected==selection,
           "SDL controller did not return to desktop with the current game selected");
 
-  const auto devices=cave::launcher::controls::InputDevices(fixture.root).List();
+  const auto devices=cave::launcher::controls::InputDevices().List();
   const auto arcade=std::ranges::find(devices,second,&cave::launcher::controls::InputDevices::Device::id);
   Require(arcade!=devices.end(),"Read virtual arcade stick GUID");
   Write(ConfigPath(fixture.root),"[controller]\n"+arcade->guid+"=start:b0,dpup:h0.1,\n"
       "[game.futari.controller]\n"+arcade->guid+"=start:b6,dpup:h0.1,\n");
   app.ReloadPreferences();
   app.SetBigPicture(true);
-  Require(button(reconnected,0,false),"Release arcade button before remapping");
+  Require(SDL_SetJoystickVirtualButton(reconnected,0,false),"Release arcade button before remapping");
   tick();
   App::Window(app.hwnd,WM_KEYDOWN,VK_ESCAPE,0);
   Require(app.menu_open,"Open Big Picture menu for the shared Start binding");
-  Require(button(reconnected,6,true),"Press per-game Start");
+  Require(SDL_SetJoystickVirtualButton(reconnected,6,true),"Press per-game Start");
   tick();
   Require(app.menu_open && app.BigPicture(),"Big Picture used the in-game override");
-  Require(button(reconnected,6,false),"Release per-game Start");
+  Require(SDL_SetJoystickVirtualButton(reconnected,6,false),"Release per-game Start");
   tick();
-  Require(button(reconnected,0,true),"Press shared Start");
+  Require(SDL_SetJoystickVirtualButton(reconnected,0,true),"Press shared Start");
   tick();
   Require(!app.BigPicture(),"Big Picture ignored the shared controller Start binding");
   auto shortcuts=ReadGameExitShortcuts(Ini::Load(ConfigPath(fixture.root)),fixture.root,"futari");
-  Require(button(reconnected,0,false),"Release arcade stick Confirm");
+  Require(SDL_SetJoystickVirtualButton(reconnected,0,false),"Release arcade stick Confirm");
   const auto poll=[&]{return app.menu_controller->PollGameExit(shortcuts);};
   Require(!poll(),"Idle controllers requested an exit");
-  Require(button(gamepad,SDL_GAMEPAD_BUTTON_START,true) && button(gamepad,SDL_GAMEPAD_BUTTON_DPAD_UP,true) &&
+  Require(SDL_SetJoystickVirtualButton(gamepad,SDL_GAMEPAD_BUTTON_START,true) && SDL_SetJoystickVirtualButton(gamepad,SDL_GAMEPAD_BUTTON_DPAD_UP,true) &&
           !poll(),"Unconfigured gamepad buttons closed the game");
-  Require(button(gamepad,SDL_GAMEPAD_BUTTON_START,false) && button(gamepad,SDL_GAMEPAD_BUTTON_DPAD_UP,false) &&
+  Require(SDL_SetJoystickVirtualButton(gamepad,SDL_GAMEPAD_BUTTON_START,false) && SDL_SetJoystickVirtualButton(gamepad,SDL_GAMEPAD_BUTTON_DPAD_UP,false) &&
           !poll(),"Releasing unbound buttons closed the game");
-  Require(hat(reconnected,0,SDL_HAT_UP) && !poll() && button(reconnected,6,true) && !poll(),
+  Require(SDL_SetJoystickVirtualHat(reconnected,0,SDL_HAT_UP) && !poll() && SDL_SetJoystickVirtualButton(reconnected,6,true) && !poll(),
           "Up and Start closed the game on an unconfigured arcade stick");
-  Require(button(reconnected,6,false) && hat(reconnected,0,SDL_HAT_CENTERED) && !poll(),"Release unbound stick inputs");
+  Require(SDL_SetJoystickVirtualButton(reconnected,6,false) && SDL_SetJoystickVirtualHat(reconnected,0,SDL_HAT_CENTERED) && !poll(),"Release unbound stick inputs");
   auto explicit_chord=Ini::ReadText(ConfigPath(fixture.root))+"\n[collection]\nbig_picture_exit_buttons=Start + Up\n";
   Write(ConfigPath(fixture.root),explicit_chord);
   shortcuts=ReadGameExitShortcuts(Ini::Load(ConfigPath(fixture.root)),fixture.root,"futari");
-  Require(hat(reconnected,0,SDL_HAT_UP) && button(gamepad,SDL_GAMEPAD_BUTTON_START,true),"Hold one half of the exit shortcut on each controller");
+  Require(SDL_SetJoystickVirtualHat(reconnected,0,SDL_HAT_UP) && SDL_SetJoystickVirtualButton(gamepad,SDL_GAMEPAD_BUTTON_START,true),"Hold one half of the exit shortcut on each controller");
   Require(!poll(),"Two controllers combined into one exit shortcut");
-  Require(button(gamepad,SDL_GAMEPAD_BUTTON_DPAD_UP,true),"Complete the exit shortcut on the gamepad");
+  Require(SDL_SetJoystickVirtualButton(gamepad,SDL_GAMEPAD_BUTTON_DPAD_UP,true),"Complete the exit shortcut on the gamepad");
   Require(poll() && !poll(),"Gamepad shortcut did not trigger immediately or repeated while held");
-  Require(button(gamepad,SDL_GAMEPAD_BUTTON_START,false) && button(gamepad,SDL_GAMEPAD_BUTTON_DPAD_UP,false),"Release gamepad exit buttons");
-  Require(button(reconnected,0,true),"Hold the globally mapped arcade Start button");
+  Require(SDL_SetJoystickVirtualButton(gamepad,SDL_GAMEPAD_BUTTON_START,false) && SDL_SetJoystickVirtualButton(gamepad,SDL_GAMEPAD_BUTTON_DPAD_UP,false),"Release gamepad exit buttons");
+  Require(SDL_SetJoystickVirtualButton(reconnected,0,true),"Hold the globally mapped arcade Start button");
   Require(!poll(),"Arcade shortcut ignored the per-game mapping");
-  Require(button(reconnected,0,false) && button(reconnected,6,true),"Hold the game's arcade Start button");
+  Require(SDL_SetJoystickVirtualButton(reconnected,0,false) && SDL_SetJoystickVirtualButton(reconnected,6,true),"Hold the game's arcade Start button");
   Require(poll() && !poll(),"Explicit Up then Start did not exit exactly once");
-  Require(hat(reconnected,0,SDL_HAT_CENTERED) && !poll(),"Start alone triggered a configured chord");
-  Require(hat(reconnected,0,SDL_HAT_UP) && poll() && !poll(),"Explicit Start then Up did not exit exactly once");
+  Require(SDL_SetJoystickVirtualHat(reconnected,0,SDL_HAT_CENTERED) && !poll(),"Start alone triggered a configured chord");
+  Require(SDL_SetJoystickVirtualHat(reconnected,0,SDL_HAT_UP) && poll() && !poll(),"Explicit Start then Up did not exit exactly once");
 
   Write(ConfigPath(fixture.root),"[game_exit_controller]\n"+arcade->guid+"=b0,b1\n");
   const auto recorded=ReadGameExitShortcuts(Ini::Load(ConfigPath(fixture.root)),fixture.root,"futari");
   app.menu_controller->ResetGameExit();
-  Require(button(reconnected,6,false) && button(reconnected,1,true),"Hold the second button in the custom chord");
+  Require(SDL_SetJoystickVirtualButton(reconnected,6,false) && SDL_SetJoystickVirtualButton(reconnected,1,true),"Hold the second button in the custom chord");
   Require(!app.menu_controller->PollGameExit(recorded),"Physical binding inherited an unrelated held direction");
-  Require(button(reconnected,0,true) && app.menu_controller->PollGameExit(recorded),"The recorded controller chord did not take effect");
-  Require(button(reconnected,1,false) && !app.menu_controller->PollGameExit(recorded),"Releasing a custom chord requested another exit");
-  Require(button(reconnected,1,true) && app.menu_controller->PollGameExit(recorded),"The other order of a custom chord did not exit");
+  Require(SDL_SetJoystickVirtualButton(reconnected,0,true) && app.menu_controller->PollGameExit(recorded),"The recorded controller chord did not take effect");
+  Require(SDL_SetJoystickVirtualButton(reconnected,1,false) && !app.menu_controller->PollGameExit(recorded),"Releasing a custom chord requested another exit");
+  Require(SDL_SetJoystickVirtualButton(reconnected,1,true) && app.menu_controller->PollGameExit(recorded),"The other order of a custom chord did not exit");
 
   Write(ConfigPath(fixture.root),"[game_exit_controller]\n"+arcade->guid+"=b1\n");
   const auto single=ReadGameExitShortcuts(Ini::Load(ConfigPath(fixture.root)),fixture.root,"futari");
   app.menu_controller->ResetGameExit();
   Require(!app.menu_controller->PollGameExit(single),"Held single controller exit fired before release");
-  Require(button(reconnected,1,false) && !app.menu_controller->PollGameExit(single),"Release of the exit input closed the game");
-  Require(button(reconnected,1,true) && app.menu_controller->PollGameExit(single) && !app.menu_controller->PollGameExit(single),
+  Require(SDL_SetJoystickVirtualButton(reconnected,1,false) && !app.menu_controller->PollGameExit(single),"Release of the exit input closed the game");
+  Require(SDL_SetJoystickVirtualButton(reconnected,1,true) && app.menu_controller->PollGameExit(single) && !app.menu_controller->PollGameExit(single),
           "A single controller input did not exit exactly once");
 
-  close(reconnected);
-  Require(detach(second),"Detach reconnected controller");
+  SDL_CloseJoystick(reconnected);
+  Require(SDL_DetachVirtualJoystick(second),"Detach reconnected controller");
   const auto [twin_id,twin]=select(gamepad_descriptor);
   Write(ConfigPath(fixture.root),"[collection]\ngame_exit_key=F12\nbig_picture_exit_key=Esc\nbig_picture_exit_buttons=Start + Up\n"
         "[game_exit_controller]\n"+arcade->guid+"=b1\n");
   CheckResetAndSwapDialog(app.hwnd,fixture.root);
-  close(twin);
-  Require(detach(twin_id),"Detach second gamepad after saving player order");
-  close(gamepad);
-  Require(detach(gamepad_id),"Detach virtual gamepad");
-  quit(SDL_INIT_GAMEPAD);
+  SDL_CloseJoystick(twin);
+  Require(SDL_DetachVirtualJoystick(twin_id),"Detach second gamepad after saving player order");
+  SDL_CloseJoystick(gamepad);
+  Require(SDL_DetachVirtualJoystick(gamepad_id),"Detach virtual gamepad");
+  SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
   update_foreground=nullptr;
 }
 
@@ -1588,6 +1528,9 @@ int wmain(int count,wchar_t** arguments) {
     Check(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED),"Initialize test COM");
     struct Apartment {~Apartment(){CoUninitialize();}} apartment;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    char program[]="launcher_checks";
+    char* argv[]{program,nullptr}; int argc=1;
+    QApplication qt(argc,argv);
     WNDCLASSW definition{};definition.lpfnWndProc=App::Window;definition.hInstance=GetModuleHandleW(nullptr);definition.lpszClassName=kWindowClass;
     Require(RegisterClassW(&definition)!=0,"Register production window handler");
     if(count==6 && std::wstring_view(arguments[1])==L"--readback")ColdReadback(arguments[2],arguments[3],arguments[4],arguments[5]);
@@ -1597,7 +1540,7 @@ int wmain(int count,wchar_t** arguments) {
     else if(count==3 && std::wstring_view(arguments[1])==L"--drag-previews")DragVisualChecks(arguments[2]);
     else if(count==3 && std::wstring_view(arguments[1])==L"--cover-sizing-previews")VisualChecks(arguments[2],true);
     else if(count==2 && std::wstring_view(arguments[1])==L"--window-size-checks")WindowSizeChecks();
-    else if(count==3 && std::wstring_view(arguments[1])==L"--big-picture-sdl-checks")MenuControllerChecks(arguments[2]);
+    else if(count==2 && std::wstring_view(arguments[1])==L"--big-picture-sdl-checks")MenuControllerChecks();
     else if(count==2 && std::wstring_view(arguments[1])==L"--lingering-game")LingeringGameHost();
     else if(count==2 && std::wstring_view(arguments[1])==L"--direct-game")return DirectGameHost();
     else if(count==1)MainChecks();

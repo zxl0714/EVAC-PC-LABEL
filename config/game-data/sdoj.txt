@@ -28,3 +28,6 @@ When the launcher opens, it extracts default.xexp, CA022100.binp and CA022110.bi
 into the same folder. The folder must be writable for the first extraction.
 The launcher and game then use those three patches directly. You can also place
 all three extracted patches there yourself.
+
+Linux：选中本作，在「游戏数据…」里选择「导入 Xbox 360 光盘镜像…」，打开原始 ISO 即可。
+On Linux, select this game and use Game data… → Import Xbox 360 disc image… to import the original ISO.

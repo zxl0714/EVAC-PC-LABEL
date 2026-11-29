@@ -4,6 +4,7 @@
 #include <shellapi.h>
 #include <wrl/client.h>
 #include "extract.h"
+#include <cstdio>
 #include <memory>
 #include <thread>
 #include <stdexcept>
@@ -132,7 +133,7 @@ LRESULT CALLBACK procedure(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
       std::unique_ptr<Progress> state(reinterpret_cast<Progress*>(lp));
       const auto percent = state->total ? static_cast<int>(state->done * 100 / state->total) : 0;
       SendMessageW(bar, PBM_SETPOS, percent, 0);
-      const auto text = std::to_wstring(percent) + L"%  —  " + state->file;
+      const auto text = std::to_wstring(percent) + L"%  —  " + state->file.native();
       SetWindowTextW(status_box, text.c_str()); return 0;
     }
     case done_message: {
@@ -178,7 +179,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
       else if (args[i] == L"--output") options.output = args[i+1];
       else return 2;
     }
-    try { Extract(options, {}, cancel_requested); return 0; } catch (...) { return 1; }
+    try { Extract(options, {}, cancel_requested); return 0; }
+    catch (const std::exception& error) { std::fprintf(stderr, "%s\n", error.what()); return 1; }
   }
   if (!args.empty() && args != std::vector<std::wstring>{L"--english"}) return 2;
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;

@@ -6,6 +6,9 @@
 #include <string>
 #include <stdexcept>
 
+#ifndef _WIN32
+union SDL_Event;
+#endif
 namespace cave::ps2 {
 struct GsOverlay;
 class GsWindowClosed : public std::runtime_error {
@@ -24,6 +27,9 @@ public:
     GsDevice& Device();
     bool Alive();
     bool Focused() const;
+#ifndef _WIN32
+    void SetCloseShortcut(std::function<bool(const SDL_Event*,bool)> handler);
+#endif
     void SetKeyHandler(std::function<void(unsigned,bool)> handler);
     void ToggleFullscreen();
     void ResetForProgram();

@@ -26,6 +26,7 @@
 #include "../../tools/latency/test_pad.h"
 #else
 #include <glib.h>
+#include "common/sdl_game_exit.h"
 #endif
 #include "../../common/virtual_key.h"
 #include "common/settings.h"
@@ -239,6 +240,15 @@ void NativeHost::Initialize(const char* title) {
     auto display=std::make_unique<GsDisplay>(impl->options.width,impl->options.height,Wide(title),impl->options.vsync,
         impl->options.reflex,impl->options.amdAntiLag,impl->options.existingWindow,impl->options.closeEvent,
         impl->options.presentation,impl->options.overlay);
+#ifndef _WIN32
+    if (!impl->options.existingWindow && !impl->options.gameId.empty() && !impl->options.keyboardConfig.empty()) {
+        auto shortcut = std::make_shared<SdlGameExit>();
+        shortcut->Configure(Ini::Load(impl->options.keyboardConfig), impl->options.gameId);
+        if (shortcut->Enabled()) display->SetCloseShortcut([shortcut](const SDL_Event* event, bool focused) {
+            return event ? shortcut->Event(*event, focused) : shortcut->PollController(focused);
+        });
+    }
+#endif
     if(impl->options.firstVisibleField)display->PresentLoadingFrame();
     if(impl->options.trackFieldBlits)display->Device().EnableFieldBlitTracking();
     auto queue=std::make_shared<GsCommandQueue>(8u*1024u*1024u,2048,display->Device().Completions());

@@ -17,6 +17,11 @@
 /CAVE-PC-Collection.pdb
 /EVAC PC LABEL.exe
 /EVAC PC LABEL.pdb
+/Qt6Core.dll
+/Qt6Gui.dll
+/Qt6Widgets.dll
+/platforms/qwindows.dll
+/imageformats/qjpeg.dll
 /local.settings.json
 /CMakeUserPresets.json
 /tools/apps/

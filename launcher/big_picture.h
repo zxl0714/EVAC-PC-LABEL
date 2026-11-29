@@ -1,12 +1,31 @@
 #pragma once
 #include "launcher/game_exit.h"
-#include <d2d1.h>
+#include "launcher/view_rect.h"
 #include <chrono>
 #include <optional>
 #include <utility>
 
 namespace cave::launcher {
 enum class MenuKey { None, Up, Down, Left, Right, Confirm, Back };
+inline MenuKey BigPictureKey(const std::array<Binding,16>& bindings,unsigned key) {
+    constexpr std::pair<size_t,MenuKey> actions[]={
+        {0,MenuKey::Up},{1,MenuKey::Down},{2,MenuKey::Left},{3,MenuKey::Right},
+        {4,MenuKey::Confirm},{5,MenuKey::Back},{8,MenuKey::Confirm},{9,MenuKey::Back}};
+    for(const auto& [slot,action]:actions) {
+        const auto& keys=bindings[slot].keys;
+        if(std::ranges::find(keys,key)!=keys.end())return action;
+    }
+    switch(key) {
+    case key::Numpad0+8:return MenuKey::Up;
+    case key::Numpad0+2:return MenuKey::Down;
+    case key::Numpad0+4:return MenuKey::Left;
+    case key::Numpad0+6:return MenuKey::Right;
+    case key::Space:return MenuKey::Confirm;
+    case key::Escape:return MenuKey::Back;
+    default:return MenuKey::None;
+    }
+}
+
 enum class BigPictureMode { Auto, Horizontal, Vertical };
 
 inline BigPictureMode ReadBigPictureMode(const Ini& ini) {
@@ -41,7 +60,7 @@ struct BigPictureLayout {
         const auto column = (width - 2 * Margin() - Gap() * (Columns() - 1)) / Columns();
         return std::max(1.f, std::min(row, column / kCoverSlotAspect));
     }
-    D2D1_RECT_F Card(size_t position) const {
+    ViewRect Card(size_t position) const {
         const auto height = CardHeight();
         const auto width = height * kCoverSlotAspect;
         const auto step = position - First();
@@ -53,7 +72,7 @@ struct BigPictureLayout {
         const auto top = 88 * Scale() + spare / 2 + (height + gap) * (step / Columns());
         return {left, top, left + width, top + height};
     }
-    D2D1_RECT_F Cover(size_t position, float aspect) const {
+    ViewRect Cover(size_t position, float aspect) const {
         const auto slot = Card(position);
         const auto padding = CoverPadding();
         const auto height = std::max(0.f, std::min(slot.bottom - slot.top - 2 * padding,
@@ -63,10 +82,10 @@ struct BigPictureLayout {
         const auto top = (slot.top + slot.bottom - height) / 2;
         return {left, top, left + width, top + height};
     }
-    D2D1_RECT_F DesktopButton() const {
+    ViewRect DesktopButton() const {
         return {width - Margin() - 157 * Scale(), 22 * Scale(), width - Margin(), 57 * Scale()};
     }
-    D2D1_RECT_F MenuItem(size_t item) const {
+    ViewRect MenuItem(size_t item) const {
         const auto scale = Scale();
         const auto left = (width - std::min(width - 2 * Margin(), 340 * scale)) / 2;
         const auto top = height / 2 + (int(item) - 1) * 49 * scale;
@@ -93,8 +112,6 @@ struct BigPictureLayout {
 
 class MenuController {
 public:
-    explicit MenuController(const fs::path& root) : devices_(root) {}
-
     void SetMappings(const std::map<std::string,std::string>& mappings) {
         shared_maps_.clear();
         for(const auto& [guid,source]:mappings)
@@ -112,7 +129,11 @@ public:
         for(auto& pad:pads_)pad.exit_armed=false;
     }
     bool PollGameExit(const GameExitShortcuts& shortcuts) {
-        UpdatePads(Clock::now());
+        devices_.Update();
+        return GameExitAfterEventPump(shortcuts);
+    }
+    bool GameExitAfterEventPump(const GameExitShortcuts& shortcuts) {
+        RefreshPads(Clock::now());
         bool requested=false;
         for(auto& pad:pads_) {
             const bool pressed=ExitPressed(pad,shortcuts);
@@ -123,7 +144,8 @@ public:
     }
     MenuKey Poll() {
         const auto now=Clock::now();
-        UpdatePads(now);
+        devices_.Update();
+        RefreshPads(now);
         auto action = MenuKey::None;
         for (auto& pad : pads_) {
             const auto mapping = shared_maps_.find(pad.guid);
@@ -164,8 +186,7 @@ private:
         });
     }
 
-    void UpdatePads(Clock::time_point now) {
-        devices_.Update();
+    void RefreshPads(Clock::time_point now) {
         if(now>=next_scan_) {
             next_scan_=now+std::chrono::milliseconds(350);
             ScanDevices();

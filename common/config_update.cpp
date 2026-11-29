@@ -1,7 +1,9 @@
 #include "common/config_update.h"
+#include "common/paths.h"
 #include "common/settings.h"
 #ifdef _WIN32
-#include <Windows.h>
+#include "common/windows_publish.h"
+#include <system_error>
 #include <bcrypt.h>
 #else
 #include <fcntl.h>
@@ -116,12 +118,12 @@ void UpdateIniFile(const fs::path& config, std::optional<std::string_view> befor
   DWORD written{};
   const bool okay=WriteFile(file,after.data(),DWORD(after.size()),&written,nullptr) && written==after.size() && FlushFileBuffers(file);
   CloseHandle(file);
-  if(!okay || !unchanged()) {
-    throw std::runtime_error("Cannot save config.ini, or it changed while saving. Refresh and retry.");
-  }
-  const DWORD flags=MOVEFILE_WRITE_THROUGH|(before?MOVEFILE_REPLACE_EXISTING:0);
-  if(!MoveFileExW(temporary.c_str(),config.c_str(),flags)) {
-    throw std::runtime_error("Cannot replace config.ini");
+  if(!okay) throw std::runtime_error("Cannot save config.ini");
+  const DWORD error = PublishWindowsPath(temporary, config, before.has_value(), [&] {
+    if(!unchanged()) throw std::runtime_error("config.ini changed while saving. Refresh and retry.");
+  });
+  if(error != ERROR_SUCCESS) {
+    throw std::system_error(static_cast<int>(error), std::system_category(), "Cannot replace config.ini");
   }
   pending.path.clear();
 #else
@@ -130,5 +132,23 @@ void UpdateIniFile(const fs::path& config, std::optional<std::string_view> befor
 }
 void UpdateConfig(const fs::path& root, std::string_view before, std::span<const IniEdit> changes) {
   UpdateIniFile(EnsureConfig(root),before,changes);
+}
+void SetDataDirectory(const fs::path& root,const Game& game,const fs::path& requested) {
+  const auto data=fs::canonical(requested);
+  const auto extension=Lower(Utf8(data.extension()));
+  const bool arcade_archive=game.id=="dodonpachi" && fs::is_regular_file(data) &&
+      (extension==".zip" || extension==".7z");
+  const bool ps2_disc=game.backend=="ps2" && fs::is_regular_file(data) &&
+      (extension==".iso" || extension==".chd");
+  if (!fs::is_directory(data) && !arcade_archive && !ps2_disc) throw std::runtime_error("Select a game-data directory or a supported game image");
+  ValidateOutputs(Paths(root,game.id,data));
+  const auto config=EnsureConfig(root);
+  const auto before=Ini::ReadText(config);
+  const auto base=fs::canonical(root);
+  const auto value=Utf8(Within(data,base)?data.lexically_relative(base):data);
+  if (value.find_first_of("\r\n")!=value.npos) throw std::runtime_error("Invalid INI directory value");
+  const auto section="game."+std::string(game.id);
+  const std::array edits{IniEdit{section,"data_dir",value}};
+  UpdateConfig(root,before,edits);
 }
 }  // namespace cave

@@ -11,6 +11,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/collection'))
 import release_package as release
+import player_package_layout
 
 
 class ReleaseTests(unittest.TestCase):
@@ -479,6 +480,31 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             release.version_name('../bad', 'Internal')
 
+    def test_partial_windows_archive_lists_only_compiled_games(self):
+        def check(root, games, commit):
+            selected = ['daioujou', 'esprade', 'feveron', 'garegga', 'ketsui', 'ibara']
+            result = release.build('Public', '0.11.0', root/'releases/partial', games_requested=selected)
+            self.assertTrue(result['archive'].endswith('-partial.zip'))
+            output = self.root/'clean install'
+            with zipfile.ZipFile(result['archive']) as archive:
+                archive.extractall(output)
+            record = release.verify_tree(output, games)
+            player_package_layout.verify(output, platform='windows', included=selected)
+            self.assertEqual(set(record['games']), set(selected))
+            self.assertEqual((output/release.INCLUDED_GAMES).read_text().splitlines(), record['games'])
+            self.assertTrue((output/'runtime/ps2/ibara.exe').is_file())
+            self.assertFalse((output/'runtime/ps2/espgaluda.exe').exists())
+            self.assertTrue((output/'game-data/espgaluda/README.txt').is_file())
+            self.assertTrue((output/'runtime/ps2/msvcp140.dll').is_file())
+            (output/'runtime/ps2/espgaluda.exe').touch()
+            with self.assertRaisesRegex(ValueError, 'Unexpected game executable'):
+                player_package_layout.verify(output, platform='windows', included=selected)
+            (output/'runtime/ps2/espgaluda.exe').unlink()
+            (output/'runtime/ps2/ibara.exe').unlink()
+            with self.assertRaisesRegex(ValueError, 'Missing game executable'):
+                player_package_layout.verify(output, platform='windows', included=selected)
+        self.check_public_build('0.11.0', check)
+
     def test_public_archive_from_authored_fixture(self):
         self.check_public_build('0.2-test')
 
@@ -890,6 +916,9 @@ class ReleaseTests(unittest.TestCase):
             text['config/game-data/'+key+'.txt']=(release.ROOT/'config/game-data'/ (key+'.txt')).read_text(encoding='utf-8')
         text['config/game-data/daioujou-x-arrange.txt']=(release.ROOT/'config/game-data/daioujou-x-arrange.txt').read_text(encoding='utf-8')
         text['config/game-data/ketsui-x-arrange.txt']=(release.ROOT/'config/game-data/ketsui-x-arrange.txt').read_text(encoding='utf-8')
+        if version == '0.11.0':
+            for source in release.placement_sources(version).values():
+                text[source.relative_to(release.ROOT).as_posix()] = source.read_text(encoding='utf-8')
         for name, value in text.items():
             target=root/name; target.parent.mkdir(parents=True,exist_ok=True); target.write_text(value,encoding='utf-8',newline='\n')
         for args in (('init','-b','main'),('config','user.name','Fixture'),('config','user.email','fixture@example.invalid'),

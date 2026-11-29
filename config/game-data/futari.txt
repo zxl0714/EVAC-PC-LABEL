@@ -28,3 +28,6 @@ Base game: place the complete extracted files here; keep everything inside media
 DLC (optional): the two long names above are original files, extracted automatically
 on launch. Keep existing extracted DLC folders as they are.
 Click Refresh in the launcher, select Futari, then start the game.
+
+Linux：选中本作，在「游戏数据…」里选择「导入 Xbox 360 光盘镜像…」，打开原始 ISO 即可。
+On Linux, select this game and use Game data… → Import Xbox 360 disc image… to import the original ISO.

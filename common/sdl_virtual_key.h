@@ -35,6 +35,21 @@ inline unsigned SdlVirtualKey(SDL_Keycode code) {
     case SDLK_KP_MINUS: return Subtract;
     case SDLK_KP_PERIOD: return Decimal;
     case SDLK_KP_DIVIDE: return Divide;
+    case SDLK_MINUS: return Minus;
+    case SDLK_EQUALS: return Plus;
+    case SDLK_COMMA: return Comma;
+    case SDLK_PERIOD: return Period;
+    case SDLK_SEMICOLON: return Semicolon;
+    case SDLK_SLASH: return Slash;
+    case SDLK_BACKSLASH: return Backslash;
+    case SDLK_LEFTBRACKET: return LBracket;
+    case SDLK_RIGHTBRACKET: return RBracket;
+    case SDLK_APOSTROPHE: return Quote;
+    case SDLK_GRAVE: return Backtick;
+    case SDLK_PAUSE: return Pause;
+    case SDLK_CAPSLOCK: return CapsLock;
+    case SDLK_NUMLOCKCLEAR: return NumLock;
+    case SDLK_SCROLLLOCK: return ScrollLock;
     default: return 0;
     }
 }

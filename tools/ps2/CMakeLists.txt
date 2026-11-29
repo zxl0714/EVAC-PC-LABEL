@@ -616,6 +616,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND PS2_BUILD_RUNTIME)
   foreach(target ps2_ibara_probe ps2_daioujou_probe ps2_daioujou_runtime ps2_espgaluda_probe ps2_rtype_final_probe)
     if(TARGET ${target})
       set_target_properties(${target} PROPERTIES INSTALL_RPATH "$ORIGIN")
+      if(target STREQUAL "ps2_rtype_final_probe" AND EVAC_MEDIA_PREFIX)
+        set_property(TARGET ${target} APPEND PROPERTY INSTALL_RPATH "$ORIGIN/../media/lib")
+      endif()
       install(TARGETS ${target}
         RUNTIME DESTINATION runtime/ps2 COMPONENT LinuxGames
         LIBRARY DESTINATION runtime/ps2 COMPONENT LinuxGames)

@@ -58,6 +58,8 @@ def relevant(backend, name, files):
     if backend == 'ps4':
         return name.startswith(ISOLATED_PS4 + ('common/',)) or name.endswith('/data.json')
     if backend == 'launcher':
+        if name in ('cmake/LauncherInput.cmake', 'third_party/rexglue/thirdparty/sdl3'):
+            return True
         return name.startswith(('common/', 'launcher/', 'tools/ps4-extract/', 'tools/xbla-extract/')) or name.endswith('/data.json')
     raise ValueError('Unknown package component')
 

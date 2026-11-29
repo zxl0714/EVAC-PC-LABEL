@@ -59,14 +59,17 @@ class XboxDiscExtractTests(unittest.TestCase):
         self.temp.cleanup()
 
     def run_extract(self):
-        return subprocess.run([str(EXE), '--extract', '--input', str(self.input), '--output', str(self.output)], timeout=30).returncode
+        result = subprocess.run([str(EXE), '--extract', '--input', str(self.input), '--output', str(self.output)],
+                                capture_output=True, timeout=30)
+        self.extract_error = result.stderr.decode(errors='replace')
+        return result.returncode
 
     def test_xiso_and_full_disc_partitions_unicode_and_file_contents(self):
         for partition in (0, 0xfd90000, 0x2080000, 0x18300000):
             with self.subTest(partition=partition):
                 self.output = self.root / f'中文 output {partition}'
                 payload = iso(self.input, partition)
-                self.assertEqual(self.run_extract(), 0)
+                self.assertEqual(self.run_extract(), 0, self.extract_error)
                 self.assertEqual((self.output/'default.xex').read_bytes(), payload)
                 expected = hashlib.sha256(bytes(range(256))*(3*1024*1024//256)).hexdigest()
                 self.assertEqual(hashlib.sha256((self.output/'media/large.bin').read_bytes()).hexdigest(), expected)
@@ -81,6 +84,14 @@ class XboxDiscExtractTests(unittest.TestCase):
                 self.assertNotEqual(self.run_extract(), 0)
                 self.assertFalse(self.output.exists())
                 self.assertFalse(list(self.root.glob('.xbox360-extract-*')))
+
+    def test_temporary_reader_releases_staging_directory(self):
+        payload = iso(self.input)
+        result = subprocess.run([str(CANCEL), 'temporary-reader', str(self.input), str(self.output)],
+                                capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.output/'default.xex').read_bytes(), payload)
+        self.assertFalse(list(self.root.glob('.xbox360-extract-*')))
 
     def test_existing_directory_is_not_modified(self):
         iso(self.input)

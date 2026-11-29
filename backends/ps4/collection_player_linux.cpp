@@ -1,4 +1,6 @@
 #include "collection_config.h"
+#include "daioujou_death_label.h"
+#include "common/death_label_gadgets.h"
 #include "common/game_session_linux.h"
 #include "common/launch.h"
 #include "loader/guest_process_linux.h"
@@ -9,6 +11,7 @@
 #include "native_host_timing.h"
 #include "native_np.h"
 #include "native_resident_gpu.h"
+#include "native_user.h"
 #include "native_storage.h"
 #include "video/sdl_window.h"
 #include <array>
@@ -82,6 +85,8 @@ void OpenLog(const fs::path &directory) {
 
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--user-self-test")
+            return UserSelfTest() ? 0 : 1;
         const auto [game, paths] = ParseRequest(argc, argv);
         GameSession session(paths.root);
         fs::create_directories(paths.profile);
@@ -91,9 +96,13 @@ int main(int argc, char **argv) {
             Ini::Parse(WithPackageDisplayDefaults(paths.root, Ini::ReadText(EnsureConfig(paths.root))));
         const auto config = ResolveCollectionConfiguration(ini, game);
         ApplyCollectionConfiguration(config);
-        const auto prepared =
-            PreparePs4Game(paths.root, paths.data, game,
-                           {.garegga_english_translation = config.garegga_english_translation});
+        DaioujouDeathLabel death_label;
+        const bool death_label_ready = game == "daioujou" &&
+            death_label.Prepare(paths.root, ini, Utf8(paths.profile.filename()));
+        const auto prepared = PreparePs4Game(paths.root, paths.data, game,
+            {.death_label = death_label_ready, .garegga_english_translation = config.garegga_english_translation});
+        if (death_label_ready)
+            death_label.SetGadgetSprites(prepared.cache.directory / cave::death_label::GadgetCachePath);
         const auto &recipe = prepared.cache.receipt.at("recipe");
         std::printf("PS4 %s: %s (%s)\n", game.c_str(), recipe.at("dataVariant").get<std::string>().c_str(),
                     prepared.cache.reused ? "reused verified cache" : "prepared game data");
@@ -106,7 +115,7 @@ int main(int argc, char **argv) {
             throw std::runtime_error("Could not start native diagnostics");
         NativeResidentGpu gpu(paths.root / "runtime/ps4/libKetsuiGpuRuntime.so", false,
                               paths.cache / "pipelines");
-        const int result = RunNativeVideoSession([&] { return RunGuestProcess(prepared); });
+        const int result = RunNativeVideoSession([&] { return RunGuestProcess(prepared); }, &ini, game);
         StopNativeAsyncLog();
         close(profile_lock);
         return result;

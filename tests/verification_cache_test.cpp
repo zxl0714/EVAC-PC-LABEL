@@ -2,7 +2,11 @@
 #include "common/paths.h"
 #include "common/launch.h"
 #include "common/ini.h"
+#ifdef _WIN32
 #include <Windows.h>
+#else
+#include <unistd.h>
+#endif
 #include <array>
 #include <chrono>
 #include <fstream>
@@ -21,6 +25,10 @@ void Write(const fs::path& path,std::string_view text) {
 void Checks(const fs::path& root) {
   const auto data=root/"game-data/fixture",file=data/"main.bin",asset=data/"asset.bin";
   Write(file,"abc");Write(asset,"resource");
+#ifndef _WIN32
+  Write(root/"runtime/fake","fixture");
+  std::this_thread::sleep_for(std::chrono::milliseconds(30)); // Let initial file changes leave the current clock tick.
+#endif
   const auto original=Sha256(file),resource=Sha256(asset);
   const std::array files{DataFile{"main.bin",3,original,true},DataFile{"asset.bin",8,resource,false}};
   Game game{"fixture","Fixture","ps4","game-data/fixture","runtime/fake.exe",true,false,files,{}};
@@ -50,7 +58,7 @@ void Checks(const fs::path& root) {
     cache.Digest(file);
     const auto modified=fs::last_write_time(file);
     Write(data/"replacement.bin","xyz");fs::last_write_time(data/"replacement.bin",modified);
-    Require(MoveFileExW((data/"replacement.bin").c_str(),file.c_str(),MOVEFILE_REPLACE_EXISTING),"Replacement failed");
+    fs::rename(data/"replacement.bin",file);
     Require(cache.Digest(file)!=original,"Replacement reused old file identity");
     Write(file,"abc");
     const std::array changed{DataFile{"main.bin",3,resource,true},files[1]};
@@ -63,6 +71,9 @@ void Checks(const fs::path& root) {
     Require(Inspect(game,root,data,CheckLevel::Full,&cache).state=="incomplete_data","Missing cached file accepted");
     Write(file,"abc");
   }
+#ifndef _WIN32
+  std::this_thread::sleep_for(std::chrono::milliseconds(30));
+#endif
   const auto persisted=root/"user-data/cache/verification-v1.txt";
   {
     auto text=Ini::ReadText(persisted);
@@ -112,9 +123,15 @@ void Checks(const fs::path& root) {
   }
 }
 }
+#ifdef _WIN32
 int wmain(int argc,wchar_t** argv) {
+  const auto pid=GetCurrentProcessId();
+#else
+int main(int argc,char** argv) {
+  const auto pid=getpid();
+#endif
   try {
-    if(argc==5 && std::wstring_view(argv[1])==L"--measure") {
+    if(argc==5 && fs::path(argv[1])=="--measure") {
       const fs::path root=argv[2],data=argv[4];const auto& game=FindGame(Utf8(fs::path(argv[3])));
       VerificationCache cache(root);
       const auto started=std::chrono::steady_clock::now();
@@ -124,7 +141,7 @@ int wmain(int argc,wchar_t** argv) {
       std::cout<<"{\"elapsed_ms\":"<<ms<<",\"hits\":"<<cache.hits<<",\"reads\":"<<cache.reads
                <<",\"bytes\":"<<cache.bytes_read<<"}\n";return 0;
     }
-    const auto root=fs::temp_directory_path()/("evac-verification-"+std::to_string(GetCurrentProcessId()));
+    const auto root=fs::temp_directory_path()/("evac-verification-"+std::to_string(pid));
     Require(!fs::exists(root),"Fixture already exists");fs::create_directory(root);
     Checks(root);fs::remove_all(root);
     std::cout<<"Verification persistence, mutation, replacement, rules, corruption and concurrency: PASS\n";return 0;

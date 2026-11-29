@@ -1,0 +1,80 @@
+"""Exercise the Linux launcher against the directory layouts shipped by external projects."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+LAUNCHER = Path(sys.argv.pop(1)).resolve()
+
+
+def install_stub(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('#!/bin/sh\npwd\nprintf "%s\\n" "$@"\n')
+    path.chmod(0o755)
+
+
+class ExternalLaunchTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="EVAC external ")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name) / "Install"
+        self.root.mkdir()
+
+    def launch(self, game, success=True):
+        result = subprocess.run([LAUNCHER, "--root", self.root, "--game", game],
+                                capture_output=True, text=True, timeout=15)
+        if success:
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout.splitlines()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        return result.stderr
+
+    def test_arcade_release_layout(self):
+        folder = self.root / "external/DonPachi-Recomp"
+        rom = self.root / "game-data/donpachi/donpachi.zip"
+        rom.parent.mkdir(parents=True)
+        rom.touch()  # The external program owns ROM validation.
+        wrapped = folder / "DonPachi-0.9.0-linux-x64/donpachi"
+        install_stub(wrapped)
+        result = self.launch("donpachi")
+        self.assertEqual(result[0], str(wrapped.parent))
+        self.assertEqual(result[result.index("--rom") + 1], str(rom))
+        self.assertTrue(Path(result[result.index("--settings") + 1]).is_file())
+        self.assertEqual(Path(result[result.index("--eeprom") + 1]).name, "donpachi.eeprom")
+
+        flat = folder / "donpachi"
+        install_stub(flat)
+        self.assertEqual(self.launch("donpachi")[0], str(folder))
+        flat.unlink()
+        install_stub(folder / "another-version/donpachi")
+        self.assertIn("Install DonPachi Recomp", self.launch("donpachi", success=False))
+        wrapped.unlink()
+        other = self.root.parent / "unrelated/donpachi"
+        install_stub(other)
+        wrapped.symlink_to(other)
+        self.assertEqual(self.launch("donpachi")[0], str(folder / "another-version"))
+
+    def test_sdoj_setup_without_tu(self):
+        directory = self.root / "external/SDOJ-Recomp/sdoj-recomp-linux-amd64"
+        install_stub(directory / "DoDonPachi SaiDaiOuJou")
+        config = self.root / "user-data/config.ini"
+        config.parent.mkdir()
+        config.write_text("[game.sdoj]\neandis=true\n[display]\nfullscreen=false\n"
+                          "window_width=960\nwindow_height=720\n")
+        manifest = self.root / "runtime/included-games.txt"
+        manifest.parent.mkdir()
+        manifest.write_text("sdoj\n")
+        result = self.launch("sdoj")
+        self.assertEqual(result[0], str(directory))
+        for argument in ("--input_backend=sdl", "--fullscreen=false", "--window_width=960",
+                         "--window_height=720"):
+            self.assertIn(argument, result)
+        self.assertFalse(any(arg.startswith("--game_data_root=") for arg in result))
+        manifest.write_text("ketsui\n")
+        self.assertIn("This build does not include this game", self.launch("sdoj", success=False))
+
+
+if __name__ == "__main__":
+    unittest.main()

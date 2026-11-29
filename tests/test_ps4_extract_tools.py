@@ -111,16 +111,24 @@ class ExtractToolTests(unittest.TestCase):
                     file.parent.mkdir(parents=True, exist_ok=True)
                     file.write_bytes(b'authored build fixture')
                     outputs.append(dict(path=file.relative_to(root).as_posix(), sha256=tools.digest(file)))
+            for name in receipt.QT_RUNTIME:
+                file = root/'out/common/bin'/name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(b'launcher dependency fixture')
+                outputs.append(dict(path=file.relative_to(root).as_posix(), sha256=tools.digest(file)))
             record = dict(format=1, backend='launcher', sourceSnapshot={'fixture': True},
                           rootStaged=False, outputs=outputs)
             state.write_text(json.dumps(record))
             with patch.object(receipt, 'ROOT', root), patch.object(receipt, 'RECEIPT', state), \
                  patch.object(receipt, 'snapshot', return_value={'fixture': True}):
-                self.assertEqual(len(receipt.verify()['outputs']), 2*len(receipt.OUTPUT_NAMES))
+                self.assertEqual(receipt.verify()['outputs'], outputs)
                 state.write_text(json.dumps(dict(record, outputs=outputs[:4])))
                 with self.assertRaisesRegex(ValueError, 'Incomplete'):
                     receipt.verify()
                 state.write_text(json.dumps(dict(record, outputs=outputs[:6])))
+                with self.assertRaisesRegex(ValueError, 'Incomplete'):
+                    receipt.verify()
+                state.write_text(json.dumps(dict(record, outputs=outputs[:-1])))
                 with self.assertRaisesRegex(ValueError, 'Incomplete'):
                     receipt.verify()
                 state.write_text(json.dumps(record))

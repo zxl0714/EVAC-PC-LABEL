@@ -36,6 +36,9 @@ private:
     std::optional<RunContext> run_;
     std::filesystem::path root_;
     std::unique_ptr<rex::ui::WindowInputListener> shortcuts_;
+#ifndef _WIN32
+    std::unique_ptr<rex::ui::WindowInputListener> exit_shortcut_;
+#endif
     std::shared_ptr<rex::system::xam::CommunityService> community_;
 #ifdef _WIN32
     cave::ScopedTimerResolution timer_resolution_;

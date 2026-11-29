@@ -1,4 +1,5 @@
 #include "guest_process_linux.h"
+#include "../daioujou_death_label.h"
 #include "import_bindings_linux.h"
 #include "module_symbols.h"
 #include "native_services.h"
@@ -412,6 +413,8 @@ int RunGuestProcess(const PreparedGame &prepared) {
         im->contract = im->header.capabilities & 4 ? im->reader.Value<std::array<uint8_t, 32>>()
                                                    : im->header.source_sha256;
         im->reader.End();
+        if (im == images.front())
+            DaioujouDeathLabel::InstallBinding({im->memory.address, size_t(im->header.image_size)}, im->contract);
         ProtectImageSegments(im->memory.address, im->segments);
     }
 

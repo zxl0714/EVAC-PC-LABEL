@@ -2,6 +2,9 @@
 #include "host_input.h"
 #include "launcher/game_exit.h"
 #include <chrono>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace cave::ps2 {
 enum MenuKey : unsigned { Toggle=1, Up=2, Down=4, Left=8, Right=16, Accept=32, Back=64 };

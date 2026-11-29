@@ -1,7 +1,7 @@
 #include "sdl_window.h"
 #include "../native_pad.h"
 #include "../native_video.h"
-#include "common/sdl_virtual_key.h"
+#include "common/sdl_game_exit.h"
 #include <SDL3/SDL.h>
 #include <chrono>
 #include <cstdio>
@@ -68,18 +68,22 @@ bool SdlWindow::WaitForClose(unsigned milliseconds) {
     std::unique_lock lock(close_mutex_);
     return close_changed_.wait_for(lock, std::chrono::milliseconds(milliseconds), [this] { return quit_requested.load(); });
 }
+void SdlWindow::RequestClose() {
+    auto* host = window.load();
+    NativePadWindowFocus(host, false);
+    {
+        std::lock_guard lock(close_mutex_);
+        quit_requested = true;
+    }
+    close_changed_.notify_all();
+    SDL_HideWindow(host);
+}
 void SdlWindow::Event(const SDL_Event& event) {
     auto* host = window.load();
     if (event.type != SDL_EVENT_QUIT && SDL_GetWindowFromEvent(&event) != host) return;
     switch (event.type) {
     case SDL_EVENT_QUIT: case SDL_EVENT_WINDOW_CLOSE_REQUESTED: {
-        NativePadWindowFocus(host, false);
-        {
-            std::lock_guard lock(close_mutex_);
-            quit_requested = true;
-        }
-        close_changed_.notify_all();
-        SDL_HideWindow(host);
+        RequestClose();
         break;
     }
     case SDL_EVENT_WINDOW_MINIMIZED: width = 0; height = 0; break;
@@ -120,14 +124,31 @@ void SdlWindow::Event(const SDL_Event& event) {
     }
 }
 }
-int RunNativeVideoSession(std::function<int()> guest) {
+int RunNativeVideoSession(std::function<int()> guest, const cave::Ini* config, std::string_view game) {
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) throw std::runtime_error(SDL_GetError());
     struct VideoLifetime { ~VideoLifetime() { SDL_QuitSubSystem(SDL_INIT_VIDEO); } } lifetime;
     PrepareNativePadHost();
+    cave::SdlGameExit exit;
+    if (config) exit.Configure(*config, game);
+    SDL_WindowID previousWindow{};
     auto result = std::async(std::launch::async, std::move(guest));
     while (result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
         SDL_Event event;
-        if (SDL_WaitEventTimeout(&event, 10) && active) active->Event(event);
+        const bool received = SDL_WaitEventTimeout(&event, 10);
+        if (!active) continue;
+        if (!exit.Enabled()) {
+            if (received) active->Event(event);
+            continue;
+        }
+        auto* window = active->window.load();
+        const auto id = SDL_GetWindowID(window);
+        if (id != previousWindow) { exit.Reset(); previousWindow = id; }
+        const bool focused = SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS;
+        if (received) {
+            if (SDL_GetWindowFromEvent(&event) == window && exit.Event(event, focused)) active->RequestClose();
+            else active->Event(event);
+        }
+        if (!active->quit_requested && exit.PollController(focused)) active->RequestClose();
     }
     CloseNativeVideoSessionWindow();
     return result.get();

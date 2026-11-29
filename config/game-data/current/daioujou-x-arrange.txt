@@ -1,0 +1,8 @@
+DoDonPachi DaiOuJou · X Arrange (Xbox 360)
+
+From dat/sound/ on your extracted Xbox 360 Black Label Extra disc, copy both files here:
+  ddo_bgm_SoundBank.xsb
+  ddo_bgm_WaveBank.xwb
+Select X Arrange(Xbox 360) in the game's BGM SET menu.
+
+从解包后的 Xbox 360《大往生 Black Label Extra》光盘目录 dat/sound/ 中，将以上两个文件放入本目录。在游戏的 BGM SET 菜单中选择 X Arrange(Xbox 360)。

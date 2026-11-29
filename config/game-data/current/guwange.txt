@@ -1,0 +1,9 @@
+Guwange / ぐわんげ
+Xbox 360 XBLA · 58410A78 · 0.0.0.4
+
+Extract the original XBLA content package and copy the complete base game here. default.xex, ArcadeInfo.xml, module/, game_res/ and res/ belong directly in this folder. Use base 0.0.0.4 without a Title Update.
+
+解包原始 XBLA 内容包，将完整本体放入本目录。这里应能直接看到 default.xex、ArcadeInfo.xml、module/、game_res/ 和 res/。使用 0.0.0.4 本体，不叠加 Title Update。
+
+Linux：先解开 ZIP／RAR，再在「游戏数据…」里选择「导入 XBLA 内容包…」，打开里面的原始内容文件。
+On Linux, unpack the ZIP or RAR, then choose Game data… → Import XBLA package… and select the content file inside.

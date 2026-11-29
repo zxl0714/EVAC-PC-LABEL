@@ -5,6 +5,9 @@
 #include <functional>
 #include <mutex>
 
+#include <string_view>
+
+namespace cave { class Ini; }
 struct SDL_Window;
 union SDL_Event;
 struct NativeDisplaySettings;
@@ -16,6 +19,7 @@ public:
     bool OpenSdl(const NativeDisplaySettings& display, bool visible, Key key, void (*marker)());
     bool CloseSdl();
     bool WaitForClose(unsigned milliseconds);
+    void RequestClose();
     void Event(const union SDL_Event& event);
     std::atomic<SDL_Window*> window{};
     Ketsui::GpuCore::LinuxWindow surface{};
@@ -30,4 +34,4 @@ private:
 }
 // Called by the process main thread. Guest callbacks run separately so blocking
 // video, gamepad or kernel calls do not stop SDL window events.
-int RunNativeVideoSession(std::function<int()> guest);
+int RunNativeVideoSession(std::function<int()> guest, const cave::Ini* config=nullptr, std::string_view game={});

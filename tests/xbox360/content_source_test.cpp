@@ -8,7 +8,11 @@
 #include <stdexcept>
 
 void Require(bool value,const char* reason) {if (!value) throw std::runtime_error(reason);}
+#ifdef _WIN32
 int wmain(int argc,wchar_t** argv) {
+#else
+int main(int argc,char** argv) {
+#endif
     try {
         namespace fs=std::filesystem;
         using namespace rex;

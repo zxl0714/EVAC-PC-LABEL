@@ -3,11 +3,6 @@
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
-#ifdef _WIN32
-#include <Windows.h>
-#else
-#include <dlfcn.h>
-#endif
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -99,61 +94,43 @@ inline bool PadSourceActive(std::string_view source,const PadSnapshot& state,boo
 
 class InputDevices {
 public:
-    explicit InputDevices(const fs::path& root) {
-#ifdef _WIN32
-        module_=LoadLibraryExW(DataChild(root,"runtime/ps2/SDL3.dll").c_str(),nullptr,
-                              LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-#else
-        module_=dlopen(DataChild(root,"runtime/ps2/libSDL3.so.0").c_str(),RTLD_LOCAL|RTLD_NOW);
-#endif
-        if(!module_)throw std::runtime_error("Cannot load SDL3 for controller settings");
-        try {
-#define EVAC_LOAD_SDL(name) name=Load<decltype(name)>("SDL_" #name)
-            EVAC_LOAD_SDL(InitSubSystem);EVAC_LOAD_SDL(QuitSubSystem);EVAC_LOAD_SDL(SetMainReady);
-            EVAC_LOAD_SDL(SetHint);EVAC_LOAD_SDL(GetJoysticks);EVAC_LOAD_SDL(GetJoystickNameForID);
-            EVAC_LOAD_SDL(GetJoystickGUIDForID);EVAC_LOAD_SDL(GUIDToString);EVAC_LOAD_SDL(OpenJoystick);
-            EVAC_LOAD_SDL(CloseJoystick);EVAC_LOAD_SDL(JoystickConnected);EVAC_LOAD_SDL(UpdateJoysticks);
-            EVAC_LOAD_SDL(FlushEvents);EVAC_LOAD_SDL(GetNumJoystickAxes);EVAC_LOAD_SDL(GetNumJoystickButtons);
-            EVAC_LOAD_SDL(GetNumJoystickHats);EVAC_LOAD_SDL(GetJoystickAxis);EVAC_LOAD_SDL(GetJoystickButton);
-            EVAC_LOAD_SDL(GetJoystickHat);EVAC_LOAD_SDL(GetGamepadMappingForID);EVAC_LOAD_SDL(GetGamepadPlayerIndexForID);EVAC_LOAD_SDL(IsGamepad);EVAC_LOAD_SDL(free);
-#undef EVAC_LOAD_SDL
-            SetMainReady();
-            SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS,"1");
-            if(!InitSubSystem(SDL_INIT_GAMEPAD))throw std::runtime_error("Cannot initialize SDL3 controller settings");
-        }catch(...) {CloseModule();throw;}
+    InputDevices() {
+        SDL_SetMainReady();
+        SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS,"1");
+        if(!SDL_InitSubSystem(SDL_INIT_GAMEPAD))
+            throw std::runtime_error(std::string("Cannot initialize controller input: ")+SDL_GetError());
     }
     ~InputDevices() {
-        if(joystick_)CloseJoystick(joystick_);
-        QuitSubSystem(SDL_INIT_GAMEPAD);
-        CloseModule();
+        if(joystick_)SDL_CloseJoystick(joystick_);
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
     }
     InputDevices(const InputDevices&)=delete;
     InputDevices& operator=(const InputDevices&)=delete;
     struct Device {SDL_JoystickID id{};std::string name,guid;int player_index=-1;bool gamepad{};bool operator==(const Device&)const=default;};
-    void Update() {UpdateJoysticks();FlushEvents(SDL_EVENT_FIRST,SDL_EVENT_LAST);}
+    void Update() {SDL_UpdateJoysticks();SDL_FlushEvents(SDL_EVENT_FIRST,SDL_EVENT_LAST);}
     std::vector<Device> List() {
         int count{};
-        auto ids=std::unique_ptr<SDL_JoystickID,decltype(free)>(GetJoysticks(&count),free);
+        auto ids=std::unique_ptr<SDL_JoystickID,decltype(&SDL_free)>(SDL_GetJoysticks(&count),SDL_free);
         std::vector<Device> result;
         for(int i=0;ids && i<count;++i) {
             const auto id=ids.get()[i];
-            char guid[33]{};GUIDToString(GetJoystickGUIDForID(id),guid,sizeof(guid));
-            const char* name=GetJoystickNameForID(id);
-            result.push_back({id,name?name:"Controller",guid,GetGamepadPlayerIndexForID(id),IsGamepad(id)});
+            char guid[33]{};SDL_GUIDToString(SDL_GetJoystickGUIDForID(id),guid,sizeof(guid));
+            const char* name=SDL_GetJoystickNameForID(id);
+            result.push_back({id,name?name:"Controller",guid,SDL_GetGamepadPlayerIndexForID(id),SDL_IsGamepad(id)});
         }
         return result;
     }
     bool Select(SDL_JoystickID id) {
-        if(joystick_)CloseJoystick(joystick_);
-        joystick_=id?OpenJoystick(id):nullptr;
+        if(joystick_)SDL_CloseJoystick(joystick_);
+        joystick_=id?SDL_OpenJoystick(id):nullptr;
         return joystick_!=nullptr;
     }
     using Joystick=std::unique_ptr<SDL_Joystick,decltype(&SDL_CloseJoystick)>;
     Joystick Open(SDL_JoystickID id) {
-        return Joystick(OpenJoystick(id),CloseJoystick);
+        return Joystick(SDL_OpenJoystick(id),SDL_CloseJoystick);
     }
     PadMap Defaults(SDL_JoystickID id) {
-        auto mapping=std::unique_ptr<char,decltype(free)>(GetGamepadMappingForID(id),free);
+        auto mapping=std::unique_ptr<char,decltype(&SDL_free)>(SDL_GetGamepadMappingForID(id),SDL_free);
         if(!mapping)return {};
         std::string_view text(mapping.get());
         const auto first=text.find(',');if(first==text.npos)return {};
@@ -163,38 +140,13 @@ public:
     PadSnapshot Read() {return Read(joystick_);}
     PadSnapshot Read(SDL_Joystick* joystick) {
         PadSnapshot result;
-        if(!joystick || !JoystickConnected(joystick))return result;
-        for(int i=0,n=std::min(256,GetNumJoystickButtons(joystick));i<n;++i)result.buttons.push_back(GetJoystickButton(joystick,i));
-        for(int i=0,n=std::min(64,GetNumJoystickAxes(joystick));i<n;++i)result.axes.push_back(GetJoystickAxis(joystick,i));
-        for(int i=0,n=std::min(32,GetNumJoystickHats(joystick));i<n;++i)result.hats.push_back(GetJoystickHat(joystick,i));
+        if(!joystick || !SDL_JoystickConnected(joystick))return result;
+        for(int i=0,n=std::min(256,SDL_GetNumJoystickButtons(joystick));i<n;++i)result.buttons.push_back(SDL_GetJoystickButton(joystick,i));
+        for(int i=0,n=std::min(64,SDL_GetNumJoystickAxes(joystick));i<n;++i)result.axes.push_back(SDL_GetJoystickAxis(joystick,i));
+        for(int i=0,n=std::min(32,SDL_GetNumJoystickHats(joystick));i<n;++i)result.hats.push_back(SDL_GetJoystickHat(joystick,i));
         return result;
     }
 private:
-    template<class Fn> Fn Load(const char* name) {
-#ifdef _WIN32
-        const auto address=GetProcAddress(module_,name);
-#else
-        const auto address=dlsym(module_,name);
-#endif
-        if(!address)throw std::runtime_error(std::string("SDL3 controller API is unavailable: ")+name);
-        return reinterpret_cast<Fn>(address);
-    }
-#ifdef _WIN32
-    HMODULE module_{};
-    void CloseModule() { FreeLibrary(module_); }
-#else
-    void* module_{};
-    void CloseModule() { dlclose(module_); }
-#endif
     SDL_Joystick* joystick_{};
-#define EVAC_SDL_MEMBER(name) decltype(&SDL_##name) name{}
-    EVAC_SDL_MEMBER(InitSubSystem);EVAC_SDL_MEMBER(QuitSubSystem);EVAC_SDL_MEMBER(SetMainReady);
-    EVAC_SDL_MEMBER(SetHint);EVAC_SDL_MEMBER(GetJoysticks);EVAC_SDL_MEMBER(GetJoystickNameForID);
-    EVAC_SDL_MEMBER(GetJoystickGUIDForID);EVAC_SDL_MEMBER(GUIDToString);EVAC_SDL_MEMBER(OpenJoystick);
-    EVAC_SDL_MEMBER(CloseJoystick);EVAC_SDL_MEMBER(JoystickConnected);EVAC_SDL_MEMBER(UpdateJoysticks);
-    EVAC_SDL_MEMBER(FlushEvents);EVAC_SDL_MEMBER(GetNumJoystickAxes);EVAC_SDL_MEMBER(GetNumJoystickButtons);
-    EVAC_SDL_MEMBER(GetNumJoystickHats);EVAC_SDL_MEMBER(GetJoystickAxis);EVAC_SDL_MEMBER(GetJoystickButton);
-    EVAC_SDL_MEMBER(GetJoystickHat);EVAC_SDL_MEMBER(GetGamepadMappingForID);EVAC_SDL_MEMBER(GetGamepadPlayerIndexForID);EVAC_SDL_MEMBER(IsGamepad);EVAC_SDL_MEMBER(free);
-#undef EVAC_SDL_MEMBER
 };
 }

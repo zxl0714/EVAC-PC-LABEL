@@ -1,15 +1,22 @@
 #include "extract.h"
-#include <windows.h>
+#ifdef _WIN32
+#include "common/windows_publish.h"
 #include <objbase.h>
+#else
+#include <glib.h>
+#include <fcntl.h>
+#include <cstdio>
+#include <cstdlib>
+#endif
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <cwctype>
 #include <fstream>
 #include <map>
 #include <set>
 #include <span>
 #include <stdexcept>
+#include <system_error>
 #include <vector>
 
 namespace xboxextract {
@@ -27,32 +34,46 @@ uint32_t Number(std::span<const unsigned char> data, size_t at, unsigned count) 
   for (unsigned i = 0; i < count; ++i) result |= uint32_t(data[at+i]) << (8*i);
   return result;
 }
+#ifdef _WIN32
 struct OrdinalLess {
   bool operator()(const std::wstring& a, const std::wstring& b) const {
     return CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(), static_cast<int>(b.size()), TRUE) == CSTR_LESS_THAN;
   }
 };
-std::wstring Filename(std::span<const unsigned char> bytes) {
-  const auto size = static_cast<int>(bytes.size());
-  const auto raw = reinterpret_cast<const char*>(bytes.data());
-  const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, raw, size, nullptr, 0);
-  Require(length > 0, "Unsupported filename encoding in the ISO.");
-  std::wstring name(length, L'\0');
-  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, raw, size, name.data(), length);
-  Require(name != L"." && name != L".." && name.back() != L'.' && name.back() != L' ', "Unsafe filename in the ISO.");
-  for (auto c : name) Require(c >= 32 && std::wstring_view(L"<>:\"/\\|?*").find(c) == std::wstring_view::npos, "Unsafe filename in the ISO.");
-  auto stem = name.substr(0, name.find(L'.'));
-  std::transform(stem.begin(), stem.end(), stem.begin(), [](wchar_t c) { return std::towupper(c); });
-  const bool device = stem == L"CON" || stem == L"PRN" || stem == L"AUX" || stem == L"NUL" ||
-    (stem.size() == 4 && (stem.starts_with(L"COM") || stem.starts_with(L"LPT")) &&
-      ((stem[3] >= L'1' && stem[3] <= L'9') || stem[3] == L'\u00b9' || stem[3] == L'\u00b2' || stem[3] == L'\u00b3'));
-  Require(!device, "Reserved Windows filename in the ISO.");
-  return name;
+using NameSet = std::set<std::wstring,OrdinalLess>;
+auto NameKey(const fs::path& path) { return path.generic_wstring(); }
+bool IsRootProgram(const fs::path& path) { return _wcsicmp(path.c_str(), L"default.xex") == 0; }
+#else
+using NameSet = std::set<std::u32string>;
+auto NameKey(const fs::path& path) {
+  auto key=path.generic_u32string();
+  for(auto& character:key)character=g_unichar_toupper(character);
+  return key;
+}
+bool IsRootProgram(const fs::path& path) { return g_ascii_strcasecmp(path.c_str(),"default.xex")==0; }
+#endif
+
+fs::path Filename(std::span<const unsigned char> bytes) {
+  const fs::path path{std::u8string(bytes.begin(),bytes.end())};
+  auto name=path.u32string();
+  Require(!name.empty() && name != U"." && name != U".." && name.back()!=U'.' && name.back()!=U' ', "Unsafe filename in the ISO.");
+  for(auto c:name)Require(c>=32 && std::u32string_view(U"<>:\"/\\|?*").find(c)==std::u32string_view::npos, "Unsafe filename in the ISO.");
+  auto stem=name.substr(0,name.find(U'.'));
+  for(auto& c:stem)if(c>=U'a' && c<=U'z')c-=U'a'-U'A';
+  const bool device=stem==U"CON" || stem==U"PRN" || stem==U"AUX" || stem==U"NUL" ||
+    (stem.size()==4 && (stem.starts_with(U"COM") || stem.starts_with(U"LPT")) &&
+     ((stem[3]>=U'1' && stem[3]<=U'9') || stem[3]==U'¹' || stem[3]==U'²' || stem[3]==U'³'));
+  Require(!device,"Reserved Windows filename in the ISO.");
+  return path;
 }
 void NoLinks(const fs::path& path) {
   for (auto part = path; !part.empty();) {
+#ifdef _WIN32
     const auto flags = GetFileAttributesW(part.c_str());
     Require(flags == INVALID_FILE_ATTRIBUTES || !(flags & FILE_ATTRIBUTE_REPARSE_POINT), "Choose an output folder without linked directories.");
+#else
+    Require(!fs::is_symlink(fs::symlink_status(part)), "Choose an output folder without linked directories.");
+#endif
     auto parent = part.parent_path();
     if (parent == part) break;
     part = parent;
@@ -87,7 +108,7 @@ class Disc {
     std::vector<Entry> result;
     Walk(root_, {}, result, cancel, 0);
     Require(std::any_of(result.begin(), result.end(), [](const Entry& e) {
-      return !e.directory && _wcsicmp(e.name.c_str(), L"default.xex") == 0;
+      return !e.directory && IsRootProgram(e.name);
     }), "This is not an Xbox 360 game disc (default.xex is missing).");
     return result;
   }
@@ -120,7 +141,7 @@ class Disc {
               (after == ranges.begin() || std::prev(after)->second <= at), "Overlapping or cyclic disc directory tree.");
       ranges.emplace(at, end);
       const auto name = parent / Filename(std::span(table).subspan(at+14,length));
-      Require(names_.insert(name.generic_wstring()).second, "Duplicate file path in the ISO.");
+      Require(names_.insert(NameKey(name)).second, "Duplicate file path in the ISO.");
       Require(result.size() < 250000, "The ISO contains too many files.");
       const auto extent = Sector(Number(table,at+4,4), Number(table,at+8,4));
       const bool folder = (table[at+12] & 0x10) != 0;
@@ -134,12 +155,36 @@ class Disc {
   std::ifstream input_;
   Extent root_;
   std::set<uint64_t> directories_;
-  std::set<std::wstring,OrdinalLess> names_;
+  NameSet names_;
 };
-struct Handle {
-  HANDLE value = INVALID_HANDLE_VALUE;
-  ~Handle() { if (value != INVALID_HANDLE_VALUE) CloseHandle(value); }
+#ifdef _WIN32
+struct OutputFile {
+  HANDLE value;
+  explicit OutputFile(const fs::path& target)
+      : value(CreateFileW(target.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr)) {
+    Require(value!=INVALID_HANDLE_VALUE,"Cannot create an extracted file.");
+  }
+  ~OutputFile(){ CloseHandle(value); }
+  void Write(std::span<const unsigned char> data) {
+    DWORD written{};
+    Require(WriteFile(value,data.data(),static_cast<DWORD>(data.size()),&written,nullptr) && written==data.size(),
+            "Cannot write an extracted file. Check free space and folder permissions.");
+  }
+  void Finish() {}
 };
+#else
+struct OutputFile {
+  std::ofstream stream;
+  explicit OutputFile(const fs::path& target) {
+    stream.exceptions(std::ios::badbit | std::ios::failbit);
+    stream.open(target,std::ios::binary | std::ios::out | std::ios::noreplace);
+  }
+  void Write(std::span<const unsigned char> data) {
+    stream.write(reinterpret_cast<const char*>(data.data()),data.size());
+  }
+  void Finish(){ stream.close(); }
+};
+#endif
 }
 
 fs::path Extract(const Options& options, const ProgressCallback& progress, const std::atomic_bool& cancel) {
@@ -154,10 +199,16 @@ fs::path Extract(const Options& options, const ProgressCallback& progress, const
   Progress state;
   for (const auto& entry : entries) if (!entry.directory) state.total += entry.extent.bytes;
   Require(fs::space(output.parent_path()).available >= state.total, "Not enough free space in the output location.");
+#ifdef _WIN32
   GUID guid{}; Require(SUCCEEDED(CoCreateGuid(&guid)), "Cannot create a temporary folder name.");
   wchar_t id[40]{}; StringFromGUID2(guid, id, 40);
   const auto stage = output.parent_path() / (L".xbox360-extract-" + std::wstring(id));
   Require(fs::create_directory(stage), "Cannot create the extraction folder.");
+#else
+  auto path_template=(output.parent_path()/".xbox360-extract-XXXXXX").string();
+  Require(mkdtemp(path_template.data())!=nullptr,"Cannot create the extraction folder.");
+  const fs::path stage(path_template);
+#endif
   // Every cleanup path is the unique, absolute sibling created above, never
   // the user's destination. Only the files created by this invocation are owned.
   std::vector<fs::path> owned{stage};
@@ -173,30 +224,37 @@ fs::path Extract(const Options& options, const ProgressCallback& progress, const
         owned.push_back(target);
         continue;
       }
-      Handle file{CreateFileW(target.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr)};
-      Require(file.value != INVALID_HANDLE_VALUE, "Cannot create an extracted file.");
+      OutputFile file(target);
       owned.push_back(target);
-      state.file = entry.name.generic_wstring();
+      state.file = entry.name;
       for (uint64_t copied = 0; copied < entry.extent.bytes;) {
         CheckCancel(cancel);
         const auto count = static_cast<size_t>(std::min<uint64_t>(buffer.size(), entry.extent.bytes-copied));
         disc.Read(entry.extent.offset+copied, std::span(buffer).first(count));
-        DWORD written{};
-        Require(WriteFile(file.value, buffer.data(), static_cast<DWORD>(count), &written, nullptr) && written == count, "Cannot write an extracted file. Check free space and folder permissions.");
+        file.Write(std::span(buffer).first(count));
         copied += count; state.done += count;
         const auto now = std::chrono::steady_clock::now();
         if (progress && now-reported >= std::chrono::milliseconds(100)) { progress(state); reported = now; }
       }
+      file.Finish();
     }
+#ifdef _WIN32
+    const auto error=cave::PublishNewDirectory(stage,output,[&] {
+      CheckCancel(cancel);
+      NoLinks(output.parent_path());
+    });
+    if(error)throw std::system_error(error,std::system_category(),"Cannot publish extracted directory");
+#else
     CheckCancel(cancel);
     NoLinks(output.parent_path());
-    // MoveFile does not replace a destination created while extraction ran.
-    Require(MoveFileW(stage.c_str(), output.c_str()) != 0, "Cannot publish extraction. The destination may already exist.");
+    if(renameat2(AT_FDCWD,stage.c_str(),AT_FDCWD,output.c_str(),RENAME_NOREPLACE)!=0)
+      throw std::system_error(errno,std::generic_category(),"Cannot publish extracted directory");
+#endif
   } catch (...) {
     for (auto i = owned.rbegin(); i != owned.rend(); ++i) { std::error_code error; fs::remove(*i, error); }
     throw;
   }
-  state.done = state.total; state.file = L"Complete";
+  state.done = state.total; state.file = "Complete";
   // A UI notification failure must not undo an already published directory.
   if (progress) { try { progress(state); } catch (...) {} }
   return output;

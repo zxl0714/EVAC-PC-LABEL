@@ -68,7 +68,7 @@ struct StfsPackage::Impl {
     Need(offset<=size && kBlock<=size-offset,"Truncated package data block");return offset;
   }
   void Load(const fs::path& source,bool verify,uint32_t content_type) {
-    Need(content_type==2 || content_type==0xD0000 || content_type==kStfsTitleUpdate,"Unsupported content type");
+    Need(content_type==2 || content_type==kStfsArcadeGame || content_type==kStfsTitleUpdate,"Unsupported content type");
     NoLinks(source);
 #ifdef _WIN32
     file=CreateFileW(source.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -98,7 +98,7 @@ struct StfsPackage::Impl {
     Digest sha1(Digest::Sha1),sha256(Digest::Sha256);
     const auto check=[&](uint32_t block) {
       Need(used.insert(block).second,"Reused package block or cyclic chain");const auto at=Offset(block);
-      if(verify) {sha1.Add(data+at,kBlock);const auto value=sha1.Finish<20>();Need(!std::memcmp(value.data(),data+HashOffset(block),20),"DLC block checksum mismatch");}
+      if(verify) {sha1.Add(data+at,kBlock);const auto value=sha1.Finish<20>();Need(!std::memcmp(value.data(),data+HashOffset(block),20),"Package block checksum mismatch");}
       return at;
     };
     const auto next=[&](uint32_t block){return Number(HashOffset(block)+21,3);};
@@ -123,7 +123,7 @@ struct StfsPackage::Impl {
       if(verify){constexpr char hex[]="0123456789abcdef";for(auto byte:sha256.Finish<32>()){entry.sha256+=hex[byte>>4];entry.sha256+=hex[byte&15];}}
       files.push_back(std::move(entry));
     }
-    Need(!files.empty(),"Empty DLC container");verified=verify;
+    Need(!files.empty(),"Empty content package");verified=verify;
   }
 };
 StfsPackage::StfsPackage(const fs::path& source,bool verify,uint32_t content_type):impl_(std::make_unique<Impl>()){impl_->Load(source,verify,content_type);}
@@ -131,17 +131,17 @@ StfsPackage::~StfsPackage()=default;
 uint32_t StfsPackage::TitleId()const{return impl_->title;}
 const std::vector<StfsFile>& StfsPackage::Files()const{return impl_->files;}
 void StfsPackage::Extract(const fs::path& output)const {
-  Need(impl_->verified,"DLC extraction requires verified data");NoLinks(output);
-  Need(!fs::exists(output),"DLC cache destination already exists");fs::create_directories(output.parent_path());
-  Need(fs::create_directory(output),"Cannot create DLC cache destination");
+  Need(impl_->verified,"Package extraction requires verified data");NoLinks(output);
+  Need(!fs::exists(output),"Extraction destination already exists");fs::create_directories(output.parent_path());
+  Need(fs::create_directory(output),"Cannot create extraction destination");
   for(const auto& entry:impl_->files) {
     const auto target=DataChild(output,entry.path);NoLinks(target);fs::create_directories(target.parent_path());
 #ifdef _WIN32
     HANDLE handle=CreateFileW(target.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
-    Need(handle!=INVALID_HANDLE_VALUE,"Cannot create DLC cache file");
+    Need(handle!=INVALID_HANDLE_VALUE,"Cannot create extracted file");
     try {
       auto remaining=entry.bytes;
-      for(const auto at:entry.offsets){const auto amount=std::min(remaining,kBlock);DWORD written{};Need(WriteFile(handle,impl_->data+at,amount,&written,nullptr) && written==amount,"Cannot write DLC cache file");remaining-=amount;}
+      for(const auto at:entry.offsets){const auto amount=std::min(remaining,kBlock);DWORD written{};Need(WriteFile(handle,impl_->data+at,amount,&written,nullptr) && written==amount,"Cannot write extracted file");remaining-=amount;}
     } catch(...){CloseHandle(handle);throw;}
     CloseHandle(handle);
 #else

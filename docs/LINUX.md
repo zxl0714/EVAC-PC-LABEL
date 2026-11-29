@@ -1,24 +1,36 @@
 # Native Linux build
 
-The native x86-64 package includes the GTK launcher and the game runtimes chosen at build time. The launcher lists the installed titles. Xbox 360 and PS4 community rankings and replays use the system libcurl (7.66 or later).
+The native x86-64 package includes the launcher, game covers and the runtimes chosen at build time. Xbox 360 and PS4 community rankings and replays use libcurl (7.66 or later).
 
 ## Run
 
-For a new installation, create a writable folder and extract the archive into it. To update, close the launcher and all running games, then extract the new archive into the folder containing `evac-pc-label`, replacing existing files. This preserves your settings, saves, game data and installed external games.
+Extract the archive into a writable folder and open `EVAC PC LABEL`. Your old `evac-pc-label` shortcut still works.
 
-Run `./evac-pc-label`, choose **Game data…**, select the chosen game’s data directory and select **Launch game**. The launcher remembers the directory in `user-data/config.ini`. From a terminal, `./evac-pc-label --game guwange` starts the same game with the same settings and saves.
+Full releases from v0.11.0 check for updates. When a newer release is available, a red dot appears near the language selector. Click it and choose **Restart and update** once the download is ready. To turn off update checks, set `check_for_updates=false` under `[collection]` in the config file.
+
+To upgrade from either v0.10.8 Linux test package, close the launcher and games, then extract the new archive into the folder that contains your existing `evac-pc-label`, replacing program files. If your old archive had a versioned outer folder, extract inside it. You can also update later releases this way.
+
+Each folder under `game-data/` contains placement instructions. To play from another folder, select the game and use **Game data… → Choose data folder…**. To copy an unpacked game into its collection folder, choose **Copy into collection…** and select the source folder. The launcher verifies the copy and preserves any existing placement guides or X Arrange music. If two copies of a track differ, it reports the conflict and keeps the original files. Use **Launch game** to start. From a terminal, `"./EVAC PC LABEL" --game guwange` uses the same settings and saves. Use `--data-dir` or `--profile` to select a different location or save profile for one launch.
+
+For an Xbox 360 disc ISO, select its game card and choose **Game data… → Import Xbox 360 disc image…**. For Guwange, unpack the ZIP or RAR first, then select **Import XBLA package…** and choose the content file inside. The launcher extracts and verifies the game in its collection folder. Right-click a game card and choose **Game data details** to see the data path, any missing files and, for Futari, the status of both add-ons.
 
 For Futari, put optional Black Label and Ver 1.01 content under `game-data/futari/dlc/`. The game checks and mounts each add-on separately. For SaiDaiOuJou, place the supported disc TU 1.01 or its three extracted patches next to `default.xex`. The launcher prepares any missing patches and selects the matching runtime.
 
-For DonPachi and DoDonPachi, extract the author's Linux x64 release into `external/DonPachi-Recomp/` or `external/DoDonPachi-Recomp/`, with the executable next to `EVAC-Setup.txt`. Install the system SDL2 runtime. Select the folder holding your ROM ZIP in the launcher. [DonPachi releases](https://github.com/CapsLock4284/DonPachi-Recomp/releases) · [DoDonPachi releases](https://github.com/CapsLock4284/DoDonPachi-Recomp/releases).
+For DonPachi and DoDonPachi, extract the author's Linux x64 release into `external/DonPachi-Recomp/` or `external/DoDonPachi-Recomp/`, keeping the folder from the archive or placing the executable next to `EVAC-Setup.txt`. Install the system SDL2 runtime. Select the folder holding your ROM ZIP in the launcher. [DonPachi releases](https://github.com/CapsLock4284/DonPachi-Recomp/releases) · [DoDonPachi releases](https://github.com/CapsLock4284/DoDonPachi-Recomp/releases).
 
-For PS4 games, select the extracted game directory containing `eboot.bin` and `sce_sys/`. The runtime verifies the supported data and prepares a cache on first launch. PS4 uses Vulkan for graphics and the system FFmpeg libraries for movies. Ketsui X Arrange uses the packaged Xbox audio decoder. The PS4 DaiOuJou menu integration for the optional PS2 Death Label mode is currently available on Windows.
+For the eandis edition of SaiDaiOuJou, extract the Linux amd64 release into `external/SDOJ-Recomp/`. Keep the included libraries beside the executable. Place TU 1.01 alongside your disc data in `game-data/sdoj/` and turn on **eandis** on the desktop game card. If the game window closes while its process is still running, the launcher offers to end it the next time you start a game or quit. [SDOJ-Recomp releases](https://github.com/eandis/SDOJ-Recomp/releases).
 
-For the four PS2 games, select the folder containing the supported disc image. Use the Japanese disc for Ibara, ESPGaluda and DoDonPachi DaiOuJou, or the US disc for R-Type Final. R-Type Final also uses the system FFmpeg libraries for its movies (libavcodec, libavutil and libswscale).
+For PS4 games, select the extracted directory containing `eboot.bin` and `sce_sys/`, or choose **Game data… → Import PS4 PKG…**. Select the base PKG and optionally its matching update. Leave each passcode blank for the default of 32 zeros. The launcher verifies the combined data before placing it in the collection. The runtime verifies the data and prepares a cache on first launch. PS4 uses Vulkan for graphics. PS4 movies and the R-Type Final opening use the FFmpeg libraries included in `runtime/media/lib/`. Ketsui X Arrange uses the packaged Xbox audio decoder. If your build includes PS2 DaiOuJou, set up its game disc in the launcher. Death Label will then appear in PS4 DaiOuJou’s Direct Menu. Choose Quit from the in-game pause menu to return.
 
-Use a working X11 or XWayland display, Vulkan driver, GTK 3 and a PulseAudio-compatible output. Xbox 360 and PS4 games require libcurl. WSL 2 can use WSLg. Rendering speed depends on the Vulkan device available to the Linux distribution. Game logs are under `logs/<game-id>/`.
+Use **Controls** on the desktop to set keyboard, controller and arcade-stick bindings for either player. Choose **All games** or **Current game**. Big Picture uses the global navigation bindings. For built-in games, **Exit game** starts unbound. You can assign a single key or button, or a two-input combination, to leave a game launched from the desktop, Big Picture or the command line. For the two external arcade games, configure controls in the game itself.
 
-The v0.10.8 x86-64 test package built on Ubuntu 24.04 requires glibc 2.38 or later and a libstdc++ that provides `GLIBCXX_3.4.32`. All five PS4 titles load the FFmpeg 6 shared libraries at startup. If the loader reports a missing `libavformat.so.60`, check `ldd runtime/ps4/evac-ps4` from the extracted folder. On Ubuntu 24.04 the runtime packages are `libavformat60 libavcodec60 libavutil58 libswscale7 libswresample4`. R-Type Final uses the codec, utility and scaling libraries from the same set.
+For the four PS2 games, select the ISO or CHD image, or its containing folder. Use the Japanese disc for Ibara, ESPGaluda and DoDonPachi DaiOuJou, or the US disc for R-Type Final.
+
+The launcher runs on X11 or Wayland. The package includes Qt, its display and image plugins, CJK fonts, libcurl and the media decoders used by the games. You can keep your distribution's version of FFmpeg.
+
+Use an x86-64 Linux desktop with a working graphics driver, Vulkan and PulseAudio-compatible audio. Keep XWayland available for games that open an X11 window. The Ubuntu 24.04 build requires glibc 2.38 or later and libstdc++ with `GLIBCXX_3.4.32`. WSL 2 can use WSLg. Game logs are under `logs/<game-id>/`.
+
+Select **Upload logs** to choose a recent play session or startup error. To send a file for the selected game, choose **Upload file**. You can add a note before sending and copy the report ID afterwards.
 
 ## Build in Linux or WSL
 
