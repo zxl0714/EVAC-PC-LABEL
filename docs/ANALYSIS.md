@@ -1,5 +1,7 @@
 # 分析与诊断工具
 
+文中的版本化测量保留当时的运行记录和脚本名。依赖旧采样、旧源码或私有探针的实验保存在维护者本机。当前可直接处理新日志的工具和用法见[排查与验证](../FOR_AGENT.md#排查与验证)。
+
 <a id="ps2-daioujou-timing"></a>
 
 ## v0.10.0 · PS2 大往生的输入与帧节拍
@@ -554,7 +556,7 @@ READ、WRITE 地址判断和访问实现保留为共享函数，避免 O2 在各
 
 ### 第一轮结果
 
-`scripts/ps2_compact.py` 在生成前将属于同一函数的内部入口归入共享函数体，
+`tools/collection/ps2_compact.py` 在生成前将属于同一函数的内部入口归入共享函数体，
 再检查实际生成结果是否仍能从原 PC 恢复。独立入口、跨范围入口、原生处理入口
 和分支延迟槽入口保留独立实现；各覆盖模块单独处理。配置与收益报告沿用同一套
 PS2 工具，不修改生成后的游戏 C++。开发用法见 [PS2 tools](../tools/ps2/README.md)。
@@ -1006,7 +1008,7 @@ GPU 数字来自现有批次首尾 timestamp，包含批次内依赖，不是独
 
 沿用 README 的平均取样等待 8.333 ms 及同机历史呈现后段预算 3.300679 ms，NEO 四作总估算为 17.12／17.30／19.57／18.52 ms，主表取整为 17／17／20／19 ms。该估算不含设备输入、显示器扫描与面板响应。本轮使用相同后段预算比较 NEO 分支；没有重新测量物理显示链。旧版大往生 16 ms、弹铳 31 ms 来自其他代表时点，NEO 收益采用本轮同场景配对值，不能直接相减归因。ESP Ra.De. 两侧 19.22／19.57 ms 分处取整边界，实际差为约 0.35 ms。
 
-复核入口：`tools/latency/review_ketsui_neo.py`、`review_daioujou_neo.py`、`review_esprade_neo.py`、`review_feveron_neo.py`。每份报告绑定原始 trace／像素、构建清单、实际启动配置快照与首次呈现拥有关系；报告位于 `.local/input-latency-v080-r1/v082-*-neo-comparison-r1.json`。前三作 GPU／CPU／节拍由 `review_ps4_neo_workload.py` 复核，结果在 `.local/v082/*-paired-work-r2.json`（ESP 为 r1）；弹铳为 `feveron-paired-gpu-pacing-r2.json`。
+复核入口：`.local/one-off/input-latency/tools/latency/review_ketsui_neo.py`、`review_daioujou_neo.py`、`review_esprade_neo.py`、`review_feveron_neo.py`。每份报告绑定原始 trace／像素、构建清单、实际启动配置快照与首次呈现拥有关系；报告位于 `.local/input-latency-v080-r1/v082-*-neo-comparison-r1.json`。前三作 GPU／CPU／节拍由 `review_ps4_neo_workload.py` 复核，结果在 `.local/v082/*-paired-work-r2.json`（ESP 为 r1）；弹铳为 `feveron-paired-gpu-pacing-r2.json`。
 
 ### 实现与正确性
 
@@ -1020,7 +1022,7 @@ NEO 档位在客体启动与 GPU 创建前确定，使用对应的 GNM 350 初�
 
 这轮首先确认了测量接口的限制：NVIDIA Vulkan 驱动暴露的 DXGI 事件与程序自己的 `vkQueuePresentKHR` 调用异步。两个完整、无溢出的 Vulkan 跟踪分别只找到 3 个时间区间包含关系，不能据此确认同一幅图像的因果对应，也不能将驱动内部 DXGI 调用到显示的分布当作 Vulkan Present 到显示的结果。窗口合成、硬件合成独立翻转、独立翻转分别保留，不混算。场景包含标题、菜单和演示画面，不作为第一关响应或代表性 CPU 横评验收。
 
-后续用独立 WSI micro bench 拆开交换链初始化、呈现模式和测量工具本身的影响。工具位于 `tools/latency/Build-VulkanPresentBench.ps1`、`Run-VulkanPresentBench.ps1`；不加载游戏数据，用正常 60 Hz 节拍提交带编号的工作与 Present，记录 GPU 时间戳、QPC 和可选的驱动反馈。`scripts/vulkan_wsi_crosscheck.py` 只连接这个单生产者、单交换链、有界样例的驱动事件，不作为普通游戏的图像对应器。
+后续用独立 WSI micro bench 拆开交换链初始化、呈现模式和测量工具本身的影响。工具位于 `tools/latency/Build-VulkanPresentBench.ps1`、`Run-VulkanPresentBench.ps1`；不加载游戏数据，用正常 60 Hz 节拍提交带编号的工作与 Present，记录 GPU 时间戳、QPC 和可选的驱动反馈。`tools/collection/vulkan_wsi_crosscheck.py` 只连接这个单生产者、单交换链、有界样例的驱动事件，不作为普通游戏的图像对应器。
 
 ### Immediate 初始化路径
 
@@ -1036,9 +1038,9 @@ Vulkan 只保证 FIFO；关闭 `display.vsync` 时现有选择次序为 Immediat
 
 完成 GPU 到独立快照的复制并等待复制 fence 后，立即发布快照，随后继续原有客体节拍等待；不提前报告原游戏 flip 完成。呈现线程在取得交换链图像并完成旧资源等待之后、录制绘图指令之前，再取最新的完整快照。已经进入 Presenting 的图像不能被生产者覆写，相关互斥和 GPU 资源 fence 均保留。
 
-绊地狱 ARCADE／Type-A 第一关的候选 R4 保留 146 幅 ROI 快照，跟踪 50,763 条完整记录且无溢出。已对第一条右移输入做人工画面检查，并以两个不重叠的机体特征复核：12～19 号快照静止，20 号首次右移 4 像素并成功提交，22 号持续右移。原 PadRead 到原核心输入交付为 0.449 ms，核心交付到该响应图像的 CPU Present 为 4.943 ms，合成输入发布到 Present 为 20.827 ms；后者包含这次输入碰到的 15.435 ms 采样相位，不能直接作为均值。证据为 `.local/input-latency-v080-r1/v081-ketsui-first-response-r1.json`，复核入口 `tools/latency/review_ketsui_v081_pixels.py`。仅接受这一条首响应，没有为其声称 p95、物理设备输入或同图像的 OS 采用时间。
+绊地狱 ARCADE／Type-A 第一关的候选 R4 保留 146 幅 ROI 快照，跟踪 50,763 条完整记录且无溢出。已对第一条右移输入做人工画面检查，并以两个不重叠的机体特征复核：12～19 号快照静止，20 号首次右移 4 像素并成功提交，22 号持续右移。原 PadRead 到原核心输入交付为 0.449 ms，核心交付到该响应图像的 CPU Present 为 4.943 ms，合成输入发布到 Present 为 20.827 ms；后者包含这次输入碰到的 15.435 ms 采样相位，不能直接作为均值。证据为 `.local/input-latency-v080-r1/v081-ketsui-first-response-r1.json`，复核入口 `.local/one-off/input-latency/tools/latency/review_ketsui_v081_pixels.py`。仅接受这一条首响应，没有为其声称 p95、物理设备输入或同图像的 OS 采用时间。
 
-另外三个候选已完成代表性进关：大往生 ARCADE／Type-A／Shotia、ESP Ra.De. ARCADE／祐介、弹铳 ARCADE／Type-A。大往生前两轮没有有效的首响应，保留原始数据但不用于延迟结论。R3 改用固定时序缩短选机与采样之间的间隔，148 幅 ROI、57,026 条完整跟踪记录、无溢出；原 PadRead／6700 回调／61250 数字输入交付的 12 条合成输入全部对应。已复核的第一条右移中，12～21 号快照静止，22～24 号依次右移 4／10／14 像素，机体和尾部两个不重叠特征一致；22 号即首次提交的响应图像。原 PadRead 到核心交付为 0.480 ms，核心交付到响应 Present 为 4.006 ms，合成发布到 Present 为 15.428 ms，其中这次采样相位等待 10.941 ms。证据为 `.local/input-latency-v080-r1/v081-daioujou-first-response-r1.json`，复核入口 `tools/latency/review_daioujou_v081_pixels.py`；同样只接受一条首响应，不外推均值、p95 或屏幕发光。
+另外三个候选已完成代表性进关：大往生 ARCADE／Type-A／Shotia、ESP Ra.De. ARCADE／祐介、弹铳 ARCADE／Type-A。大往生前两轮没有有效的首响应，保留原始数据但不用于延迟结论。R3 改用固定时序缩短选机与采样之间的间隔，148 幅 ROI、57,026 条完整跟踪记录、无溢出；原 PadRead／6700 回调／61250 数字输入交付的 12 条合成输入全部对应。已复核的第一条右移中，12～21 号快照静止，22～24 号依次右移 4／10／14 像素，机体和尾部两个不重叠特征一致；22 号即首次提交的响应图像。原 PadRead 到核心交付为 0.480 ms，核心交付到响应 Present 为 4.006 ms，合成发布到 Present 为 15.428 ms，其中这次采样相位等待 10.941 ms。证据为 `.local/input-latency-v080-r1/v081-daioujou-first-response-r1.json`，复核入口 `.local/one-off/input-latency/tools/latency/review_daioujou_v081_pixels.py`；同样只接受一条首响应，不外推均值、p95 或屏幕发光。
 
 ### 取样相位与 VSync 的含义
 
@@ -1156,7 +1158,7 @@ CPU另在关闭GPU图像复制后采样，退出前的实际第一关画面已�
 
 三组相邻原核心回调分别检查1503／1251／1248对，下一轮的调度时钟字段全部接续上一轮**正常更新**的结束值，而非预演结束值，符合保存／恢复路径。这个检查验证了观测字段的回退，不替代各模式的声音、录像和完整状态一致性验收。
 
-复核工具`tools/latency/review_esprade_lookahead.py`重算输入、核心执行、图像特征、首响应身份和时钟回退，检查跟踪／图像均完整且零溢出，并核对构建、配置和原文件哈希。最终报告为`.local/input-latency-v080-r1/v081-esprade-lookahead-cause-r2.json`。保留三份原始前缀`v081-esprade-core-latency-r1`、`v081-esprade-ahead2-r1`、`v081-esprade-ahead1-control-r1`及各自`-trace.csv`、`-pixels.csv`、`-pixels.bin`、`-launch.json`和`-core.json`。
+复核工具`.local/one-off/input-latency/tools/latency/review_esprade_lookahead.py`重算输入、核心执行、图像特征、首响应身份和时钟回退，检查跟踪／图像均完整且零溢出，并核对构建、配置和原文件哈希。最终报告为`.local/input-latency-v080-r1/v081-esprade-lookahead-cause-r2.json`。保留三份原始前缀`v081-esprade-core-latency-r1`、`v081-esprade-ahead2-r1`、`v081-esprade-ahead1-control-r1`及各自`-trace.csv`、`-pixels.csv`、`-pixels.bin`、`-launch.json`和`-core.json`。
 
 按README已有口径，测试2帧路径的预算为8.333ms平均取样等待＋7.655ms内部首响应＋3.301ms复用呈现后段，约19ms。原先40ms是另一组既有小样本结果，其中一次内部响应为40.395ms；本节同程序2→1反转确认的参数收益为16.133ms，不把两轮样本均值的全部差额归因于这一个参数。
 
@@ -1185,7 +1187,7 @@ ESP Ra.De.：低延迟开启 ? (Neo ? 2 : 1) : 0
 
 已有实际`01030`第一关首响应证据仍有效：原PadRead返回后，核心交付+0.480ms、原帧回调结束+1.410ms、响应Present+4.487ms；下一次核心回调在+17.131ms。首张位移画面已经来自本轮核心更新，没有ESP Ra.De.默认路径这次确认的额外一轮等待。这个单例不测量当前低延迟变量值，也不是所有模式的延迟分布，但足以说明不能预期通过切Pro档位再减16.7ms。
 
-离线复核入口`tools/latency/audit_daioujou_lookahead.py`，最终报告`.local/input-latency-v080-r1/daioujou-lookahead-audit-r4/report.json`；绑定六份原程序、解码器、四个布尔设置回调、保存／预演／恢复顺序、外层Neo调用与此前首响应证据的哈希。本次没有启动游戏或修改运行时。
+离线复核入口`.local/one-off/input-latency/tools/latency/audit_daioujou_lookahead.py`，最终报告`.local/input-latency-v080-r1/daioujou-lookahead-audit-r4/report.json`；绑定六份原程序、解码器、四个布尔设置回调、保存／预演／恢复顺序、外层Neo调用与此前首响应证据的哈希。本次没有启动游戏或修改运行时。
 
 ## v0.8.1 低版本 Vulkan 调研
 
@@ -1348,7 +1350,7 @@ py -3.12 tools/latency/finalize_input_latency.py --output .local/input-latency-v
 ## 数据盘点
 
 ```powershell
-py -3.12 scripts/xex_inventory.py game-data/espgaluda2 --output .local/analysis/g2-inventory.json
+py -3.12 tools/collection/xex_inventory.py game-data/espgaluda2 --output .local/analysis/g2-inventory.json
 ```
 
 逐文件计算大小与 SHA-256，并有界读取 XEX2 头中的基址、入口、Title ID 和压缩信息。输出只有元数据，不含资源或程序正文。不指定 `--output` 时只输出到终端；`--xex-lock` 可另外写一份程序元数据用于比较，不会自动更改维护中的版本清单。
@@ -1356,7 +1358,7 @@ py -3.12 scripts/xex_inventory.py game-data/espgaluda2 --output .local/analysis/
 ### 最大往生本体与更新识别
 
 ```powershell
-py -3.12 scripts/sdoj_inputs.py '<已解出的最大往生目录>' --output .local/analysis/sdoj-inputs.json
+py -3.12 tools/collection/sdoj_inputs.py '<已解出的最大往生目录>' --output .local/analysis/sdoj-inputs.json
 ```
 
 这是后续接入的预检，不是启动器的数据清单。它只按固定来源哈希识别光盘／GoD 两组主程序、CA022100／CA022110 模块和对应 TU 1.01；原始光盘 TU 可以任意命名，GoD 使用三个已提取的补丁文件。输入参考位于 games/sdoj/input-references.json，并记录上游提交。
@@ -1373,7 +1375,7 @@ py -3.12 scripts/sdoj_inputs.py '<已解出的最大往生目录>' --output .loc
 
 ```powershell
 ./out/ps4-native/KetsuiNativeProbe.exe --community-replay-profile-check daioujou '<本地压缩附件>'
-py -3.12 scripts/ps4/run_replay_checks.py
+py -3.12 tests/ps4/run_replay_checks.py
 ```
 
 第一个命令显式指定标题；可追加原生榜单编号和原生分值整数核对元数据，不猜测另一游戏或版本。第二个命令用自造的不可游玩数据检查两款结构，并将逐项日志及构建身份保存在新的 `.local/ps4-replay-checks/`。结构校验不写入玩家存档、不执行快照，也不代表游戏内回放已通过。
@@ -1383,10 +1385,8 @@ py -3.12 scripts/ps4/run_replay_checks.py
 先准备本工程的 SDK 和原生分析工具：
 
 ```powershell
-py -3.12 scripts/sdk_sources.py restore
-./scripts/Build-Sdk.ps1 -Jobs 2
-./scripts/Build.ps1 -Games espgaluda2 -NativeOnly -Jobs 2
-py -3.12 scripts/analyze_modules.py --game espgaluda2 --data-dir game-data/espgaluda2 --output .local/analysis/g2-census
+cmake --build --preset windows --target xbox360-checks
+py -3.12 tools/collection/analyze_modules.py --game espgaluda2 --data-dir game-data/espgaluda2 --output .local/analysis/g2-census
 ```
 
 默认检查主程序及七个 overlay；也可以重复指定 `--module default.xex --module dat15.xex`。每个模块使用独立的本机检查进程，记录导入接口、映像区段和输入身份；overlay 另做三次静态装卸载及重叠加载拒绝检查。工具核对 SDK 构建收据和配套 runtime，并在结束时复核整个数据目录未变。
@@ -1398,7 +1398,7 @@ py -3.12 scripts/analyze_modules.py --game espgaluda2 --data-dir game-data/espga
 原生检查实现已移到 backends/xbox360/diagnostics/inspect_xex.cpp，保留 espgaluda2_inspect.exe 的兼容文件名。上述 NativeOnly 构建也会更新此工具；不需要 G2 数据。最大往生使用单独的只读入口：
 
 ```powershell
-py -3.12 scripts/sdoj_analyze.py --data-dir '<最大往生原始解包目录>' --output .local/analysis/sdoj-census
+py -3.12 tools/collection/sdoj_analyze.py --data-dir '<最大往生原始解包目录>' --output .local/analysis/sdoj-census
 ```
 
 识别受支持的光盘／GoD 本体后，分别静态装载 default.xex、CA022100.bin 和 CA022110.bin。两个 .bin 实际是 XEX 模块；沿用同一工具模式，检查其三次装卸载、相同基址互斥与主程序分配不被破坏，并记录各模块的系统接口及区段。报告只证明本体程序静态兼容，不要求或应用 TU，不采用音乐补丁，也不标记完整资源或游戏可玩。工具前后复核的是三个选中程序，不宣称盘点了整个资源目录。
@@ -1408,8 +1408,8 @@ py -3.12 scripts/sdoj_analyze.py --data-dir '<最大往生原始解包目录>' -
 生成过对应游戏的本地重编译代码后，可以检查数据引用但尚未注册的短跳板候选：
 
 ```powershell
-py -3.12 scripts/callback_inventory.py .local/analysis/g2-census --game espgaluda2 --data-dir game-data/espgaluda2 --output .local/analysis/g2-callbacks.json
-py -3.12 scripts/espgaluda2/analyze_community.py .local/analysis/g2-census --data-dir game-data/espgaluda2 --output .local/analysis/g2-community.json
+py -3.12 tools/collection/callback_inventory.py .local/analysis/g2-census --game espgaluda2 --data-dir game-data/espgaluda2 --output .local/analysis/g2-callbacks.json
+py -3.12 tools/collection/espgaluda2/analyze_community.py .local/analysis/g2-census --data-dir game-data/espgaluda2 --output .local/analysis/g2-community.json
 ```
 
 回调检查读取 `generated/espgaluda2/<模块>/*_register.cpp`，结合经过大小和哈希校验的区段筛选候选。候选需要逐项审阅，不自动修改函数声明，也不能据此判断必然存在崩溃。
@@ -1421,7 +1421,7 @@ py -3.12 scripts/espgaluda2/analyze_community.py .local/analysis/g2-census --dat
 ## 已有运行日志
 
 ```powershell
-py -3.12 scripts/analyze_run.py logs/espgaluda2/<单次运行目录> --output .local/analysis/g2-run.json
+py -3.12 tools/collection/analyze_run.py logs/espgaluda2/<单次运行目录> --output .local/analysis/g2-run.json
 ```
 
 也可以直接传入 `game.log`。汇总包括模式加载／卸载、未配对事件、错误、F8 标记和按设备分组的输出音频样本。用户关闭之后的音频样本不参与统计；没有错误行不证明日志完整，输出队列正常也不证明游戏声音命令没有延迟。
@@ -1554,7 +1554,7 @@ py -3.12 scripts/analyze_run.py logs/espgaluda2/<单次运行目录> --output .l
 
 正常模块回调为 `88051350–880513D0`，另一模块为 `880512C8–88051348`，新增首尾观测与既有掩码生成、交换、等待记录对应。主控制器状态 13 的本体分支进一步定位在 `8211F0D4–8211F140`，其选择字段位于对象 +152；TU 对应字段为 +184，插入提前等待的点也不同，不能把主循环的版本差值推广到这里。静态报告为 `.local/analysis/sdoj-latency-static-r1.json`；其中 `.pdata` 的函数地址只是展开元数据，不作为导出表／虚表证明。
 
-新增 `--sdoj_latency_trace=true` 使用模块代、主循环迭代、引擎计数、实际 writer／cursor／published 参数和线程共同记录。初版最多 65,536 条，原生队列探针增加后为 131,072 条；try-lock 失败计数、单调序号和交换序号复读保留；不写客体内存、不重新轮询、不移动调用或删等待。`scripts/sdoj_latency.py` 只接受完整的“逻辑复制 → 该地址生成命令 → 完成 → 发布 → 同一发布序号交给渲染器 → 返回”链；地址复用、渲染中复用、跨模块代、丢失的中间事件或重复日志均不能当作有效来源配对。这仍不自动证明某个具体输入已经改变自机像素，后续需用存活自机的受控方向沿确认。
+新增 `--sdoj_latency_trace=true` 使用模块代、主循环迭代、引擎计数、实际 writer／cursor／published 参数和线程共同记录。初版最多 65,536 条，原生队列探针增加后为 131,072 条；try-lock 失败计数、单调序号和交换序号复读保留；不写客体内存、不重新轮询、不移动调用或删等待。`tools/collection/sdoj_latency.py` 只接受完整的“逻辑复制 → 该地址生成命令 → 完成 → 发布 → 同一发布序号交给渲染器 → 返回”链；地址复用、渲染中复用、跨模块代、丢失的中间事件或重复日志均不能当作有效来源配对。这仍不自动证明某个具体输入已经改变自机像素，后续需用存活自机的受控方向沿确认。
 
 另外复核了两段公共路径：键盘 PollFrame 直接读取 held 状态，pending 只保证短按不会丢失，并非把全部输入固定缓存一帧；SDL GetState 则将 PumpEvents 异步排到 UI 线程后读取已收到的状态，因此“再次调用 XInput”不等于已等待到新的实体设备事件。SDL 要求 PumpEvents 在主线程执行，不能简单移到玩法线程强制刷新。[SDL 文档](https://wiki.libsdl.org/SDL3/SDL_PumpEvents)说明其更新事件及设备状态的职责。Presenter 的 ready mailbox 会替换旧 ready，consumer 取最新 ready；D3D12 Present 为 interval=0／RESTART，不能从三张交换链资源推断固定三帧排队。游戏内部缓冲发布、SDK 输出以及物理显示扫描需分别计时。
 
@@ -1594,7 +1594,7 @@ py -3.12 scripts/analyze_run.py logs/espgaluda2/<单次运行目录> --output .l
 
 实际 `.local/sdoj-latency-r3` 的 Xbox360／Shot／Stage1 训练中，右移前、右移后及左移后均有存活自机画面（0 → 544 → 8822 分），与上一轮只取得一次存活右移不同。33784 进程已正常 Alt+F4 结束，无残留游戏进程。运行目录为 `run-20261020T145921166Z-33784`；宿主 SHA-256 为 `51d2ad5b56ffa198dc94abf9fa923d7ca3c430066e686dba28291f710980bcd8`，源码快照为 `e48793fe072f1b4882a6c84443fbd49321623cd5aac6e495fe955c293739df36`，两模块及 SDK 身份沿用 r2，没有更改其生成程序。认证收据及 12 个运行文件／符号复制核对通过。
 
-十份内容快照中七份完整，右移后的三份因超过 64 KiB 被明确拒绝；右移基线和首份、左移基线和后四份均完整。`scripts/sdoj_content.py` 检查块偏移、重复／缺块、元数据一致性、长度、sentinel 和九字命令对齐，再输出相对运动候选，不直接给某个图块贴上玩家语义。命令快照仅留在本地诊断日志，不进入 Git／程序包。
+十份内容快照中七份完整，右移后的三份因超过 64 KiB 被明确拒绝；右移基线和首份、左移基线和后四份均完整。`tools/collection/sdoj_content.py` 检查块偏移、重复／缺块、元数据一致性、长度、sentinel 和九字命令对齐，再输出相对运动候选，不直接给某个图块贴上玩家语义。命令快照仅留在本地诊断日志，不进入 Git／程序包。
 
 本场景两次方向沿的完成命令都有唯一的 `header=11000000`、尺寸字 `004F004F`、颜色 `00888888`、缩放 `01000100`、pivot `00280028`、资源索引 `0221` 的 80×80 候选图块。它的 UV 随方向倾斜动画变化，但上述特征保持。右移时命令中的第二坐标从 82 到 85，左移时从 85 到 82；该变化分别在 copy 2859／3355 的首份命令内已经出现，不是下一次 copy 才变化。四个 `0222` 发光图块也有同方向的对应位移。结合实际自机往返画面，这支持这些命令属于自机及其附属效果；尚未通过最终纹理／像素读取独立认证资源语义，因此保留“自机候选”措辞。
 
@@ -1675,7 +1675,7 @@ py -3.12 scripts/analyze_run.py logs/espgaluda2/<单次运行目录> --output .l
 
 历史失败也保留：r4 把同时随 VBlank 增长的 SDK counter 当输出帧号，额度提前耗尽；已换成 GPU worker 独占序号。r5 虽有 2,481 条 submit→Present，但源线程与提交线程不同，完整源链被拒绝；r6 有 2,520 条末段，因把 kind-1 参数与绘图列表比较，完整链也被拒绝。r7 直接观察两种生产者并按 FIFO 配对，不放宽线程／内容规则来制造通过。
 
-`scripts/sdoj_output.py` 可离线重算，拒绝槽位复用、丢失生产／消费、错列表、跨线程误配、物理包地址歧义、失败 Present 及缺失中间记录。68 项 SDOJ 源码检查（含 10 项输出关联、14 项链路、5 项内容、16 项生成声明）及原生 input/render CTest 通过。源码／自造测试证明观测机制和拒绝规则，真实训练和原始身份链证明上述软件时序。
+`tools/collection/sdoj_output.py` 可离线重算，拒绝槽位复用、丢失生产／消费、错列表、跨线程误配、物理包地址歧义、失败 Present 及缺失中间记录。68 项 SDOJ 源码检查（含 10 项输出关联、14 项链路、5 项内容、16 项生成声明）及原生 input/render CTest 通过。源码／自造测试证明观测机制和拒绝规则，真实训练和原始身份链证明上述软件时序。
 
 ## 虫姬二与最大往生的输入到输出延迟
 
@@ -1831,7 +1831,7 @@ Xenia 开启轮的 561 张 ROI 完整、零溢出。身体模板确认 **7 次**
 的中位差不足以当作固定收益。实验 1V 的 16.917 ms 则是明确不同的时序档位。
 输入源到核心还受取样相位影响，本组中位约 7～9 ms，不是实体设备前段实测。
 
-复核入口 `tools/latency/compare_g2_xenia.py` 重新检查最早核心消费、原始图像及
+复核入口 `.local/one-off/input-latency/tools/latency/compare_g2_xenia.py` 重新检查最早核心消费、原始图像及
 输入身份，再连接原生四轮收据。结果为
 `.local/input-latency-v080-r1/g2-comparison-r1.json`，SHA-256
 `b00fdd790dc75be2343a78e432f591285ba9c08e56c08a92fa687ecd3782513e`。
@@ -2390,7 +2390,7 @@ Xenia两个采样进程均正常退出，578,139／351,223 条事件完整、零
 
 总计逐次配对后统计，没有把各段中位数相加。样本不足，不填 P95。关联验证了输入复制、命令缓冲及物理 swap 包身份，但本轮未捕获首个自机位移像素，也没有显示事件，所以仍是部分软件链路。3 个有效输入的前段等待已说明：即使选择 1V，窗口键事件到输出调用也并非固定只有 16.7 ms。
 
-复核文件在 `.local/input-latency-v080-r1/`：`sdoj-onev-probe-r1.json`、`sdoj-onev-probe-selection-r1.json`、`sdoj-onev-paired-r1.json`。原始 run 为 `run-20261028T001153607Z-113580`，使用冻结程序的哈希身份。日志前缀已轮转，分析只采用内部连续、身份完整的局部链；下一轮扩大单文件日志容量。场景选择绑定原始报告 SHA-256，`scripts/input_latency_report.py` 也重新核对原始日志哈希。
+复核文件在 `.local/input-latency-v080-r1/`：`sdoj-onev-probe-r1.json`、`sdoj-onev-probe-selection-r1.json`、`sdoj-onev-paired-r1.json`。原始 run 为 `run-20261028T001153607Z-113580`，使用冻结程序的哈希身份。日志前缀已轮转，分析只采用内部连续、身份完整的局部链；下一轮扩大单文件日志容量。场景选择绑定原始报告 SHA-256，`tools/collection/input_latency_report.py` 也重新核对原始日志哈希。
 
 ### 模拟器测量入口
 
@@ -2398,7 +2398,7 @@ Xenia两个采样进程均正常退出，578,139／351,223 条事件完整、零
 
 `tools/latency/latency_probe.h` 提供默认关闭的 QPC 内存记录器，显式设置 `EVAC_LATENCY_TRACE` 才启用。输出路径必须不存在，退出时导出；记录数上限、溢出和未完成写入均保留。程序在输入／绘图热路径不格式化文字、不写磁盘、不新增 GPU 等待。微基准 104,001 条记录完整；单线程记录成本约 33 ns，只证明记录器本身，需要再做游戏中的开关对照。
 
-Xenia 键盘路径读取当前按下状态，没有合集的短按保留机制。测量路径给实际绑定和读取记录同一按下身份，区分收到、漏采和采集结束尚不能判断，不能只比较成功样本。输出沿原 mailbox 所有权携带 ready 身份，区分新画面、重复呈现、失败和未呈现。`scripts/latency_probe.py` 不将下一帧自动归因到最近按键；游戏消费到首个响应图像仍需单独补证据。
+Xenia 键盘路径读取当前按下状态，没有合集的短按保留机制。测量路径给实际绑定和读取记录同一按下身份，区分收到、漏采和采集结束尚不能判断，不能只比较成功样本。输出沿原 mailbox 所有权携带 ready 身份，区分新画面、重复呈现、失败和未呈现。`tools/collection/latency_probe.py` 不将下一帧自动归因到最近按键；游戏消费到首个响应图像仍需单独补证据。
 
 实际启动预采集 R2 已验证这一差别：3 次 Return 的按住时间分别为 1.4239／0.8325／1.4972 ms，窗口及绑定层均收到，但客体输入 API 都没有读取到。该场景仅为启动／标题，不能用这三次漏采判断普通实体手柄的延迟。R2 保存 43,308 条完整记录，1,881 个输出关联，无溢出或错误关联。R4 在修复测量工具的 MSVC 头文件依赖后正常启动，15,559 条记录完整；623 次原游戏 FrameDelay 分支观测均读到 1。两次均正常退出，仍不是关卡输入响应横评。
 
@@ -2432,7 +2432,7 @@ R6 在游戏菜单将 FrameDelay 保存为 1V，R7 冷启动后实际观测到�
 这里有一个具体的错误配对反例：命令 101 的状态发布后约 13.148 ms 已发生一次 Present，
 但它对应的 guest swap 发生在本次核心输入之前。属于该输入的绘图列表随后完成，
 对应 Present 在约 29.687 ms；取“输入后的下一次 Present”会少算约一帧。
-`scripts/futari_latency.py` 检查上述原程序交接，不采用最近时间匹配。
+`tools/collection/futari_latency.py` 检查上述原程序交接，不采用最近时间匹配。
 
 报告 `.local/input-latency-v080-r1/xenia-futari-onev-chain-r2.json`，源 CSV
 `xenia-futari-probe-r7.csv` SHA-256 `9b8edbc6b1d94f13a60dcdadbfef2e230892de868c7b07432149a7e637303de1`。
@@ -2660,7 +2660,7 @@ shad个例首幅响应直接提交。这里只做分析，没有据此改动生�
 
 汇总 `ketsui-comparison-r1.json` SHA
 `72ba5882cd1c7116ab0e7d56ed86afbc1565c2c66aa551c04e3cf52cbf9ed375`，
-`tools/latency/compare_ketsui.py`重新核对两边原始证据和合集呈现控制。
+`.local/one-off/input-latency/tools/latency/compare_ketsui.py`重新核对两边原始证据和合集呈现控制。
 系统只读查询报告RTX4080、3840×2160、144Hz；这不是扫描或面板响应测量。
 实体输入前段、同次OS显示和面板出光仍未测得；主表保留144Hz／中心理论列。
 
@@ -2961,7 +2961,7 @@ maintenance1 fence 也只保证规定的队列／资源生命周期条件，不�
 
 中位差约 **10.94 ms**。两边调用都很短，却有不同的后续等待：interval 0 不足以说明输出延迟。这里实际合成／撕裂路径不同，不代表“移植架构固定快 10.94 ms”；AllowsTearing 也不能单独证明 VRR 已启用。显示事件后的扫描位置和面板响应未测，0.378 ms 不是完整画面已显示或按键到出光。
 
-复算入口 `scripts/present_latency.py`，接受 PresentMon 2.6.0 CSV。依据该版 [CPU](https://github.com/GameTechDev/PresentMon/blob/v2.6.0/IntelPresentMon/CommonUtilities/mc/MetricsCalculatorCpuGpu.cpp)和[显示指标实现](https://github.com/GameTechDev/PresentMon/blob/v2.6.0/IntelPresentMon/CommonUtilities/mc/MetricsCalculatorDisplay.cpp)，逐行 `DisplayLatency - CPUBusy` 是调用开始到显示，再减 `CPUWait` 是调用返回到显示；后者允许负数，表示显示早于函数返回。CPUBusy 是推导帧起点到 Present 的墙钟间隔，不是线程执行成本。仅接受 DXGI、同交换链、单调时间和配对显示数据，按策略分组；NA 不记零，跨场景末尾记录排除。
+复算入口 `tools/collection/present_latency.py`，接受 PresentMon 2.6.0 CSV。依据该版 [CPU](https://github.com/GameTechDev/PresentMon/blob/v2.6.0/IntelPresentMon/CommonUtilities/mc/MetricsCalculatorCpuGpu.cpp)和[显示指标实现](https://github.com/GameTechDev/PresentMon/blob/v2.6.0/IntelPresentMon/CommonUtilities/mc/MetricsCalculatorDisplay.cpp)，逐行 `DisplayLatency - CPUBusy` 是调用开始到显示，再减 `CPUWait` 是调用返回到显示；后者允许负数，表示显示早于函数返回。CPUBusy 是推导帧起点到 Present 的墙钟间隔，不是线程执行成本。仅接受 DXGI、同交换链、单调时间和配对显示数据，按策略分组；NA 不记零，跨场景末尾记录排除。
 
 结果及输入 SHA-256：`.local/analysis/v080-latency-r1/{evac,xenia}-futari-present.json`。EVAC QPC `[92237141000000, 92237231000000)`，Xenia `[92233262564423, 92233362564423)`，时钟 10 MHz；两边各排除 2 条跨末尾记录。分析器 13 项测试覆盖公式、负返回偏移、NA、边界及错误数据拒绝，没有改动游戏或显示配置。
 
@@ -3061,9 +3061,9 @@ CV A1 的 22.435 ms batch 对应 worker 69912：授予到通知开始 8 µs、�
 入口复用配套 `KetsuiNativeProbe --offline-bench`，由脚本校验构建收据、复制匹配 GPU DLL 到新的本地目录，再启动独立诊断进程。不装载 ROM，不进入客体，不创建游戏或呈现窗口，不使用原不限速游戏诊断。构建及运行方法：
 
 ```powershell
-./scripts/Build.ps1 -Games ketsui,daioujou -Jobs 2
-py -3.12 scripts/ps4/run_offline_bench.py --output .local/offline-bench/baseline
-py -3.12 scripts/ps4/run_offline_bench.py --output .local/offline-bench/candidate --compare .local/offline-bench/baseline/report.json
+cmake --build --preset windows --target ps4
+py -3.12 tools/collection/ps4/run_offline_bench.py --output .local/offline-bench/baseline
+py -3.12 tools/collection/ps4/run_offline_bench.py --output .local/offline-bench/candidate --compare .local/offline-bench/baseline/report.json
 ```
 
 默认每组 16 次预热、128 个计时样本、三次独立进程重复。快速筛选可加 `--samples 32 --warmup 4 --repeats 1`，最后再用默认参数比较。输出目录必须是 `.local` 下的新目录，不覆盖旧结果、游戏数据或 profile。`report.json` 绑定源码快照、可执行文件／GPU SHA-256、API、主机与实际 Vulkan 设备／驱动；比较要求相同参数／主机／设备。原始 JSONL、stderr、逐轮和汇总的精确 nearest-rank 分位数均保留。测试期间不并行编译、运行其他测试或另开游戏。
@@ -3130,7 +3130,7 @@ F8 后 30 秒（8617894315942–8617924315942，回放约 17–47 秒）有 1,79
 这项短回归现已完成：`d4bf1a1`、`.local/ketsui-perf-v03-r2`、`run-20261019T225916633Z-83508`，GPU 与旧 r1 的 SHA-256 相同，普通输入、离线、vsync=true、全屏。同一份 380 分录像完整播放至自然返回；关卡约 15–47 秒（`8614455686824–8614487730619`）的 1,922 个连续 submission 间隔平均 16.666 ms、p99 上界 18.4 ms、最大 19.638 ms，无超过 20 ms 的间隔。提交外间隙最大 4.004 ms，区间内无编译记录。最终报告 `.local/analysis/ketsui-replay-present-r2-final-bounded.json`；源日志 SHA-256 为 `737b2b7a76ea3c0cab908d62e93120676b5befd782e8cacde257c77c3b407ec8`。这是改善证据，不是单改动、逐帧对齐的因果实验；回放返回附近另有 50.084／66.711 ms 间隔，未纳入上述关卡统计。没有删同步或改变游戏速度。保留偶发卡顿问题，不根据这份短片段将其全部关闭。
 
 ```powershell
-py -3.12 scripts/ps4/analyze_timing.py logs/ketsui/<单次运行目录> --output .local/analysis/ketsui-timing.json
+py -3.12 tools/collection/ps4/analyze_timing.py logs/ketsui/<单次运行目录> --output .local/analysis/ketsui-timing.json
 ```
 
 F8 的 `native_timeline_marker.clock_us` 与帧记录使用同一个宿主单调时钟。用 `--from-clock-us` 和 `--to-clock-us` 选择关卡区间，避免把菜单、载入与实际游玩混成一份极值。`completion_interval_us` 是宿主完成两次呈现之间的间隔，不是输入延迟或物理屏幕扫描时间。百分位采用报告中的有界直方图上界，不能把多个窗口的百分位平均成全局百分位。
@@ -3155,7 +3155,7 @@ v0.3 开发构建另外对至少 20 ms 的已完成呈现输出 `native_video_pr
 
 这些值是进程累计状态，选择时间区间后也不重解释成局部计数。旧日志没有这组状态时，完整性仍为未知。新日志中的 `diagnostic_log_us` 和 `previous_frame_log_us` 只计算提交线程的格式化／投递耗时；分析时与后台写入耗时分开。异常强制终止可能来不及排空，锁独立的最后故障记录继续保留；绊地狱退出码 27 的既有限制未因此改变。
 
-独立诊断命令默认保留同步输出。`KetsuiNativeProbe.exe --async-log-self-test` 使用自造阻塞 sink 验证提交与磁盘分离、容量及整条记录、失败计数、多线程投递和排空；`scripts/ps4/run_native_checks.py` 另外检查终止记录仍为最后一条完整 JSON。这些机制检查不执行游戏。
+独立诊断命令默认保留同步输出。`KetsuiNativeProbe.exe --async-log-self-test` 使用自造阻塞 sink 验证提交与磁盘分离、容量及整条记录、失败计数、多线程投递和排空；`tests/ps4/run_native_checks.py` 另外检查终止记录仍为最后一条完整 JSON。这些机制检查不执行游戏。
 
 固定录像复测路径为：进入 ARCADE → Backspace 打开暂停菜单 → Materials Room → Replay Theater → My Replay。现有 380 分／TYPE-A／00:53.45 录像可重复用于对照；播放期间不发射击、暂停或加速输入，等待自然返回，再核对 F8、程序哈希、选定区间、丢失状态及音频观测。共享 INI 的临时离线与 CU 方向别名在测试结束后恢复。
 
@@ -3175,7 +3175,7 @@ GPU 独立基线用 `--d3d12_profile_submissions=true` 记录已完成命令列�
 
 可重跑的生产路径机制基准为 `out/xbox360/bin/timer_queue_tests.exe original`／`blocking` 和 `command_wait_tests.exe`。前者执行真实队列和 1,000 次周期回调，输出线程 CPU 和截止误差；后者运行真实命令等待策略及回调队列，输出工作线程 CPU、cycles 和事件交接延迟。GetThreadTimes 的零读数仅表示低于采样分辨率。Win32 高精度等待依据 [CreateWaitableTimerExW](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-createwaitabletimerexw)，失败时保留旧定时器策略；不改全局定时分辨率。
 
-主场景为 Ver1.5／Xbox 360／Original／Reco Normal 第一关。旧 Arcade CPU 对照单独保留；不要跨模式计算渲染收益。开发构建使用 `./scripts/Build-Sdk.ps1 -GpuTraceBench`，普通构建不含抓帧请求和复制次数放大开关。
+主场景为 Ver1.5／Xbox 360／Original／Reco Normal 第一关。旧 Arcade CPU 对照单独保留；不要跨模式计算渲染收益。开发构建使用 `cmake --build --preset windows --target gpu-trace-bench`，普通构建不含抓帧请求和复制次数放大开关。
 
 ```powershell
 & ./out/sdk-build/bin/rexgpu_trace_bench.exe `
@@ -3184,7 +3184,7 @@ GPU 独立基线用 `--d3d12_profile_submissions=true` 记录已完成命令列�
   --bench_output=PATH_TO_NEW_OUTPUT_DIRECTORY `
   --bench_warmup=24 --bench_iterations=400 `
   --bench_reuse_memory=true --bench_alternate_resolve=true
-py -3.12 scripts/gpu_trace_report.py PATH_TO_NEW_OUTPUT_DIRECTORY --output PATH_TO_NEW_REPORT.json
+py -3.12 tools/collection/gpu_trace_report.py PATH_TO_NEW_OUTPUT_DIRECTORY --output PATH_TO_NEW_REPORT.json
 ```
 
 先要求每次输出与捕获当时的原图逐字节一致，再读取 GPU 时间戳。CPU 快照恢复、命令处理、主缓冲收尾和图像读回分别计时；GPU 快照上传与目标绘制提交分列。`bench_reuse_memory` 仅复用内容相同且不含 GPU 写入页的 CPU 数据，不跳过 EDRAM／寄存器恢复。它减少的是离线准备开销，不算游戏性能收益。
@@ -3202,7 +3202,7 @@ py -3.12 scripts/gpu_trace_report.py PATH_TO_NEW_OUTPUT_DIRECTORY --output PATH_
 ## 虫姬二本机联网现场
 
 ```powershell
-py -3.12 scripts/futari/local_service.py --directory .local/community/futari-check --seconds 1800
+py -3.12 tools/collection/futari/local_service.py --directory .local/community/futari-check --seconds 1800
 ```
 
 服务只监听 127.0.0.1 的随机端口，使用原虫姬二协议和全新 SQLite。终端与现场目录的 `service.json` 给出临时 API 根地址；将它临时填入唯一根 INI 的 `[game.futari.community]` 中的 `endpoint`，并显式设置 `enabled = true` 和测试昵称，即可从游戏原生流程验证榜单、成绩及录像。客户端自行追加 `/games/futari`，不把完整游戏路径再填进 endpoint。服务默认 30 分钟后停止，Ctrl+C 可提前结束。
@@ -3232,4 +3232,4 @@ py -3.12 scripts/futari/local_service.py --directory .local/community/futari-che
 | `test_community_analysis.py` 的 6 项 | `tests/test_g2_community_analysis.py` |
 | `test_community_server.py` 的 18 项 | `tests/test_g2_community_server.py`，核对合集路由及游戏隔离 |
 
-新增路径和静态收据边界用例在 `tests/test_analysis_paths.py`、`tests/test_module_analysis.py`。全部源码测试通过 `./scripts/Test.ps1 -Scope Source` 运行，测试数据自行构造，不需要 ROM；HTTP 用例只访问临时本机服务，不连接正式服务。
+新增路径和静态收据边界用例在 `tests/test_analysis_paths.py`、`tests/test_module_analysis.py`。全部源码测试通过 `ctest --preset windows -L source` 运行，测试数据自行构造，不需要 ROM；HTTP 用例只访问临时本机服务，不连接正式服务。

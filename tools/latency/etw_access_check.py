@@ -11,7 +11,7 @@ import sys
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT/'scripts'))
+sys.path.insert(0, str(ROOT/'tools/collection'))
 from project import write_json_new
 
 PROVIDERS = {

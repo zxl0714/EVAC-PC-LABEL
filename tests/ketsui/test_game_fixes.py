@@ -7,8 +7,8 @@ import unittest
 import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'scripts'))
-sys.path.insert(0, str(ROOT / 'scripts/ketsui'))
+sys.path.insert(0, str(ROOT / 'tools/collection'))
+sys.path.insert(0, str(ROOT / 'tools/collection/ketsui'))
 from game_fixes import (MAGIC, Psb, archive_key, digest, encode_read_patches,
                         fix_direct_menu, fix_ranking_replay_batch, fix_community_local_round_gate, unwrap, wrap_fixed)
 

@@ -16,7 +16,7 @@
 - 提高效率不能省略必做项、降低目标或用间接证据冒充完成。收尾按原计划逐项核对，
   未完成的明确保留并继续处理；文档、构建、组包及交付验证都落实后才算完成。
 
-- 仅改文档、组包脚本或独立后端后，直接走 Release.ps1；组包按组件输入复用旧构建收据。
+- 仅改文档、组包规则或独立后端后，可直接运行 `cmake --build --preset package-public`，按组件输入复用已有收据。
   不为统一提交号而重新执行全部 Build；相关输入变化会明确报告需重建的组件。
 - 同一构建的多种包共用一次完整认证，复制文件时仍核对认证哈希；每份 ZIP 只做一次真实
   解压验收，按 ZIP SHA 复用结果。PS2 有约 53 万个生成小文件，不按包的种类重复扫描。
@@ -46,8 +46,7 @@
 - 实测帧时间时停止同盘的目录遍历、构建和打包。Ibara 从机械盘读 ISO 时，同盘递归搜索曾让
   一次 80 KiB 的同步读取超过 1 秒。先用普通游玩对照，再开局部像素采集测输入响应。
 - rexglue 同一 PC 只保留一条 midasm hook。延迟观察器与生产补丁重合时，观察器必须调用原钩子；
-  生成后核对实际调用和运行日志，避免测量版悄悄丢掉被测优化。狱门山 core Begin/End 已在
-  `tools/latency/prepare_guwange_native.py` 中组合，输入回调仍由原程序负责录像读写。
+  生成后核对实际调用和运行日志，避免测量版悄悄丢掉被测优化。狱门山的旧测量把 core Begin/End 组合在同一条钩子里，输入回调仍由原程序负责录像读写。
 - Xbox 360 更换图形后端时，要看到窗口里的关卡。若窗口黑而 guest_swap 仍是 60 FPS，
   先对比 Presenter 的客体图像回读与窗口，再用 FIFO 对照。回读有标题而窗口黑时，优先查交换链。
 - 帧日志缺行不等于渲染掉帧。先查异步日志 contended／dropped_oldest 与 submission 连续性；
@@ -78,8 +77,7 @@ Xbox 360 存档录像的 v0.9.5 测试副本、菜单步骤和结束证据集中
 - v0.9.0 收尾范围以 `docs/PS2_RUNTIME_PLAN.md` 为准，不因上下文切换重开已通过的测试。
 - 原始 ROM、冻结发布包和旧项目保留；测试局允许自行重置，不再为同一授权反复询问。
 - PowerShell 下给 `rg` 传目录并用 `-g '*.cpp'` 等筛选，不传 `scripts/ps2*` 这样的字面路径。
-  独立 CMake 微基准也先点入 `scripts/Build-Common.ps1` 并执行
-  `Initialize-CollectionBuildEnvironment`；仅找到 clang 不代表 Windows SDK 的 rc／链接环境已准备好。
+  `cmake --build --preset windows --target vulkan-present-bench` 会为微基准准备所需的编译器和 Windows SDK 环境。
 
 ## Ibara：菜单与开局
 
@@ -258,8 +256,7 @@ PS2 新 Vulkan 宿主复用 PS4 默认绑定：方向键移动，Z=Cross、X=Cir
 C=Square、V=Triangle，Enter=Start，Backspace=Select。旧 CPU 宿主的 C 确认／WASD
 流程已过期，不能再套用。ESPGaluda 的菜单确认仍是 Circle（现在对应 X）。
 当前合集宿主已实际确认正常短按可走完整菜单，保持默认 `--diagnostic-tap-ms 0`。
-`launch_ps2_probe.py` 默认开启独占的进程内测试手柄，实际键盘不会交给游戏；
-这一入口用 `test_pad_client.py` 操作，检查真实键盘必须加 `--normal`。不要混用两条输入路径。
+启用进程内测试手柄时，用 `tools/latency/test_pad_client.py` 操作。验证实际键盘时从正常的合集入口启动。
 独立启动 PS2 大往生进行手柄诊断时，`--input-trace`、`EVAC_LATENCY_TRACE` 和
 `EVAC_LATENCY_TEST_PAD` 需要一起设置。菜单复测优先重放 `pad.csv` 中实际收到的输入。
 `test_pad_client.py --repeat` 在客户端逐次等待后发送，会持续占用该 exec session；
@@ -348,8 +345,7 @@ F16=Up、F17=Left、F18=Right、F19=Square、F20=Triangle。每个宏必须成�
 F10 会推进一帧并暂停。Computer Use 不支持 F21，别再将它配作测试热键。
 每次推进后先立即刷新，再等约 200 ms 取稳定截图；立即截图可能仍是前一帧。
 暂停下保持方向宏可观察响应字段数，结束后释放宏；这种方法不测正常呈现队列的墙钟延迟。
-需要区分首个按键消费帧时，在独立 PCSX2 配置中临时启用 PINE，以
-`tools/latency/pcsx2_pine_probe.py` 只读检查暂停状态下的原游戏按键和主循环计数。
+需要区分首个按键消费帧时，在独立 PCSX2 配置中临时启用 PINE，只读检查暂停状态下的原游戏按键和主循环计数。
 已验证 `003effc0` 低16位：右 `0x2000`、左 `0x8000`；`003589c8` 每次 F10 增一。
 配对逐帧截图可确定“已读到输入→首张响应”的更新数，不要把第三次 F10 直接写成三帧延迟。
 首次暂停加载画面可能黑屏；推进两个静止帧后用 F8 原生截图刷新，后续截图正常。
@@ -365,11 +361,7 @@ RESULT；符号解析后的场景不能倒推为采样时的场景。对照 CSV 
 
 - `tools/latency/test_pad_client.py`：仅控制明确启用的进程内测试手柄，支持有界
   hold／repeat／gap；它不发送 Windows 输入，也不证明真实设备输入或端到端延迟。
-- `tools/latency/launch_ps2_probe.py`：共用 PS2 独立诊断入口，输入追踪、进程内测试
-  手柄与 F9 一次性像素采集；`--normal` 关闭这些诊断，用正常输入测性能。
-  旧 PS2 CLI 的 `--config` 只收 `[keyboard]`／`[community]`，不能传合集 INI；
-  合集正常启动由五个 contract 参数传配置，不把两种配置入口混用。
-- `tools/latency/launch_*_probe.py`：先读适用平台、夹具范围与依赖，不把旧探针直接套到普通构建。
+- 旧 PS2 CLI 的 `--config` 读取独立的键盘和社区配置。合集启动使用自己的配置参数。
 - 封面版启动器的当前构建在 `out/common/bin/EVAC PC LABEL.exe`；根目录 EXE 可能仍是旧发行版。
   测试时传独立 `--root`，不要因旧入口看不到 PS2／封面而重查配置。文件夹选择器可用
   Alt+D → 输入路径 → Enter 导航，再点对应弹窗截图中的“选择文件夹”；它只展示文件夹，
@@ -377,7 +369,7 @@ RESULT；符号解析后的场景不能倒推为采样时的场景。对照 CSV 
 - PS2 只改运行时／宿主 C++ 时，直接 `cmake --build out/ps2-tools --parallel 2`。
   Windows 无窗口测试默认栈只有 1 MiB；测试里再建第二份大型 `PS2Runtime` 时放到堆上。
   `0xC00000FD` 是栈溢出，先核对测试对象和调用栈，别当作游戏代码崩溃。
-  `Build-Ps2.ps1` 会重新生成大型构建图，只有生成目录、模块清单或构建配置变化才重跑；
+  生成目录、模块清单或构建配置变化时，通过根 preset 的 `ps2` 或对应游戏目标重新配置并校验产物；
   活跃构建的会话和日志见 `AGENTS.md`，不要因日志暂未刷新就另起一次构建。
   新关卡首次构建使用 `globalRootAliases`，让目标与 PCH 统一重命名入口，避免逐个打开全部生成文件。
   已编译模块保留原来的重命名方式和缓存；原生检查用 `tools/apps/cmake/bin/ctest.exe`。

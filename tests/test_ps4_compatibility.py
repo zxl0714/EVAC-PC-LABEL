@@ -57,7 +57,8 @@ class CompatibilityWiringTests(unittest.TestCase):
         self.assertIn('if (policy.read_fixes)', prepare)
         self.assertIn('AppendVersionArguments', self.text('backends/ps4/collection_launch.cpp'))
         self.assertIn('CommunityEnabledForData(config.enabled,community_offline!=nullptr)', self.text('backends/ps4/native_probe.cpp'))
-        self.assertIn('ps4_compatibility', self.text('scripts/Test.ps1'))
+        self.assertIn('ps4-native', self.text('cmake/Collection.cmake'))
+        self.assertIn('add_test(NAME ps4_compatibility ', self.text('backends/ps4/CMakeLists.txt'))
 
     def test_resident_window_uses_owned_bootstrap_before_low_latency_mode(self):
         presenter=self.text('third_party/ps4/gpu_core/host/presenter.cpp')

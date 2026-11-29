@@ -1,2 +1,3 @@
-# CPython 3.12 / Windows x64. Development-only decoder for the shared LLVM archive.
+# CPython 3.12 / Windows x64. LLVM extraction and the sprite-measurement regression.
 zstandard==0.25.0 --hash=sha256:ffef5a74088f1e09947aecf91011136665152e0b4b359c42be3373897fb39b01
+numpy==2.3.5 --hash=sha256:86945f2ee6d10cdfd67bcb4069c1662dd711f7e2a4343db5cecec06b87cf31aa

@@ -111,7 +111,7 @@ add_custom_command(TARGET espgaluda2_sdk_tests POST_BUILD
 
 if(CAVE_BUILD_GAME)
     if(NOT EXISTS "${CMAKE_SOURCE_DIR}/generated/espgaluda2/generation.json")
-        message(FATAL_ERROR "Run scripts/Generate.ps1 and resolve all validation errors first")
+        message(FATAL_ERROR "Build the espgaluda2 target from the windows preset to generate and verify its game code")
     endif()
     include("${CMAKE_SOURCE_DIR}/generated/espgaluda2/default/sources.cmake")
     add_executable(espgaluda2 WIN32 ${CMAKE_SOURCE_DIR}/games/espgaluda2/host.cpp ${CMAKE_SOURCE_DIR}/games/espgaluda2/community/guest_hooks.cpp ${GENERATED_SOURCES})

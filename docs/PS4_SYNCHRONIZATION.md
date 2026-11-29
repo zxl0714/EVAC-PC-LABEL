@@ -119,7 +119,7 @@ GPU 资源读取／callback 前缀批次的正常绊地狱回放位于 `.local/k
 
 ### 复验与产物身份
 
-原生检查命令为 `py -3.12 scripts/ps4/run_native_checks.py --output .local/ps4-native-checks/<新目录>`，源码检查为 `./scripts/Test.ps1 -Scope Source`；当前分别 73／373 项通过。离线命令为 `py -3.12 scripts/ps4/run_offline_bench.py --output .local/offline-bench/<新目录> --semaphore-wait address`，诊断对照可显式选择 `cv` 或 `event`。每轮保留全部六组、16 次预热、128 正式样本和三进程重复，任务 checksum／像素／提交数必须通过，不能并行构建或运行游戏干扰测量。
+原生检查命令为 `py -3.12 tests/ps4/run_native_checks.py --output .local/ps4-native-checks/<新目录>`，源码检查为 `ctest --preset windows -L source`；当前分别 73／373 项通过。离线命令为 `py -3.12 tools/collection/ps4/run_offline_bench.py --output .local/offline-bench/<新目录> --semaphore-wait address`，诊断对照可显式选择 `cv` 或 `event`。每轮保留全部六组、16 次预热、128 正式样本和三进程重复，任务 checksum／像素／提交数必须通过，不能并行构建或运行游戏干扰测量。
 
 以下均为 fb50411 之后尚未提交时的开发源码快照，不是 v0.3 发行包，也没有完成本批次大往生实际回放：
 

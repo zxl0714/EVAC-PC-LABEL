@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'scripts/ps4'))
-SPEC = importlib.util.spec_from_file_location('kt_binding_analysis', ROOT / 'scripts/ps4/inspect_bindings.py')
+sys.path.insert(0, str(ROOT / 'tools/collection/ps4'))
+SPEC = importlib.util.spec_from_file_location('kt_binding_analysis', ROOT / 'tools/collection/ps4/inspect_bindings.py')
 ANALYSIS = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(ANALYSIS)
 

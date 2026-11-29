@@ -1,22 +1,26 @@
+import json
 from pathlib import Path
 import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
+sys.path.insert(0, str(ROOT / 'tools/collection'))
 import product
 import release_package as release
 
 
 class ProductTests(unittest.TestCase):
     def test_ps4_build_test_and_package_entrypoints(self):
-        for script in ('Build.ps1', 'Test.ps1', 'Release.ps1'):
-            text = (ROOT / 'scripts' / script).read_text(encoding='utf-8')
-            self.assertRegex(text, r"\[ValidateSet\([^\n]*'garegga'[^\n]*\)\]")
-        for script in ('Build.ps1', 'Test.ps1'):
-            text = (ROOT / 'scripts' / script).read_text(encoding='utf-8')
-            self.assertIn("-notin @('ketsui','daioujou','esprade','feveron','garegga')", text)
-            self.assertIn("'garegga' -in $Games", text)
+        graph = (ROOT / 'cmake/Collection.cmake').read_text()
+        self.assertIn('set(ps4_titles daioujou esprade feveron garegga ketsui)', graph)
+        self.assertIn('add_custom_target(${game} DEPENDS ps4)', graph)
+        self.assertIn('ps4-native ps4-gpu', graph)
+        presets = json.loads((ROOT / 'CMakePresets.json').read_text())
+        workflows = {p['name']: [s['name'] for s in p['steps']] for p in presets['workflowPresets']}
+        self.assertEqual(workflows['windows-public'], ['windows', 'windows-full', 'package-public'])
+        self.assertNotIn('windows-internal', workflows)
+        self.assertNotIn('package-internal', {p['name'] for p in presets['buildPresets']})
+        self.assertIn('garegga', release.release_games(product.VERSION))
 
     def test_current_release_docs_and_component_notices(self):
         for name, upload_label in (('README.md', 'Upload logs'), ('README.zh-CN.md', '上传日志')):
@@ -40,8 +44,8 @@ class ProductTests(unittest.TestCase):
         cmake = (ROOT / 'CMakeLists.txt').read_text(encoding='utf-8')
         self.assertIn('OUTPUT_NAME "'+product.NAME+'"', cmake)
         self.assertIn('project(EVACPCLabel VERSION '+product.VERSION+' ', cmake)
-        release_script = (ROOT/'scripts/Release.ps1').read_text(encoding='utf-8')
-        self.assertIn("[string]$Version='"+product.VERSION+"'", release_script)
+        graph = (ROOT / 'cmake/Collection.cmake').read_text()
+        self.assertIn('"-DVERSION=${PROJECT_VERSION}"', graph)
         self.assertIn('"%~dp0'+product.LAUNCHER+'" %*', (ROOT/'Launch.bat').read_text(encoding='utf-8'))
         ignored = (ROOT/'.gitignore').read_text(encoding='utf-8').splitlines()
         self.assertIn('/'+product.LAUNCHER, ignored)

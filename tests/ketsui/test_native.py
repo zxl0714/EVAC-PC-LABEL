@@ -18,7 +18,7 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "tools/collection"))
 from native_elf import Elf, nid, encode_id
 
 DEVICE_MODE = os.environ.get('KETSUI_TEST_DEVICE_MODE', 'all')

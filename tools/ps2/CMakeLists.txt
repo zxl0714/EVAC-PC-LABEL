@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(EVACPS2Tools LANGUAGES C CXX)
+find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -130,7 +131,7 @@ add_test(NAME ps2_pad_contract COMMAND ps2_pad_contract)
 option(PS2_BUILD_RUNTIME "Compile the initial shared PS2 runtime library" ON)
 if(PS2_BUILD_RUNTIME)
   if(NOT PS2_GS_SOURCE)
-    message(FATAL_ERROR "Prepare pinned GS sources with scripts/Build-Ps2.ps1")
+    message(FATAL_ERROR "Prepare pinned GS sources with cmake --build --preset windows --target ps2-checks")
   endif()
   add_subdirectory("${COLLECTION_ROOT}/tools/ps2-gs" "graphics" EXCLUDE_FROM_ALL)
   set(SDL_SHARED ON CACHE BOOL "" FORCE)
@@ -165,6 +166,7 @@ if(PS2_BUILD_RUNTIME)
   # headers. Keep the pinned dependency tree immutable.
   set(IOP_SOURCE_VIEW "${CMAKE_BINARY_DIR}/iop-source")
   file(COPY "${UPSTREAM}/ps2xIOP/src/" DESTINATION "${IOP_SOURCE_VIEW}"
+    PATTERN "iop_rpc.h" EXCLUDE
     PATTERN "iop_cdvd.h" EXCLUDE PATTERN "iop_ioman.h" EXCLUDE
     PATTERN "iop_memory.h" EXCLUDE PATTERN "iop_memory.cpp" EXCLUDE
     PATTERN "iop_module_loader.h" EXCLUDE PATTERN "iop_module_loader.cpp" EXCLUDE
@@ -369,10 +371,10 @@ if(PS2_BUILD_RUNTIME)
   set(sdkFixtureSources "${sdkFixture}/generated/FUN_00100000_0x100000.cpp"
     "${sdkFixture}/generated/FUN_00100100_0x100100.cpp")
   add_custom_command(OUTPUT ${sdkFixtureSources} "${sdkFixture}/generated/ps2_recompiled_functions.h"
-    COMMAND py -3.12 "${COLLECTION_ROOT}/tests/ps2_generate_sdk_fixture.py"
+    COMMAND "${Python3_EXECUTABLE}" "${COLLECTION_ROOT}/tests/ps2_generate_sdk_fixture.py"
       --tool $<TARGET_FILE:ps2_recomp> --output "${sdkFixture}"
     DEPENDS ps2_recomp "${COLLECTION_ROOT}/tests/ps2_generate_sdk_fixture.py"
-      "${COLLECTION_ROOT}/scripts/ps2_codegen.py" VERBATIM)
+      "${COLLECTION_ROOT}/tools/collection/ps2_codegen.py" VERBATIM)
   add_executable(ps2_sdk_codegen_contract "${COLLECTION_ROOT}/tests/ps2_sdk_codegen_test.cpp" ${sdkFixtureSources})
   target_include_directories(ps2_sdk_codegen_contract PRIVATE "${sdkFixture}/generated")
   target_link_libraries(ps2_sdk_codegen_contract PRIVATE ps2_runtime)
@@ -380,10 +382,10 @@ if(PS2_BUILD_RUNTIME)
 
   set(compactFixture "${CMAKE_BINARY_DIR}/compact-fixture")
   add_custom_command(OUTPUT "${compactFixture}/fixture.h"
-    COMMAND py -3.12 "${COLLECTION_ROOT}/tests/ps2_generate_compact_fixture.py"
+    COMMAND "${Python3_EXECUTABLE}" "${COLLECTION_ROOT}/tests/ps2_generate_compact_fixture.py"
       --tool $<TARGET_FILE:ps2_recomp> --output "${compactFixture}"
     DEPENDS ps2_recomp "${COLLECTION_ROOT}/tests/ps2_generate_compact_fixture.py"
-      "${COLLECTION_ROOT}/scripts/ps2_compact.py" VERBATIM)
+      "${COLLECTION_ROOT}/tools/collection/ps2_compact.py" VERBATIM)
   add_executable(ps2_compact_contract "${COLLECTION_ROOT}/tests/ps2_compact_test.cpp"
     "${compactFixture}/fixture.h")
   target_include_directories(ps2_compact_contract PRIVATE "${compactFixture}")
@@ -418,7 +420,7 @@ if(PS2_BUILD_RUNTIME)
   set(PS2_STAGE_MODULES_MANIFEST "" CACHE FILEPATH "Private stage module build manifest")
   set(PS2_MODE_EXTRAS_MANIFEST "" CACHE FILEPATH "Verified additional mode entry build manifest")
   function(ps2_use_table_view generated sources)
-    execute_process(COMMAND py -3.12 "${COLLECTION_ROOT}/scripts/ps2_function_table.py"
+    execute_process(COMMAND "${Python3_EXECUTABLE}" "${COLLECTION_ROOT}/tools/collection/ps2_function_table.py"
       "${generated}/register_functions.cpp" --output "${CMAKE_BINARY_DIR}/function-tables"
       RESULT_VARIABLE tableResult OUTPUT_VARIABLE tableSource ERROR_VARIABLE tableError)
     if(NOT tableResult EQUAL 0)
@@ -435,7 +437,7 @@ if(PS2_BUILD_RUNTIME)
     set(${sources} ${updated} PARENT_SCOPE)
     set(${sources}_TABLE_SOURCE "${tableSource}" PARENT_SCOPE)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-      "${generated}/register_functions.cpp" "${COLLECTION_ROOT}/scripts/ps2_function_table.py")
+      "${generated}/register_functions.cpp" "${COLLECTION_ROOT}/tools/collection/ps2_function_table.py")
   endfunction()
   unset(PS2_EXPERIMENTAL_LATE_INPUT CACHE)
   if(PS2_GAME_GENERATED)
@@ -449,7 +451,7 @@ if(PS2_BUILD_RUNTIME)
     set(PS2_ESPGALUDA_INPUT_ORDER "late-v1" CACHE INTERNAL "ESPGaluda input-order policy" FORCE)
     if(PS2_GAME_GENERATED)
       set(inputOrderOutput "${CMAKE_BINARY_DIR}/espgaluda-input-order")
-      execute_process(COMMAND py -3.12 "${COLLECTION_ROOT}/scripts/ps2_input_order.py"
+      execute_process(COMMAND "${Python3_EXECUTABLE}" "${COLLECTION_ROOT}/tools/collection/ps2_input_order.py"
         --generated "${PS2_GAME_GENERATED}" --output "${inputOrderOutput}"
         RESULT_VARIABLE inputOrderResult ERROR_VARIABLE inputOrderError)
       if(NOT inputOrderResult EQUAL 0)
@@ -460,7 +462,7 @@ if(PS2_BUILD_RUNTIME)
           "${inputOrderOutput}/${inputBody}.cpp")
       endforeach()
       set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-        "${COLLECTION_ROOT}/scripts/ps2_input_order.py")
+        "${COLLECTION_ROOT}/tools/collection/ps2_input_order.py")
     endif()
     add_executable(ps2_espgaluda_probe "${COLLECTION_ROOT}/backends/ps2/probe_main.cpp"
       "${COLLECTION_ROOT}/games/espgaluda/sdk_bindings.cpp" ${GENERATED_SOURCES})
@@ -540,7 +542,7 @@ if(PS2_BUILD_RUNTIME)
       target_compile_definitions(ps2_espgaluda_probe PRIVATE EVAC_PS2_ESPGALUDA_MODULES=1)
       if(PS2_STAGE_MODULES_MANIFEST)
         set(stageBuildDir "${CMAKE_BINARY_DIR}/espgaluda-stages")
-        execute_process(COMMAND py -3.12 "${COLLECTION_ROOT}/scripts/ps2_module_build.py"
+        execute_process(COMMAND "${Python3_EXECUTABLE}" "${COLLECTION_ROOT}/tools/collection/ps2_module_build.py"
           "${PS2_STAGE_MODULES_MANIFEST}" --metadata "${COLLECTION_ROOT}/games/espgaluda/modules.json"
           --output "${stageBuildDir}" --table-root "${CMAKE_BINARY_DIR}/function-tables" RESULT_VARIABLE stageResult
           OUTPUT_VARIABLE stageOutput ERROR_VARIABLE stageErrors)
@@ -549,21 +551,21 @@ if(PS2_BUILD_RUNTIME)
         endif()
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
           "${PS2_STAGE_MODULES_MANIFEST}" "${COLLECTION_ROOT}/games/espgaluda/modules.json"
-          "${COLLECTION_ROOT}/scripts/ps2_module_build.py"
-          "${COLLECTION_ROOT}/scripts/ps2_function_table.py"
-          "${COLLECTION_ROOT}/scripts/ps2_translation_units.py")
+          "${COLLECTION_ROOT}/tools/collection/ps2_module_build.py"
+          "${COLLECTION_ROOT}/tools/collection/ps2_function_table.py"
+          "${COLLECTION_ROOT}/tools/collection/ps2_translation_units.py")
         include("${stageBuildDir}/modules.cmake")
       endif()
       if(PS2_MODE_EXTRAS_MANIFEST)
         set(extrasBuildDir "${CMAKE_BINARY_DIR}/espgaluda-extras")
-        execute_process(COMMAND py -3.12 "${COLLECTION_ROOT}/scripts/ps2_module_extras.py"
+        execute_process(COMMAND "${Python3_EXECUTABLE}" "${COLLECTION_ROOT}/tools/collection/ps2_module_extras.py"
           "${PS2_MODE_EXTRAS_MANIFEST}" --output "${extrasBuildDir}"
           RESULT_VARIABLE extrasResult OUTPUT_VARIABLE extrasOutput ERROR_VARIABLE extrasErrors)
         if(NOT extrasResult EQUAL 0)
           message(FATAL_ERROR "Invalid PS2 additional functions: ${extrasErrors}")
         endif()
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-          "${PS2_MODE_EXTRAS_MANIFEST}" "${COLLECTION_ROOT}/scripts/ps2_module_extras.py")
+          "${PS2_MODE_EXTRAS_MANIFEST}" "${COLLECTION_ROOT}/tools/collection/ps2_module_extras.py")
         include("${extrasBuildDir}/extras.cmake")
       endif()
     endif()

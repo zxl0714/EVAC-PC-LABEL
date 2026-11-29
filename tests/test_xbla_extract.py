@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / 'scripts/Extract-Xbla.ps1'
+SCRIPT = ROOT / 'tools/Extract-Xbla.ps1'
 SHELL = shutil.which('powershell.exe') if os.name == 'nt' else None
 
 
@@ -69,7 +69,7 @@ class XblaExtractTests(unittest.TestCase):
     def run_helper(self, data, *, label='case', output=None, success=True, dlc=False):
         source = self.root / (label+'.package'); source.write_bytes(data)
         output = output or self.root / (label+' extracted')
-        script = ROOT / 'scripts/Extract-Dlc.ps1' if dlc else SCRIPT
+        script = ROOT / 'tools/Extract-Dlc.ps1' if dlc else SCRIPT
         result = subprocess.run([SHELL, '-NoProfile', '-File', str(script),
                                  '-InputPackage', str(source), '-OutputDir', str(output)],
                                 capture_output=True, timeout=30)

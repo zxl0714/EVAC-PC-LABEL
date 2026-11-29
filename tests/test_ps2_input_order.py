@@ -4,7 +4,7 @@ from pathlib import Path
 import unittest
 import tempfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'tools/collection'))
 from ps2_input_order import CALLS, FILES, POLICY, rewrite, prepare, verify
 
 

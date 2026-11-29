@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-spec = importlib.util.spec_from_file_location('capture', Path(__file__).resolve().parents[1]/'scripts/ps4/analyze_capture.py')
+spec = importlib.util.spec_from_file_location('capture', Path(__file__).resolve().parents[1]/'tools/collection/ps4/analyze_capture.py')
 capture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(capture)
 

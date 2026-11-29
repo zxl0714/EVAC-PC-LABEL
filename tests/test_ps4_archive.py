@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/collection'))
 from ps4 import inspect_archive as module
 import analysis_paths
 from test_ps4_inventory import sfo

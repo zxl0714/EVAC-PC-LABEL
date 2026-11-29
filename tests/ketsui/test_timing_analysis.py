@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = importlib.util.spec_from_file_location('kt_timing_analysis', ROOT / 'scripts/ps4/analyze_timing.py')
+SPEC = importlib.util.spec_from_file_location('kt_timing_analysis', ROOT / 'tools/collection/ps4/analyze_timing.py')
 TIMING = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(TIMING)
 
@@ -313,7 +313,7 @@ class TimingAnalysisTests(unittest.TestCase):
             path = Path(temporary)
             (path / 'stdout.jsonl').write_text(json.dumps(self.frame(1000000, 70000)) + '\n', encoding='utf-8')
             output = path / 'timing.json'
-            command = [sys.executable, str(ROOT / 'scripts/ps4/analyze_timing.py'), str(path), '--output', str(output)]
+            command = [sys.executable, str(ROOT / 'tools/collection/ps4/analyze_timing.py'), str(path), '--output', str(output)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr)
             before = output.read_bytes()
@@ -358,7 +358,7 @@ class TimingAnalysisTests(unittest.TestCase):
             path = Path(temporary) / 'stdout.jsonl'
             path.write_text(''.join(json.dumps(item) + '\n' for item in
                 (self.frame(100, 900000), self.frame(1000, 17000))), encoding='utf-8')
-            result = subprocess.run([sys.executable, str(ROOT / 'scripts/ps4/analyze_timing.py'), str(path),
+            result = subprocess.run([sys.executable, str(ROOT / 'tools/collection/ps4/analyze_timing.py'), str(path),
                 '--from-clock-us', '900', '--to-clock-us', '1100'], capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr)
             report = json.loads(result.stdout)

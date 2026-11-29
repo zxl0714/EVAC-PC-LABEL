@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'tools/collection'))
 from package_receipt import PackageInputs, relevant
 
 
@@ -114,7 +114,7 @@ class PackageReceiptTests(unittest.TestCase):
                     self.assertEqual(relevant(backend, name, {name}), backend == 'launcher')
 
     def test_project_source_audit_can_change_without_changing_build_helpers(self):
-        name = 'scripts/project.py'
+        name = 'tools/collection/project.py'
         before = 'DOC_SCREENSHOTS = {}\ndef audit_source(): return 1\ndef digest(path): return path\n'
         self.write(name, before)
         self.save()

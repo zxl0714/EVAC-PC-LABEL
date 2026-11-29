@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/collection'))
 from callback_inventory import (forwarding_size, pointer_references, readonly_leaf_size,
                                 code_pointer_runs, materialized_code_references)
 

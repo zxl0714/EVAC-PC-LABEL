@@ -42,7 +42,7 @@ Keep the DSP isolated from PlayCore, its CPUs, graphics, frontend and network
 dependencies. State serialization is separate from the game's memory-card
 service and need not be included in the DSP adapter.
 
-`scripts/ps2_spu_sources.py` verifies the pinned input digests and prepares only
+`tools/collection/ps2_spu_sources.py` verifies the pinned input digests and prepares only
 three DSP translation units plus their utility headers. Its build-local view
 removes six emulator-state methods and frontend logging dependencies. The
 original dependency checkouts remain unchanged.

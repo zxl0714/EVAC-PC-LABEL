@@ -6,13 +6,13 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 get_filename_component(COLLECTION_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 if(NOT IS_DIRECTORY "${PS2_GS_SOURCE}/gs" OR NOT EXISTS "${PS2_GS_SOURCE}/collection-source.json")
-  message(FATAL_ERROR "Prepare pinned sources using scripts/ps2_gs_sources.py")
+  message(FATAL_ERROR "Prepare pinned sources using tools/collection/ps2_gs_sources.py")
 endif()
 file(READ "${PS2_GS_SOURCE}/collection-source.json" gs_source_receipt)
 file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/renderer.patch.txt" renderer_patch_sha)
 string(JSON applied_renderer_patch_sha ERROR_VARIABLE receipt_error GET "${gs_source_receipt}" patchSha256)
 if(receipt_error OR NOT applied_renderer_patch_sha STREQUAL renderer_patch_sha)
-  message(FATAL_ERROR "Refresh the pinned GS source view using scripts/ps2_gs_sources.py")
+  message(FATAL_ERROR "Refresh the pinned GS source view using tools/collection/ps2_gs_sources.py")
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/renderer.patch.txt")
 # Standalone GPU renderer only. No emulator CPUs, frontend, audio, runtime GLSL
@@ -205,3 +205,12 @@ set_tests_properties(ps2_gs_queue_contract PROPERTIES TIMEOUT 10)
 set_tests_properties(ps2_gs_completion_contract PROPERTIES TIMEOUT 10)
 set_tests_properties(ps2_gs_gpu_contract PROPERTIES TIMEOUT 30)
 set_tests_properties(ps2_gs_trace_gpu_contract PROPERTIES TIMEOUT 30)
+
+# This directory is EXCLUDE_FROM_ALL in the PS2 runtime build. Include its
+# standalone test binaries when preparing the runtime tree for CTest.
+add_custom_target(ps2_graphics_tests DEPENDS ps2_gs_gpu_contract ps2_gs_window_probe
+  ps2_descriptor_fallback_contract ps2_reflex_contract ps2_gs_transport_contract
+  ps2_gs_queue_contract ps2_gs_completion_contract ps2_gs_trace_contract ps2_gs_trace_gpu_contract)
+if(WIN32)
+  add_dependencies(ps2_graphics_tests ps2_wsi_surface_contract ps2_gs_crash_contract)
+endif()

@@ -85,7 +85,7 @@ endforeach()
 
 if(CAVE_BUILD_GAME)
     if(NOT EXISTS "${CMAKE_SOURCE_DIR}/generated/futari/generation.json")
-        message(FATAL_ERROR "Run scripts/Generate.ps1 -Game futari first")
+        message(FATAL_ERROR "Build the futari target from the windows preset to prepare the game code")
     endif()
     include("${CMAKE_SOURCE_DIR}/generated/futari/default/sources.cmake")
     add_executable(futari WIN32 host.cpp performance/counter_wait.cpp compat/module_switch_compat.cpp

@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/collection'))
 import release_package as release
 
 
@@ -58,7 +58,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertTrue(guides[name].is_file())
 
     def test_v061_player_package_contains_extract_helper(self):
-        def check(root, games, commit, inspect):
+        def check(root, games, commit):
             result = release.build('Public', '0.6.1', root/'releases/public')
             output = self.root/'helper-extracted'
             with zipfile.ZipFile(result['archive']) as zipped:
@@ -67,10 +67,10 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual((output/'tools/Extract-Ps4Pkg.ps1').read_text(), '# authored helper\n')
             self.assertEqual(next(x['role'] for x in record['files']
                                   if x['path'] == 'tools/Extract-Ps4Pkg.ps1'), 'documentation')
-        self.check_build_flavors('0.6.1', check)
+        self.check_public_build('0.6.1', check)
 
     def test_v076_package_contains_gui_and_all_dependencies(self):
-        def check(root, games, commit, inspect):
+        def check(root, games, commit):
             result = release.build('Public', '0.7.6', root/'releases/extractor')
             directory = Path(result['directory'])
             record = release.verify_tree(directory, games)
@@ -89,23 +89,23 @@ class ReleaseTests(unittest.TestCase):
             (directory/name).write_bytes(content)
             self.rewrite_inventory(directory, record)
             self.assertEqual(release.verify_tree(directory, games)['version'], '0.7.6')
-        self.check_build_flavors('0.7.6', check)
+        self.check_public_build('0.7.6', check)
 
     def test_v080_includes_native_xbla_extractor(self):
         self.assertNotIn('tools/Extract-XBLA.exe', release.runtime_names(self.games, version='0.7.6', selection=release.V03_GAMES))
-        def check(root, games, commit, inspect):
+        def check(root, games, commit):
             result = release.build('Public', '0.8.0', root/'releases/xbla-extractor')
             record = release.verify_tree(Path(result['directory']), games)
             self.assertIn('tools/Extract-XBLA.exe', {item['path'] for item in record['files']})
             with zipfile.ZipFile(result['archive']) as zipped:
                 self.assertIn('tools/Extract-XBLA.exe', zipped.namelist())
-        self.check_build_flavors('0.8.0', check)
+        self.check_public_build('0.8.0', check)
 
     def test_v099_includes_native_iso_extractor(self):
         self.assertNotIn('tools/Extract-Xbox360.exe', release.runtime_names(self.games, version='0.9.8', selection=release.V03_GAMES))
         guide = 'game-data/daioujou/x-arrange/README.txt'
         self.assertNotIn(guide, release.placement_sources('0.9.8'))
-        def check(root, games, commit, inspect):
+        def check(root, games, commit):
             result = release.build('Public', '0.9.9', root/'releases/iso-extractor')
             record = release.verify_tree(Path(result['directory']), games)
             self.assertIn('tools/Extract-Xbox360.exe', {item['path'] for item in record['files']})
@@ -114,19 +114,19 @@ class ReleaseTests(unittest.TestCase):
                 self.assertIn('tools/Extract-Xbox360.exe', zipped.namelist())
                 self.assertIn(b'ddo_bgm_WaveBank.xwb', zipped.read(guide))
                 self.assertEqual([name for name in zipped.namelist() if name.startswith('game-data/daioujou/x-arrange/')], [guide])
-        self.check_build_flavors('0.9.9', check)
+        self.check_public_build('0.9.9', check)
 
     def test_v0910_places_ketsui_arrange_guide(self):
         guide = 'game-data/ketsui/x-arrange/README.txt'
         self.assertNotIn(guide, release.placement_sources('0.9.9'))
-        def check(root, games, commit, inspect):
+        def check(root, games, commit):
             result = release.build('Public', '0.9.10', root/'releases/ketsui-arrange')
             record = release.verify_tree(Path(result['directory']), games)
             self.assertIn(guide, {item['path'] for item in record['files']})
             with zipfile.ZipFile(result['archive']) as zipped:
                 self.assertIn(b'kkj_arr_*.xma', zipped.read(guide))
                 self.assertEqual([name for name in zipped.namelist() if name.startswith('game-data/ketsui/x-arrange/')], [guide])
-        self.check_build_flavors('0.9.10', check)
+        self.check_public_build('0.9.10', check)
 
     def test_internal_data_uses_the_verified_variant_without_default_fallback(self):
         primary, base = [{'path': 'updated-fixture'}], [{'path': 'base-fixture'}]
@@ -275,7 +275,7 @@ class ReleaseTests(unittest.TestCase):
             release.verify_tree(directory, self.games)
         with self.assertRaisesRegex(ValueError, 'baseline'):
             release.version_name('0.2', 'Update')
-        with self.assertRaisesRegex(ValueError, 'does not accept'):
+        with self.assertRaises(TypeError):
             release.build('Update', '0.3.1', data={'sdoj': self.root}, package_format=1)
 
     def test_v032_is_a_cumulative_five_game_v03_update(self):
@@ -368,7 +368,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(release.verify_tree(self.package('0.1-test'), self.games)['games'],
                          list(release.LEGACY_GAMES))
 
-    def test_unaccepted_daioujou_blocks_both_v03_flavors_before_output(self):
+    def test_unaccepted_daioujou_blocks_public_package_before_output(self):
         games = [dict(id=key, integrated=True, comingSoon=False, communitySupported=True,
                       runtimeFiles=['runtime/' + key + '.exe']) for key in release.V03_GAMES]
         for field, value in (('integrated', False), ('comingSoon', True),
@@ -376,13 +376,11 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(field=field):
                 incomplete = [dict(item) for item in games]
                 incomplete[-1][field] = value
-                with patch.object(release, 'load', return_value=incomplete), \
-                        patch.object(release, 'certified_runtime', side_effect=AssertionError('must fail before receipts')):
-                    for flavor in ('Internal', 'Public'):
-                        output = self.root / flavor
-                        with self.assertRaisesRegex(ValueError, 'daioujou'):
-                            release.build(flavor, '0.3', output, package_format=1)
-                        self.assertFalse(output.exists())
+                with patch.object(release, 'load', return_value=incomplete):
+                    output = self.root / 'Public'
+                    with self.assertRaisesRegex(ValueError, 'daioujou'):
+                        release.build('Public', '0.3', output, package_format=1)
+                    self.assertFalse(output.exists())
 
     def test_v03_public_requires_five_games_and_never_allows_daioujou_bodies(self):
         directory = self.package('0.3-test')
@@ -444,7 +442,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse((self.root / 'never-created').exists())
 
     def test_package_keeps_component_build_origin_across_release_commits(self):
-        def check(root, games, commit, inspect):
+        def check(root, games, commit):
             newer, receipts, certified = release.certified_runtime.return_value
             origin = 'a' * 40
             for record in receipts.values():
@@ -457,25 +455,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(record['sourceCommit'], newer)
             self.assertTrue(all(value == origin for value in record['buildCommits'].values()))
             release.verify_tree(Path(result['directory']), games)
-        self.check_build_flavors('0.4', check)
-
-    def test_complete_data_and_separate_dlc(self):
-        source = self.root / 'data'; (source / 'dlc').mkdir(parents=True)
-        (source / 'main.bin').write_bytes(b'abc'); (source / 'dlc/old.bin').write_bytes(b'old')
-        required = [dict(path='main.bin', bytes=3, sha256=hashlib.sha256(b'abc').hexdigest())]
-        release.copy_data(source, self.root / 'output', [], required, {'dlc'})
-        self.assertEqual((self.root / 'output/main.bin').read_bytes(), b'abc')
-        self.assertFalse((self.root / 'output/dlc').exists())
-
-    def test_sdoj_manifest_copy_leaves_iso_tools_and_music_patch_out(self):
-        source = self.root / 'data'; source.mkdir()
-        for name in ('main.bin', 'original.iso', 'music-patch.zip', 'tool.exe'):
-            (source / name).write_bytes(b'abc')
-        required = [dict(path='main.bin', bytes=3, sha256=hashlib.sha256(b'abc').hexdigest())]
-        entries = []
-        release.copy_data(source, self.root / 'output', entries, required, manifest_only=True)
-        self.assertEqual({path.name for path in (self.root / 'output').iterdir()}, {'main.bin'})
-        self.assertEqual({path.name for path in source.iterdir()}, {'main.bin', 'original.iso', 'music-patch.zip', 'tool.exe'})
+        self.check_public_build('0.4', check)
 
     def test_source_git_is_independent_with_correct_remote(self):
         source = self.root / 'authored-source'; source.mkdir()
@@ -494,25 +474,24 @@ class ReleaseTests(unittest.TestCase):
 
     def test_public_rejects_inclusion_options_before_reading_build_or_rom(self):
         with patch.object(release, 'certified_runtime', side_effect=AssertionError('must not inspect build/ROM')):
-            with self.assertRaises(ValueError):
+            with self.assertRaises(TypeError):
                 release.build('Public', '0.1', data={'futari':self.root})
         with self.assertRaises(ValueError):
             release.version_name('../bad', 'Internal')
 
-    def test_both_build_flavors_from_one_authored_fixture(self):
-        self.check_build_flavors('0.2-test')
+    def test_public_archive_from_authored_fixture(self):
+        self.check_public_build('0.2-test')
 
-    def test_five_game_build_flavors_and_real_extraction_from_authored_fixture(self):
-        self.check_build_flavors('0.3-test')
+    def test_five_game_public_archive_from_authored_fixture(self):
+        self.check_public_build('0.3-test')
 
-    def test_v04_build_flavors_keep_six_templates_and_no_public_rom(self):
-        self.check_build_flavors('0.4')
+    def test_v04_public_package_contains_only_placement_guides(self):
+        self.check_public_build('0.4')
 
     def test_windows_public_flat_zip_preserves_existing_player_files(self):
-        def check(root, games, commit, inspect):
+        def check(root, games, commit):
             with patch.object(release, 'source_clone', side_effect=AssertionError('No source in new packages')):
                 result = release.build('Public', '0.4', root/'releases/windows')
-            inspect.assert_not_called()
             self.assertEqual(Path(result['archive']).name, 'EVAC-PC-LABEL-v0.4-win-x64.zip')
             installed = self.root/'玩家目录 with spaces'
             with zipfile.ZipFile(result['archive']) as zipped:
@@ -556,86 +535,96 @@ class ReleaseTests(unittest.TestCase):
             # ZIP extraction does not delete pre-existing files. New packages
             # must neither ship nor refresh the retired shortcut target.
             self.assertEqual((installed/release.LEGACY_LAUNCHER).read_bytes(), b'authored old launcher')
-        self.check_build_flavors('0.4', check)
+        self.check_public_build('0.4', check)
 
-    def test_frozen_format2_still_verifies_its_launcher_alias_and_symbols(self):
-        def check(root, games, commit, inspect):
-            result = release.build('Internal', '0.6', root/'releases/format2',
-                                   symbols=True, package_format=2)
+    def test_frozen_format2_still_verifies_its_launcher_alias(self):
+        def check(root, games, commit):
+            result = release.build('Public', '0.6', root/'releases/format2', package_format=2)
+
             directory = Path(result['directory'])
             record = release.verify_tree(directory, games)
             self.assertEqual(record['format'], 2)
-            for suffix in ('.exe', '.pdb'):
-                self.assertEqual(release.digest(directory/('EVAC PC LABEL'+suffix)),
-                                 release.digest(directory/('CAVE-PC-Collection'+suffix)))
-        self.check_build_flavors('0.6', check)
+            self.assertEqual(release.digest(directory/'EVAC PC LABEL.exe'),
+                             release.digest(directory/release.LEGACY_LAUNCHER))
+        self.check_public_build('0.6', check)
+
+    def test_archive_verifier_reads_historical_internal_inventory(self):
+        def check(root, games, commit):
+            built = release.build('Public', '0.6', root/'releases/historical')
+            directory = Path(built['directory'])
+            record = release.verify_tree(directory, games)
+            data = directory/'game-data/futari/main.bin'
+            data.write_bytes(b'abc')
+            record.update(flavor='Internal', dataGames=['futari'])
+            record['files'].append(dict(path='game-data/futari/main.bin', bytes=3,
+                                        sha256=release.digest(data), role='game-data'))
+            self.rewrite_inventory(directory, record)
+            self.assertEqual(release.verify_tree(directory, games)['dataGames'], ['futari'])
+            data.write_bytes(b'bad')
+            with self.assertRaises(ValueError):
+                release.verify_tree(directory, games)
+        self.check_public_build('0.6', check)
 
     def test_new_packages_reject_retired_launcher_even_with_matching_inventory(self):
-        def check(root, games, commit, inspect):
-            for flavor in ('Public', 'Internal'):
-                result = release.build(flavor, '0.6', root/'releases'/flavor,
-                                       symbols=flavor == 'Internal')
-                directory = Path(result['directory'])
-                record = release.verify_tree(directory, games)
-                for suffix in ('.exe', '.pdb'):
-                    name = 'CAVE-PC-Collection'+suffix
-                    file = directory/name
-                    self.assertFalse(file.exists())
-                    original = directory/('EVAC PC LABEL'+suffix)
-                    file.write_bytes(original.read_bytes() if original.exists() else b'authored symbols')
-                    entry = dict(path=name, role='runtime', bytes=file.stat().st_size, sha256=release.digest(file))
-                    self.rewrite_inventory(directory, dict(record, files=[*record['files'], entry]))
-                    with self.subTest(flavor=flavor, name=name), self.assertRaises(ValueError):
-                        release.verify_tree(directory, games)
-                    file.unlink()
-                    self.rewrite_inventory(directory, record)
-        self.check_build_flavors('0.6', check)
+        def check(root, games, commit):
+            result = release.build('Public', '0.6', root/'releases/public')
+            directory = Path(result['directory'])
+            record = release.verify_tree(directory, games)
+            for suffix in ('.exe', '.pdb'):
+                name = 'CAVE-PC-Collection'+suffix
+                file = directory/name
+                self.assertFalse(file.exists())
+                original = directory/('EVAC PC LABEL'+suffix)
+                file.write_bytes(original.read_bytes() if original.exists() else b'authored symbols')
+                entry = dict(path=name, role='runtime', bytes=file.stat().st_size, sha256=release.digest(file))
+                self.rewrite_inventory(directory, dict(record, files=[*record['files'], entry]))
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    release.verify_tree(directory, games)
+                file.unlink()
+                self.rewrite_inventory(directory, record)
+        self.check_public_build('0.6', check)
 
-    def test_v06_six_game_program_and_selected_internal_data(self):
-        def check(root, games, commit, inspect):
+    def test_v06_six_game_program_and_placement_guides(self):
+        def check(root, games, commit):
             self.assertEqual(release.release_games('0.6'), release.V06_GAMES)
             self.assertEqual(release.config_name('0.6'), 'user-data/config.ini')
             self.assertEqual(release.certified_name('runtime/ps4/esprade.pdb'), 'KetsuiNativeProbe.pdb')
             with patch.object(release, 'source_clone', side_effect=AssertionError('No source clone')):
                 public = release.build('Public', '0.6', root/'releases/public')
-                inspect.assert_not_called()
-                internal = release.build('Internal', '0.6', root/'releases/internal', data_games=['all'])
-            self.assertEqual([call.args[1] for call in inspect.call_args_list], list(release.V06_GAMES))
-            for flavor, result in (('Public', public), ('Internal', internal)):
-                self.assertEqual(Path(result['archive']).name,
-                    'EVAC-PC-LABEL-v0.6-win-x64' + ('-internal' if flavor == 'Internal' else '') + '.zip')
-                installed = self.root/('v06 ' + flavor)
-                with zipfile.ZipFile(result['archive']) as archive:
-                    archive.extractall(installed)
-                record = release.verify_tree(installed, games)
-                self.assertEqual(record['games'], list(release.V06_GAMES))
-                self.assertEqual(record['format'], 3)
-                self.assertFalse((installed/release.LEGACY_LAUNCHER).exists())
-                self.assertFalse((installed/'CAVE-PC-Collection.pdb').exists())
-                self.assertEqual(record['dataGames'], list(release.V06_GAMES) if flavor == 'Internal' else [])
-                self.assertEqual((installed/'README.txt').read_text(encoding='utf-8'), 'authored v06 instructions')
-                self.assertTrue((installed/'Launch.bat').is_file())
-                self.assertFalse((installed/'启动游戏.bat').exists())
-                self.assertFalse((installed/'source').exists())
-                self.assertFalse((installed/'user-data').exists())
-                self.assertFalse((installed/'config.ini').exists())
-                self.assertFalse(list(installed.rglob('*.pdb')))
-                self.assertEqual(release.digest(installed/'runtime/ps4/esprade.exe'),
-                                 release.digest(installed/'runtime/ps4/daioujou.exe'))
-                for key in release.V06_GAMES:
-                    self.assertTrue((installed/'game-data'/key/release.PLACEMENT_NAME).is_file())
-                    self.assertEqual((installed/'game-data'/key/'main.bin').exists(), flavor == 'Internal')
-                self.assertFalse((installed/'game-data/esprade/Project.gp4').exists())
-            self.assertEqual((root/'game-data/esprade/Project.gp4').read_bytes(), b'authored packaging-only file')
-        self.check_build_flavors('0.6', check)
+            self.assertEqual(Path(public['archive']).name, 'EVAC-PC-LABEL-v0.6-win-x64.zip')
 
-    def test_v07_seven_game_program_and_guwange_only_internal_data(self):
+            installed = self.root/'v06 Public'
+            with zipfile.ZipFile(public['archive']) as archive:
+                archive.extractall(installed)
+            record = release.verify_tree(installed, games)
+            self.assertEqual(record['games'], list(release.V06_GAMES))
+            self.assertEqual(record['format'], 3)
+            self.assertFalse((installed/release.LEGACY_LAUNCHER).exists())
+            self.assertFalse((installed/'CAVE-PC-Collection.pdb').exists())
+            self.assertEqual(record['dataGames'], [])
+            self.assertEqual((installed/'README.txt').read_text(encoding='utf-8'), 'authored v06 instructions')
+            self.assertTrue((installed/'Launch.bat').is_file())
+            self.assertFalse((installed/'启动游戏.bat').exists())
+            self.assertFalse((installed/'source').exists())
+            self.assertFalse((installed/'user-data').exists())
+            self.assertFalse((installed/'config.ini').exists())
+            self.assertFalse(list(installed.rglob('*.pdb')))
+            self.assertEqual(release.digest(installed/'runtime/ps4/esprade.exe'),
+                             release.digest(installed/'runtime/ps4/daioujou.exe'))
+            for key in release.V06_GAMES:
+                self.assertTrue((installed/'game-data'/key/release.PLACEMENT_NAME).is_file())
+                self.assertFalse((installed/'game-data'/key/'main.bin').exists())
+            self.assertFalse((installed/'game-data/esprade/Project.gp4').exists())
+            self.assertEqual((root/'game-data/esprade/Project.gp4').read_bytes(), b'authored packaging-only file')
+        self.check_public_build('0.6', check)
+
+    def test_v07_seven_game_public_archive(self):
         self.check_seven_game_package('0.7')
 
-    def test_v071_seven_game_program_and_guwange_only_internal_data(self):
+    def test_v071_seven_game_public_archive(self):
         self.check_seven_game_package('0.7.1')
 
-    def test_v072_seven_game_program_and_guwange_only_internal_data(self):
+    def test_v072_seven_game_public_archive(self):
         self.check_seven_game_package('0.7.2')
 
     def test_v073_seven_game_package_includes_dlc_extractor(self):
@@ -652,32 +641,28 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(len(release.placement_sources('0.8.0')), 8)
         self.assertEqual(release.certified_name('runtime/ps4/feveron.exe'), 'KetsuiNativeProbe.exe')
         self.assertEqual(release.certified_name('runtime/ps4/unknown.exe'), 'unknown.exe')
-        def check(root, games, commit, inspect):
+        def check(root, games, commit):
             extra = root/'game-data/feveron/container.pkg'
             extra.write_bytes(b'unselected original container')
             with patch.object(release, 'source_clone', side_effect=AssertionError('No source clone')):
                 public = release.build('Public', '0.8.0', root/'releases/public')
-                inspect.assert_not_called()
-                internal = release.build('Internal', '0.8.0', root/'releases/internal', data_games=['feveron'])
-            self.assertEqual([call.args[1] for call in inspect.call_args_list], ['feveron'])
-            for result, included in ((public, False), (internal, True)):
-                directory = Path(result['directory'])
-                record = release.verify_tree(directory, games)
-                self.assertEqual(record['games'], list(release.V08_GAMES))
-                self.assertEqual(record['dataGames'], ['feveron'] if included else [])
-                self.assertEqual((directory/'README.txt').read_text(), 'authored v08 instructions')
-                self.assertTrue((directory/'runtime/ps4/feveron.exe').is_file())
-                self.assertTrue((directory/'game-data/feveron/README.txt').is_file())
-                self.assertEqual((directory/'game-data/feveron/main.bin').exists(), included)
-                for name in ('game-data/feveron/container.pkg', 'game-data/feveron/Project.gp4',
-                             'user-data', 'source', release.LEGACY_LAUNCHER):
-                    self.assertFalse((directory/name).exists())
-                self.assertFalse(list(directory.rglob('*.pdb')))
-                with zipfile.ZipFile(result['archive']) as zipped:
-                    self.assertTrue(all(name.isascii() for name in zipped.namelist()))
-                    self.assertIn('tools/Extract-PS4.exe', zipped.namelist())
+            directory = Path(public['directory'])
+            record = release.verify_tree(directory, games)
+            self.assertEqual(record['games'], list(release.V08_GAMES))
+            self.assertEqual(record['dataGames'], [])
+            self.assertEqual((directory/'README.txt').read_text(), 'authored v08 instructions')
+            self.assertTrue((directory/'runtime/ps4/feveron.exe').is_file())
+            self.assertTrue((directory/'game-data/feveron/README.txt').is_file())
+            self.assertFalse((directory/'game-data/feveron/main.bin').exists())
+            for name in ('game-data/feveron/container.pkg', 'game-data/feveron/Project.gp4',
+                         'user-data', 'source', release.LEGACY_LAUNCHER):
+                self.assertFalse((directory/name).exists())
+            self.assertFalse(list(directory.rglob('*.pdb')))
+            with zipfile.ZipFile(public['archive']) as zipped:
+                self.assertTrue(all(name.isascii() for name in zipped.namelist()))
+                self.assertIn('tools/Extract-PS4.exe', zipped.namelist())
             self.assertEqual(extra.read_bytes(), b'unselected original container')
-        self.check_build_flavors('0.8.0', check)
+        self.check_public_build('0.8.0', check)
 
     def test_v083_garegga_keeps_published_eight_game_inventories(self):
         for version in ('0.8.0', '0.8.1', '0.8.2'):
@@ -686,9 +671,8 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(release.release_games('0.8.3'), release.V083_GAMES)
         self.assertEqual(len(release.placement_sources('0.8.3')), 9)
         self.assertEqual(release.certified_name('runtime/ps4/garegga.exe'), 'KetsuiNativeProbe.exe')
-        def check(root, games, commit, inspect):
+        def check(root, games, commit):
             public = release.build('Public', '0.8.3', root/'releases/public')
-            inspect.assert_not_called()
             directory = Path(public['directory'])
             record = release.verify_tree(directory, games)
             self.assertEqual(record['games'], list(release.V083_GAMES))
@@ -697,78 +681,73 @@ class ReleaseTests(unittest.TestCase):
             self.assertTrue((directory/'game-data/garegga/README.txt').is_file())
             self.assertFalse((directory/'game-data/garegga/main.bin').exists())
             self.assertFalse((directory/'source').exists())
-        self.check_build_flavors('0.8.3', check)
+        self.check_public_build('0.8.3', check)
 
-    def test_v090_ps2_iso_and_runtime_are_scoped_to_the_selected_flavor(self):
+    def test_v090_includes_the_ps2_runtime_and_placement_guide(self):
         self.assertEqual(release.release_games('0.9.0'), release.V09_GAMES)
         self.assertEqual(release.release_games('0.8.4'), release.V083_GAMES)
         self.assertEqual(len(release.placement_sources('0.9.0')), 11)
         self.assertNotIn('ibara', release.release_games('0.9.0'))
-        def check(root, games, commit, inspect):
+        def check(root, games, commit):
             public=release.build('Public','0.9.0',root/'releases/program')
-            inspect.assert_not_called()
-            internal=release.build('Internal','0.9.0',root/'releases/internal',data_games=['espgaluda'])
-            self.assertEqual([call.args[1] for call in inspect.call_args_list],['espgaluda'])
-            for result, included in ((public,False),(internal,True)):
-                directory=Path(result['directory'])
-                record=release.verify_tree(directory,games)
-                self.assertEqual(record['dataGames'],['espgaluda'] if included else [])
-                self.assertTrue((directory/'runtime/ps2/espgaluda.exe').is_file())
-                self.assertTrue((directory/'runtime/ps2/SDL3.dll').is_file())
-                self.assertTrue((directory/'game-data/espgaluda/README.txt').is_file())
-                self.assertTrue((directory/'game-data/ibara/README.txt').is_file())
-                self.assertEqual((directory/'game-data/espgaluda/disc.iso').is_file(),included)
-                for name in ('inner-boot','main.bin','original.iso'):
-                    self.assertFalse((directory/'game-data/espgaluda'/name).exists())
-                self.assertFalse((directory/'runtime/ps2/ibara.exe').exists())
-                self.assertFalse((directory/'source').exists())
-                self.assertFalse((directory/'user-data').exists())
-                self.assertFalse(list(directory.rglob('*.pdb')))
-                with zipfile.ZipFile(result['archive']) as zipped:
-                    self.assertTrue(all(name.isascii() for name in zipped.namelist()))
+            directory=Path(public['directory'])
+            record=release.verify_tree(directory,games)
+            self.assertEqual(record['dataGames'], [])
+            self.assertTrue((directory/'runtime/ps2/espgaluda.exe').is_file())
+            self.assertTrue((directory/'runtime/ps2/SDL3.dll').is_file())
+            self.assertTrue((directory/'game-data/espgaluda/README.txt').is_file())
+            self.assertTrue((directory/'game-data/ibara/README.txt').is_file())
+            self.assertFalse((directory/'game-data/espgaluda/disc.iso').is_file())
+            for name in ('inner-boot','main.bin','original.iso'):
+                self.assertFalse((directory/'game-data/espgaluda'/name).exists())
+            self.assertFalse((directory/'runtime/ps2/ibara.exe').exists())
+            self.assertFalse((directory/'source').exists())
+            self.assertFalse((directory/'user-data').exists())
+            self.assertFalse(list(directory.rglob('*.pdb')))
+            with zipfile.ZipFile(public['archive']) as zipped:
+                self.assertTrue(all(name.isascii() for name in zipped.namelist()))
             self.assertEqual((root/'game-data/espgaluda/original.iso').read_bytes(),b'abc')
-        self.check_build_flavors('0.9.0',check)
+        self.check_public_build('0.9.0',check)
 
     def test_v092_defers_ibara(self):
         self.assertEqual(release.release_games('0.9.2'), release.V09_GAMES)
         self.assertEqual(release.release_games('0.9.3'), release.V09_GAMES)
         self.assertNotIn('ibara', release.release_games('0.9.2'))
-        def check(root, games, commit, inspect):
+        def check(root, games, commit):
             public = release.build('Public', '0.9.2', root/'releases/public')
             directory = Path(public['directory'])
             self.assertTrue((directory/'runtime/ps2/espgaluda.exe').is_file())
             self.assertFalse((directory/'runtime/ps2/ibara.exe').exists())
             self.assertFalse(list(directory.rglob('*.pdb')))
-        self.check_build_flavors('0.9.2', check)
+        self.check_public_build('0.9.2', check)
 
     def test_v094_ships_ibara(self):
         self.assertEqual(release.release_games('0.9.4'), (*release.V09_GAMES, 'ibara'))
-        def check(root, games, commit, inspect):
+        def check(root, games, commit):
             public = release.build('Public', '0.9.4', root/'releases/public')
             with zipfile.ZipFile(public['archive']) as archive:
                 files = set(archive.namelist())
                 self.assertTrue({'runtime/ps2/ibara.exe', 'runtime/ps2/SDL3.dll',
                                  'runtime/games/ibara/runtime-manifest.ini', 'game-data/ibara/README.txt'} <= files)
                 self.assertFalse(any(p.lower().endswith(('.iso', '.pdb')) for p in files))
-        self.check_build_flavors('0.9.4', check)
+        self.check_public_build('0.9.4', check)
 
     def test_v0100_ships_the_distinct_ps2_daioujou_runtime(self):
         placement = 'game-data/daioujou-ps2/README.txt'
         self.assertNotIn(placement, release.placement_sources('0.9.11'))
         self.assertIn(placement, release.placement_sources('0.10.0'))
-        def check(root, games, commit, inspect):
+        def check(root, games, commit):
             public = release.build('Public', '0.10.0', root/'releases/public')
-            inspect.assert_not_called()
             with zipfile.ZipFile(public['archive']) as archive:
                 files = set(archive.namelist())
                 self.assertTrue({placement, 'runtime/ps2/daioujou-ps2.exe', 'runtime/ps4/daioujou.exe',
                                  'runtime/ps2/daioujou-ps2-runtime.dll',
                                  'runtime/games/daioujou-ps2/runtime-manifest.ini'} <= files)
                 self.assertFalse(any(path.lower().endswith(('.iso', '.pdb')) for path in files))
-        self.check_build_flavors('0.10.0', check)
+        self.check_public_build('0.10.0', check)
 
     def test_v095_amd_and_standard_program_packages(self):
-        def check(root, games, commit, inspect):
+        def check(root, games, commit):
             for enabled in (False, True):
                 output = root/'releases'/('amd' if enabled else 'standard')
                 built = release.build('Public', '0.9.5', output, amd_anti_lag=enabled)
@@ -777,18 +756,7 @@ class ReleaseTests(unittest.TestCase):
                     self.assertEqual(json.loads(archive.read('release.json'))['amdAntiLagDefault'], enabled)
                     self.assertNotIn('user-data/config.ini', archive.namelist())
                     self.assertEqual('-amd-anti-lag2' in Path(built['archive']).name, enabled)
-        self.check_build_flavors('0.9.5', check)
-
-    def test_dlc_source_layout_does_not_change_packaged_paths(self):
-        dlc = self.root/'dlc'; base = dlc/'00000002/package'; base.mkdir(parents=True)
-        (base/'asset.bin').write_bytes(b'abc')
-        canonical = '0000000000000000/435A07D7/00000002/package'
-        file = dict(path=canonical+'/asset.bin', bytes=3, sha256=hashlib.sha256(b'abc').hexdigest())
-        packages = [dict(id='first', directory=canonical, files=[file])]
-        report = dict(optionalContent=[dict(id='first', directory=str(base), state='verified')])
-        self.assertEqual(release.content_inputs(dlc, packages, report), {file['path']: base/'asset.bin'})
-        (base/'asset.bin').write_bytes(b'bad')
-        with self.assertRaises(ValueError): release.content_inputs(dlc, packages, report)
+        self.check_public_build('0.9.5', check)
 
     def check_seven_game_package(self, version):
         self.assertEqual(release.PLACEMENT_NAME, 'README.txt')
@@ -799,40 +767,35 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(len(release.placement_sources('0.7')), 7)
         self.assertEqual(set(release.extraction_sources('0.7')),
                          {'tools/Extract-Ps4Pkg.ps1', 'tools/Extract-Xbla.ps1'})
-        def check(root, games, commit, inspect):
+        def check(root, games, commit):
             (root/'game-data/guwange/container.zip').write_bytes(b'not selected')
             with patch.object(release, 'source_clone', side_effect=AssertionError('No source clone')):
                 public=release.build('Public',version,root/'releases/public')
-                inspect.assert_not_called()
-                internal=release.build('Internal',version,root/'releases/internal',data_games=['guwange'])
-            self.assertEqual([call.args[1] for call in inspect.call_args_list], ['guwange'])
-            for flavor, result in (('Public',public),('Internal',internal)):
-                installed=self.root/('v07 '+flavor)
-                with zipfile.ZipFile(result['archive']) as archive:
-                    self.assertTrue(all(name.isascii() for name in archive.namelist()))
-                    archive.extractall(installed)
-                record=release.verify_tree(installed,games)
-                self.assertEqual(record['placementGuideName'], 'README.txt')
-                self.assertEqual(record['games'],list(release.V07_GAMES))
-                self.assertEqual(record['dataGames'],['guwange'] if flavor=='Internal' else [])
-                self.assertEqual((installed/'README.txt').read_text(),'authored v07 instructions')
-                notice = (installed/'SOURCE.txt').read_text(encoding='utf-8')
-                self.assertIn(release.REPOSITORY_URL + '/blob/' + commit + '/FOR_AGENT.md', notice)
-                self.assertIn('git clone ' + release.REPOSITORY_URL + '.git', notice)
-                self.assertIn('git checkout --detach ' + commit, notice)
-                self.assertEqual((installed/'tools/Extract-Xbla.ps1').read_text(),'# authored XBLA helper\n')
-                self.assertTrue((installed/'tools/Extract-Ps4Pkg.ps1').is_file())
-                for key in release.V07_GAMES:
-                    self.assertTrue((installed/'game-data'/key/release.PLACEMENT_NAME).is_file())
-                    self.assertEqual((installed/'game-data'/key/'main.bin').exists(),flavor=='Internal' and key=='guwange')
-                    self.assertTrue((installed/games[key]['runtimeFiles'][0]).is_file())
-                for name in ('source','config.ini','user-data',release.LEGACY_LAUNCHER,'game-data/guwange/container.zip'):
-                    self.assertFalse((installed/name).exists())
-                self.assertFalse(list(installed.rglob('*.pdb')))
-                self.assertEqual(Path(result['archive']).name,
-                    'EVAC-PC-LABEL-v'+version+'-win-x64'+('-internal' if flavor=='Internal' else '')+'.zip')
+            installed=self.root/'v07 Public'
+            with zipfile.ZipFile(public['archive']) as archive:
+                self.assertTrue(all(name.isascii() for name in archive.namelist()))
+                archive.extractall(installed)
+            record=release.verify_tree(installed,games)
+            self.assertEqual(record['placementGuideName'], 'README.txt')
+            self.assertEqual(record['games'],list(release.V07_GAMES))
+            self.assertEqual(record['dataGames'], [])
+            notice = (installed/'SOURCE.txt').read_text(encoding='utf-8')
+            self.assertIn(release.REPOSITORY_URL + '/blob/' + commit + '/FOR_AGENT.md', notice)
+            self.assertIn('git clone ' + release.REPOSITORY_URL + '.git', notice)
+            self.assertIn('git checkout --detach ' + commit, notice)
+            self.assertEqual((installed/'tools/Extract-Xbla.ps1').read_text(),'# authored XBLA helper\n')
+            self.assertTrue((installed/'tools/Extract-Ps4Pkg.ps1').is_file())
+            for key in release.V07_GAMES:
+                self.assertFalse((installed/'game-data'/key/'main.bin').exists())
+                self.assertTrue((installed/'game-data'/key/release.PLACEMENT_NAME).is_file())
+                self.assertTrue((installed/games[key]['runtimeFiles'][0]).is_file())
+            for name in ('source','config.ini','user-data',release.LEGACY_LAUNCHER,'game-data/guwange/container.zip'):
+                self.assertFalse((installed/name).exists())
+            self.assertFalse(list(installed.rglob('*.pdb')))
+            self.assertEqual(Path(public['archive']).name,
+                'EVAC-PC-LABEL-v'+version+'-win-x64.zip')
             self.assertEqual((root/'game-data/guwange/container.zip').read_bytes(),b'not selected')
-        self.check_build_flavors(version,check)
+        self.check_public_build(version,check)
 
     def test_frozen_placement_names_are_verified_without_changing_new_packages(self):
         directory=self.package('0.4-dev')
@@ -860,100 +823,15 @@ class ReleaseTests(unittest.TestCase):
                 release.build('Public','0.7',self.root/'never-created')
         self.assertFalse((self.root/'never-created').exists())
 
-    def test_windows_internal_selects_base_game_without_dlc_or_other_data(self):
-        def check(root, games, commit, inspect):
-            (root/'game-data/ketsui/main.bin').unlink()  # Unselected authored input is unavailable.
-            (root/'dlc/fixture-dlc.bin').unlink()
-            (root/'game-data/futari/extra.iso').write_bytes(b'not selected')
-            with patch.object(release, 'source_clone', side_effect=AssertionError('No source clone')):
-                result = release.build('Internal', '0.4', root/'releases/futari-only', data_games=['futari'])
-            self.assertEqual([call.args[1] for call in inspect.call_args_list], ['futari'])
-            self.assertEqual(Path(result['archive']).name, 'EVAC-PC-LABEL-v0.4-win-x64-internal.zip')
-            installed = self.root/'内部 解压'
-            with zipfile.ZipFile(result['archive']) as zipped:
-                zipped.extractall(installed)
-            record = release.verify_tree(installed, games)
-            self.assertEqual(record['dataGames'], ['futari'])
-            self.assertEqual(record['futariContent'], [])
-            self.assertEqual({item['path'] for item in record['files'] if item['role'] == 'game-data'},
-                             {'game-data/futari/main.bin'})
-            self.assertFalse((installed/'source').exists())
-            self.assertFalse((installed/'user-data').exists())
-            self.assertFalse(list(installed.rglob('*.pdb')))
-            self.assertEqual((root/'game-data/futari/extra.iso').read_bytes(), b'not selected')
-        self.check_build_flavors('0.4', check)
-
-    def test_windows_internal_selected_dlc_symbols_and_all_selection(self):
-        def check(root, games, commit, inspect):
-            identity = games['futari']['files'][0]
-            games['futari']['content'] = [dict(id='black-label', files=[dict(identity, path='fixture-dlc.bin')]),
-                                          dict(id='ver101', files=[dict(identity, path='second-dlc.bin')])]
-            (root/'dlc/second-dlc.bin').write_bytes(b'abc')
-            (root/'dlc/unselected.bin').write_bytes(b'not selected')
-            for all_data in (False, True):
-                result = release.build('Internal', '0.4', root/'releases'/str(all_data),
-                    data_games=['all'] if all_data else ['futari'],
-                    futari_content=['all'] if all_data else ['black-label'], symbols=True)
-                record = release.verify_tree(Path(result['directory']), games)
-                self.assertTrue(record['symbolsIncluded'])
-                self.assertEqual(record['dataGames'], list(release.V03_GAMES) if all_data else ['futari'])
-                self.assertEqual(record['futariContent'], ['black-label', 'ver101'] if all_data else ['black-label'])
-                names = {item['path'] for item in record['files']}
-                self.assertNotIn('game-data/futari/dlc/unselected.bin', names)
-                self.assertEqual('game-data/futari/dlc/second-dlc.bin' in names, all_data)
-                self.assertIn('EVAC PC LABEL.pdb', names)
-                self.assertNotIn(release.LEGACY_LAUNCHER, names)
-                self.assertNotIn('CAVE-PC-Collection.pdb', names)
-                self.assertNotIn('game-data/daioujou/Project.gp4', names)
-                self.assertFalse((Path(result['directory'])/'source').exists())
-        self.check_build_flavors('0.4', check)
-
-    def test_windows_internal_binds_selected_ketsui_variant(self):
-        def check(root, games, commit, inspect):
-            base = games['ketsui']['files']
-            games['ketsui']['variants'] = [dict(id='base', files=base),
-                dict(id='update-102', files=[dict(base[0], path='updated.bin')])]
-            original_inspect = inspect.side_effect
-            inspect.side_effect = lambda *args: dict(original_inspect(*args), dataVariant='base')
-            result = release.build('Internal', '0.4', root/'releases/ketsui',
-                                   data={'ketsui': root/'game-data/ketsui'})
-            directory = Path(result['directory'])
-            record = release.verify_tree(directory, games)
-            self.assertEqual(record['dataVariants'], {'ketsui': 'base'})
-            self.assertEqual(record['dataGames'], ['ketsui'])
-            self.assertFalse((directory/'game-data/ketsui/updated.bin').exists())
-            record['dataVariants']['ketsui'] = 'update-102'
-            self.rewrite_inventory(directory, record)
-            with self.assertRaisesRegex(ValueError, 'Unselected game data'):
-                release.verify_tree(directory, games)
-        self.check_build_flavors('0.4', check)
-
     def test_windows_invalid_selections_fail_before_build_reads(self):
         with patch.object(release, 'certified_runtime', side_effect=AssertionError('No build reads')):
             for options in (dict(data_games=['all']), dict(symbols=True), dict(futari_content=['black-label']),
                             dict(data={'futari': self.root}), dict(futari_dlc=self.root)):
-                with self.subTest(options=options), self.assertRaises(ValueError):
+                with self.subTest(options=options), self.assertRaises(TypeError):
                     release.build('Public', '0.4', **options)
-            for options in (dict(data_games=['all', 'futari']), dict(data_games=['futari', 'futari']),
-                            dict(data_games=['unknown']), dict(data_games='futari'), dict(data_games=[[]]),
-                            dict(futari_content=['black-label']), dict(futari_dlc=self.root),
-                            dict(data_games=['ketsui'], data={'futari': self.root}), dict(symbols='yes')):
-                with self.subTest(options=options), self.assertRaises(ValueError):
-                    release.build('Internal', '0.4', **options)
-            with self.assertRaises(ValueError):
-                release.build('Update', '0.4')
-
-    def test_windows_selected_dlc_missing_or_corrupt_never_creates_output(self):
-        def check(root, games, commit, inspect):
-            output = root/'releases/invalid'
-            for value in (b'bad', None):
-                file = root/'dlc/fixture-dlc.bin'
-                if value is None: file.unlink()
-                else: file.write_bytes(value)
-                with self.assertRaisesRegex(ValueError, 'complete selected Futari DLC'):
-                    release.build('Internal', '0.4', output, data_games=['futari'], futari_content=['fixture-dlc'])
-                self.assertFalse(output.exists())
-        self.check_build_flavors('0.4', check)
+            for flavor in ('Update', 'Internal'):
+                with self.subTest(flavor=flavor), self.assertRaises(ValueError):
+                    release.build(flavor, '0.4')
 
     def rewrite_inventory(self, directory, record):
         path = directory/'release.json'
@@ -963,7 +841,7 @@ class ReleaseTests(unittest.TestCase):
         (directory/'SHA256SUMS.txt').write_text(sums+release.digest(path)+'  release.json\n', encoding='utf-8')
 
     def test_windows_repacked_inventory_cannot_admit_config_source_or_unselected_data(self):
-        def check(root, games, commit, inspect):
+        def check(root, games, commit):
             result = release.build('Public', '0.4', root/'releases/public')
             directory = Path(result['directory']); record = release.verify_tree(directory, games)
             for name, role in (('config.ini', 'documentation'), ('user-data/config.ini', 'documentation'),
@@ -982,9 +860,9 @@ class ReleaseTests(unittest.TestCase):
                     release.verify_tree(directory, games)
             self.rewrite_inventory(directory, record)
             self.assertEqual(release.verify_tree(directory, games)['format'], 3)
-        self.check_build_flavors('0.4', check)
+        self.check_public_build('0.4', check)
 
-    def check_build_flavors(self, version, windows_checks=None):
+    def check_public_build(self, version, windows_checks=None):
         # Exercise the actual assembler/ZIP/verifier, not just a hand-written
         # manifest. Certificates and media are authored bytes, never executable.
         root = self.root / 'fixture-project'; root.mkdir()
@@ -996,9 +874,9 @@ class ReleaseTests(unittest.TestCase):
                 'config/README.player-v07.txt':'authored v07 instructions',
                 'config/README.player-v08.txt':'authored v08 instructions',
                 'config/README.player-v09.txt':'authored v09 instructions',
-                'scripts/Extract-Ps4Pkg.ps1':'# authored helper\n',
-                'scripts/Extract-Xbla.ps1':'# authored XBLA helper\n',
-                'scripts/Extract-Dlc.ps1':'# authored DLC helper\n',
+                'tools/Extract-Ps4Pkg.ps1':'# authored helper\n',
+                'tools/Extract-Xbla.ps1':'# authored XBLA helper\n',
+                'tools/Extract-Dlc.ps1':'# authored DLC helper\n',
                 'Launch.bat':'@echo off\nstart "" "%~dp0EVAC PC LABEL.exe" %*\n', 'launcher/artwork.json':'{}',
                 'tools/sdk-source.lock.json':'{}', 'tools/ps4-source.lock.json':'{}', 'tools/ps2-source.lock.json':'{}'}
         if release.has_ps4_extractor(version):
@@ -1059,53 +937,33 @@ class ReleaseTests(unittest.TestCase):
         crt=root/'crt';crt.mkdir()
         for name in ('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll','msvcp140_atomic_wait.dll'):
             (crt/name).write_bytes(b'authored CRT fixture')
-        def inspected(executable,key,data=None):
-            return dict(dataDirectory=str(root/'game-data'/key),contentDirectory=str(root/'dlc'),
-                        discImage=str(root/'game-data'/key/'original.iso'))
         receipts={key:dict(sourceCommit=commit,sourceSnapshot=dict(sha256='fixture')) for key in ('launcher','ps4','xbox360','ps2')}
         with patch.object(release,'ROOT',root),patch.object(release,'catalogue',return_value=games), \
                 patch.object(release,'certified_runtime',return_value=(commit,receipts,certified)), \
                 patch.object(release,'redist_directory',return_value=crt),patch.object(release,'license_files',return_value=[]), \
-                patch.object(release,'inspect_game',side_effect=inspected) as inspect,patch.object(release,'audit_source'):
+                patch.object(release,'audit_source'):
             if windows_checks:
-                return windows_checks(root, games, commit, inspect)
-            flavors=('Internal','Public','Update') if version == '0.4' else ('Internal','Public')
+                return windows_checks(root, games, commit)
+            flavors=('Public','Update') if version == '0.4' else ('Public',)
             outputs={flavor:release.build(flavor,version,root/'releases'/flavor,package_format=1) for flavor in flavors}
-        internal=Path(outputs['Internal']['archive']).with_suffix('')
         public=Path(outputs['Public']['archive']).with_suffix('')
-        self.assertEqual(Path(outputs['Internal']['archive']).name, release.slug(version)+'-v'+version+'-internal.zip')
         self.assertEqual(Path(outputs['Public']['archive']).name, release.slug(version)+'-v'+version+'-public.zip')
-        self.assertTrue((internal/'source/.git/HEAD').is_file())
         for flavor in outputs:
             package_root = Path(outputs[flavor]['archive']).with_suffix('')
             source_notice = (package_root/'SOURCE.txt').read_text(encoding='utf-8')
             self.assertIn(release.REPOSITORY_URL + '/tree/' + commit, source_notice)
             self.assertNotIn('github.com/zxl0714/CAVE-PC-Collection', source_notice)
-        self.assertTrue((internal/'game-data/futari/dlc/fixture-dlc.bin').is_file())
-        self.assertTrue((internal/'game-data/sdoj/main.bin').is_file())
         self.assertEqual((public/'README.txt').read_text(encoding='utf-8'),
                          'authored v04 instructions' if version.startswith('0.4') else 'authored v03 instructions' if 'daioujou' in selection else 'authored v02 instructions')
         if 'daioujou' in selection:
-            self.assertTrue((internal/'game-data/daioujou/main.bin').is_file())
-            self.assertFalse((internal/'game-data/daioujou/Project.gp4').exists())
-            self.assertEqual(release.digest(internal/'runtime/ps4/daioujou.exe'),
-                             release.digest(internal/'runtime/ps4/ketsui.exe'))
+            self.assertEqual(release.digest(public/'runtime/ps4/daioujou.exe'),
+                             release.digest(public/'runtime/ps4/ketsui.exe'))
         self.assertFalse((public/'source').exists())
         if version.startswith('0.4'):
             for key in release.V06_GAMES:
                 self.assertEqual({file.name for file in (public/'game-data'/key).iterdir()},{release.PLACEMENT_NAME})
-                self.assertTrue((internal/'game-data'/key/release.PLACEMENT_NAME).is_file())
         else:self.assertFalse((public/'game-data').exists())
         self.assertFalse(list(public.rglob('*.pdb')))
-        for name in release.runtime_names(games, selection=selection, version=version):
-            self.assertEqual(release.digest(internal/name),release.digest(public/name))
-        extracted=self.root/'解压验证 with spaces';extracted.mkdir()
-        with zipfile.ZipFile(outputs['Internal']['archive']) as zipped:
-            zipped.extractall(extracted)
-        restored=extracted/internal.name
-        self.assertTrue((restored/'source/third_party/dependency').is_dir())
-        self.assertEqual(release.git(restored/'source','status','--porcelain'),b'')
-        self.assertEqual(release.verify_tree(restored,games)['flavor'],'Internal')
         if version.startswith('0.4'):
             public_extracted=self.root/'Public 解压';public_extracted.mkdir()
             with zipfile.ZipFile(outputs['Public']['archive']) as zipped:zipped.extractall(public_extracted)

@@ -10,6 +10,16 @@ another historical narrative or one-off input script.
 
 ## Current objective
 
+Windows build and packaging commands are maintained in [FOR_AGENT.md](FOR_AGENT.md#准备环境).
+Use the root Windows presets for the launcher, game targets, CTest and install.
+Historical build commands below refer to archived versions of the project.
+Version-specific probe and capture recipes in those records refer to the tools available at the time.
+
+Keep scripts written for one migration, player report, captured run or local release
+check in `.local/one-off/<topic>/`. This directory is ignored by Git. Put repeatable
+build tools in the component or `tools/`, and regression checks in `tests/`.
+The public Windows release, its manifest verification and corresponding source export must work in a fresh checkout. Keep internal package recipes and local data selections under `.local/packaging/`.
+
 The latest [v0.10.8 release](https://github.com/zxl0714/EVAC-PC-LABEL/releases/tag/v0.10.8)
 is tagged at `64c2e2d`. Its Windows ZIP is in `releases/v0108-8e3ed90/`.
 Both public downloads matched the local files. The v0.10.7 launcher detected
@@ -1244,7 +1254,7 @@ not20ms CPU work. Original save/run-ahead/restore, next normal scheduler clocks
 match previous normal end in1503/1251/1248 adjacent pairs. console.overdrive0
 is a SEPARATE branch. Audit esprade-core-audit-r2/report.json; final evidence
 .local/input-latency-v080-r1/v081-esprade-lookahead-cause-r2.json, public reviewer
-tools/latency/review_esprade_lookahead.py. Details docs/ANALYSIS.md. All game PIDs
+.local/one-off/input-latency/tools/latency/review_esprade_lookahead.py. Details docs/ANALYSIS.md. All game PIDs
 closed normally. Added private measurement tools only; NO production fix,
 build/repack/push/release. Frozen cea174f ZIP remains unchanged. README40ms is
 current production; experimental~19ms estimate is NOT shipping. If implementing
@@ -1618,7 +1628,7 @@ Vulkan->OS or photons. All reference/probe processes are closed.
 Accepted new first-response evidence: Ketsui R4 PID124092,146ROI/50763complete,
 core-delivery->first-response CPU Present4.9432ms; report
 .local/input-latency-v080-r1/v081-ketsui-first-response-r1.json, reviewer
-tools/latency/review_ketsui_v081_pixels.py. DOI R3 PID100224,148ROI/57026complete,
+.local/one-off/input-latency/tools/latency/review_ketsui_v081_pixels.py. DOI R3 PID100224,148ROI/57026complete,
 4.0063ms; report v081-daioujou-first-response-r1.json, reviewer
 review_daioujou_v081_pixels.py. Two disjoint body features per response, zero
 trace overflow. Each accepts ONE response, not a mean/P95. Original DOI73.4343

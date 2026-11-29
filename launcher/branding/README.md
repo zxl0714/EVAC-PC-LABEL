@@ -18,7 +18,7 @@ Logo 的处理要求：去掉白底与文字内部白色区域，保留 `EVAC`�
 需要更新 ICO 时，从仓库根运行以下命令，先输出新文件，再同步清单哈希：
 
 ```powershell
-./scripts/Build-Icon.ps1 -InputPng launcher/branding/evac-icon.png -OutputIco '<新的 .ico 路径>'
+./launcher/branding/Build-Icon.ps1 -InputPng launcher/branding/evac-icon.png -OutputIco '<新的 .ico 路径>'
 ```
 
 构建和源码边界审计只允许清单内通过 PNG／ICO 结构与哈希核对的标识资源。

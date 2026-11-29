@@ -1,0 +1,35 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "windows",
+      "displayName": "EVAC PC LABEL (Windows x64)",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/collection",
+      "cacheVariables": {
+        "EVAC_COLLECTION_BUILD": "ON",
+        "Python3_EXECUTABLE": "${sourceDir}/tools/apps/tool-python/Scripts/python.exe",
+        "CMAKE_MAKE_PROGRAM": "${sourceDir}/tools/apps/ninja-1.11.0/ninja.exe"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "windows", "configurePreset": "windows", "targets": ["launcher"], "jobs": 2 },
+    { "name": "windows-full", "configurePreset": "windows", "targets": ["collection"], "jobs": 2 },
+    { "name": "package-public", "configurePreset": "windows", "targets": ["package-public"] }
+  ],
+  "testPresets": [
+    {
+      "name": "windows", "configurePreset": "windows",
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
+    }
+  ],
+  "workflowPresets": [
+    { "name": "windows-public", "steps": [
+      { "type": "configure", "name": "windows" }, { "type": "build", "name": "windows-full" },
+      { "type": "build", "name": "package-public" }
+    ] }
+  ]
+}

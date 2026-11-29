@@ -3,7 +3,7 @@ import struct
 import sys
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'tools/collection'))
 from ps2_module import analysis_elf, inspect, module_roots, boot_callback_roots
 from ps2_disc import elf_info
 

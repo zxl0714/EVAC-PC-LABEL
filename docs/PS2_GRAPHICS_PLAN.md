@@ -107,7 +107,7 @@ Vulkan-Headers. Restore independent checkouts through `ps2_sources.py`, then
 `ps2_gs_sources.py` assembles a build-local view matching the original submodule
 pins. Original dependency trees are not patched or linked to another project.
 
-`scripts/Build-Ps2Gs.ps1` uses the collection's LLVM, CMake, Ninja, CRT and Windows
+The `ps2-gs` CMake target uses the collection's LLVM, CMake, Ninja, CRT and Windows
 SDK setup. The standalone target builds only the GS and supporting Vulkan/math
 libraries. Runtime shader compilation, another frontend/audio stack, native CPU
 tuning and fast math are disabled. The renderer's checked-in shader package is
@@ -212,7 +212,7 @@ compatibility or a game performance claim.
 ## Developer entry points
 
 ```powershell
-pwsh -File scripts/Build-Ps2Gs.ps1 -Jobs 2
+cmake --build --preset windows --target ps2-gs
 tools/apps/cmake/bin/ctest.exe --test-dir out/ps2-gs --output-on-failure
 # Optional visible authored workload: frame count, present policy, transfer path.
 out/ps2-gs/ps2_gs_window_probe.exe 1200
@@ -312,6 +312,6 @@ Current evidence:
 
 All authored host probes use no ROM or BIOS. Actual game rendering, input,
 audio pacing, minimize/device-loss, and user-close acceptance remain required.
-Use `Build-Ps2.ps1 -RuntimeChecks` for the independent no-ROM build graph; it does
+Use `cmake --build --preset windows --target ps2-checks` for the independent no-ROM build graph; it does
 not reconfigure or rebuild the large game graph. The visible integration probe
 is an explicit optional executable, not an automatically opened CTest window.

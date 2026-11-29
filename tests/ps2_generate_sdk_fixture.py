@@ -5,7 +5,7 @@ import struct
 import subprocess
 import sys
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools/collection'))
 from ps2_codegen import translation_summary
 
 

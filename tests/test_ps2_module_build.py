@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools/collection'))
 from ps2_module_build import prepare
 
 

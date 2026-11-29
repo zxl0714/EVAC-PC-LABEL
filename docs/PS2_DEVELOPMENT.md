@@ -1,32 +1,10 @@
 # PS2 development
 
-The PS2 ports use the collection's pinned LLVM, CMake and Ninja toolchain. Restore
-the workspace tools with `scripts/Prepare-Tools.ps1`, then build from an original
-SLPS-25352 ISO:
+The PS2 ports use the collection's pinned LLVM, CMake and Ninja toolchain. Prepare the workspace with `cmake -P cmake/Bootstrap.cmake` and the Windows preset described in [the build guide](../FOR_AGENT.md). Select a PS2 disc image or a directory containing the original image for each title.
 
 ```powershell
-./scripts/Build.ps1 -Games espgaluda -DataDirectory 'E:\MyGames\Espgaluda'
-```
-
-The data directory can contain the ISO under its original filename. The PS2
-build entry also accepts an ISO path:
-
-```powershell
-./scripts/Build-Espgaluda.ps1 -DataDirectory 'E:\MyGames\Espgaluda (Japan).iso'
-```
-
-Build Ibara from a Japanese SLPM-66301 ISO:
-
-```powershell
-./scripts/Build.ps1 -Games ibara -DataDirectory 'E:\MyGames\Ibara'
-./scripts/Build-Ibara.ps1 -NativeOnly
-```
-
-Build R-Type Final from the US SLUS-20780 ISO.
-
-```powershell
-./scripts/Build.ps1 -Games rtype-final -DataDirectory 'E:\MyGames\R-Type Final'
-./scripts/Build-RTypeFinal.ps1 -NativeOnly
+cmake --preset windows "-DEVAC_DATA_espgaluda=E:/MyGames/Espgaluda (Japan).iso" "-DEVAC_DATA_ibara=E:/MyGames/Ibara" "-DEVAC_DATA_rtype-final=E:/MyGames/R-Type Final"
+cmake --build --preset windows --target espgaluda ibara rtype-final
 ```
 
 The first R-Type Final build uses Git for Windows and the Visual Studio x64 tools
@@ -44,7 +22,8 @@ prepares the original program and overlays, generates native C++, and builds
 can use the existing generated inputs:
 
 ```powershell
-./scripts/Build-Espgaluda.ps1 -NativeOnly
+cmake --preset windows -DEVAC_USE_GENERATED=ON
+cmake --build --preset windows --target espgaluda
 ```
 
 If a shared-header change relinks the generator, the native-only build validates
@@ -76,8 +55,8 @@ debugging; player packages omit them. The certificate is
 | `.local/ps2/ibara/` | Fingerprinted Ibara analysis and generated build inputs |
 | `.local/ps2/rtype-final/` | Fingerprinted R-Type Final analysis and generated build inputs |
 | `out/ps2-tools/` | Compiled tools, runtime libraries, EXE and matching PDB |
-| `scripts/ps2_build_receipt.py`, `scripts/stage_ps2.py` | Build certification and player runtime staging |
-| `scripts/ps2_input_order.py` | Reviewed main-loop input order and generated-body identity checks |
+| `tools/collection/ps2_build_receipt.py`, `tools/collection/stage_ps2.py` | Build certification and player runtime staging |
+| `tools/collection/ps2_input_order.py` | Reviewed main-loop input order and generated-body identity checks |
 
 The analysis maps contain names and addresses. Game code is generated locally
 from the supplied ISO. Changing a supported image or a callback table starts
@@ -95,7 +74,7 @@ under the `late-v1` policy before staging the executable.
 The independent mechanism graph can be built without game data:
 
 ```powershell
-./scripts/Build-Ps2.ps1 -RuntimeChecks
+cmake --build --preset windows --target ps2-checks
 ./tools/apps/cmake/bin/ctest.exe --test-dir out/ps2-native-check --output-on-failure
 ```
 

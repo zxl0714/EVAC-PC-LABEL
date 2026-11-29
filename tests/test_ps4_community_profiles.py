@@ -12,6 +12,7 @@ import unittest
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from replay_fixture import record
 from server.games import daioujou, ketsui
 
 
@@ -181,8 +182,6 @@ class Ps4CommunityProfiles(unittest.TestCase):
 
     def test_authored_native_envelope_matches_score_and_selected_board(self):
         import zlib
-        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts/ps4'))
-        from replay_fixture import record
         payload=zlib.compress(record('daioujou'))
         info=daioujou.replay_info(payload)
         self.assertEqual((info['score'],info['character'],info['data_version']),(12345,0,0x10000))
@@ -204,8 +203,6 @@ class Ps4CommunityProfiles(unittest.TestCase):
     def test_network_record_is_not_local_save_or_peer_title(self):
         import struct
         import zlib
-        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts/ps4'))
-        from replay_fixture import record
         network=record('daioujou')
         self.assertEqual(len(network),0x80000)
         invalid=[network[:0x65600],record('ketsui')]
@@ -222,8 +219,6 @@ class Ps4CommunityProfiles(unittest.TestCase):
     def test_base_and_update_replays_keep_original_bytes_and_version_guards(self):
         import struct
         import zlib
-        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts/ps4'))
-        from replay_fixture import record
         with tempfile.TemporaryDirectory() as temporary:
             store=daioujou.Store(Path(temporary)/'versions.sqlite3')
             for version,region,name in ((0x1000e,b'ARCADE_01000','Base'),
@@ -252,8 +247,6 @@ class Ps4CommunityProfiles(unittest.TestCase):
     def test_native_temporary_custom_alias_keeps_arcade_board_and_raw_bytes(self):
         import struct
         import zlib
-        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts/ps4'))
-        from replay_fixture import record
         raw=record('daioujou')
         struct.pack_into('<H',raw,106,3)
         payload=zlib.compress(raw)

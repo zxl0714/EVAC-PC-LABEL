@@ -7,7 +7,7 @@ import unittest
 import tomllib
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/collection'))
 from ps2_codegen import translation_summary, validate_sdk_bindings, validate_sdk_map, validate_static_edges, validate_sdk_lifecycles
 import ps2_codegen as codegen
 

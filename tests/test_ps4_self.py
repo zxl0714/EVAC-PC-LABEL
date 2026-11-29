@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(ROOT/'scripts/ps4'))
+sys.path.insert(0,str(ROOT/'tools/collection/ps4'))
 from native_elf import Elf,plain_self_elf,nid
 from ps4_elf_fixtures import libc,plain_self,cases
 

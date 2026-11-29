@@ -16,7 +16,7 @@ if(Test-Path -LiteralPath $outputPath) {throw 'Fresh benchmark run directory req
 New-Item -ItemType Directory -Path $outputPath | Out-Null
 $identities=@($binaryPath,(Join-Path $PSScriptRoot 'vulkan_present_bench.cpp'),
     (Join-Path $PSScriptRoot 'vulkan_present_feedback.h'),
-    (Join-Path $root 'scripts/vulkan_present_feedback.py')) | ForEach-Object {
+    (Join-Path $root 'tools/collection/vulkan_present_feedback.py')) | ForEach-Object {
         $item=Get-Item -LiteralPath $_
         @{path=$item.FullName;sha256=(Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant()}
     }
@@ -33,7 +33,7 @@ foreach($fullscreen in @($false,$true)) {
         & $binaryPath @arguments > (Join-Path $outputPath ($label+'.log'))
         if($LASTEXITCODE -ne 0){throw "Benchmark failed: $label"}
         $errorLog=Join-Path $outputPath ($label+'-analysis-errors.log')
-        & py -3.12 (Join-Path $root 'scripts/vulkan_present_feedback.py') $capture --output $report > (Join-Path $outputPath ($label+'-analysis.log')) 2> $errorLog
+        & py -3.12 (Join-Path $root 'tools/collection/vulkan_present_feedback.py') $capture --output $report > (Join-Path $outputPath ($label+'-analysis.log')) 2> $errorLog
         if($LASTEXITCODE -ne 0) {
             $results+=@{label=$label;capture=$capture;analysis_valid=$false;error_log=$errorLog;
                 capture_sha256=(Get-FileHash -LiteralPath $capture -Algorithm SHA256).Hash.ToLowerInvariant()}

@@ -4,8 +4,8 @@ import struct
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts/ketsui'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/collection'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/collection/ketsui'))
 import game_fixes as fixes
 from ketsui.test_game_fixes import GameFixTests
 from daioujou.resource_fixes import fix_replay_peer, fix_local_replay

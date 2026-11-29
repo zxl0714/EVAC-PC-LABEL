@@ -1,18 +1,19 @@
 # PS2 development tools
 
-Run commands from the repository root. `scripts/Build-Ps2.ps1` restores the
+Run commands from the repository root. `cmake --build --preset windows --target ps2-tools` restores the
 dependencies pinned by `tools/ps2-source.lock.json` and selects the collection's
 LLVM, CMake, Ninja and Windows SDK. It uses two compiler jobs by default.
 
 ```powershell
-& scripts/Build-Ps2.ps1 -ToolsOnly
-py -3.12 scripts/ps2_disc.py '<game.iso>' --output '<new-disc-report.json>' --extract-boot '<new-boot.elf>'
+cmake --build --preset windows --target ps2-tools
+py -3.12 tools/collection/ps2_disc.py '<game.iso>' --output '<new-disc-report.json>' --extract-boot '<new-boot.elf>'
 ```
 
 Compile the Ibara boot program against that same runtime and toolchain:
 
 ```powershell
-& scripts/Build-Ps2.ps1 -IbaraGenerated '<verified-generated-directory>'
+cmake --preset windows "-DEVAC_DATA_ibara=<disc-directory>"
+cmake --build --preset windows --target ibara
 ```
 
 The pinned generator uses SSE4.1 intrinsics for Ibara's VU0 operations. Its
@@ -23,13 +24,13 @@ options on the same build script; generated code is never shared across games.
 Keep private game inputs, generated code and analysis projects under the ignored
 development directories. The disc inspector reads ISO9660 extents and records
 the boot ELF, segments and file inventory. Module preparation uses
-`scripts/ps2_module.py`; code generation and its report validation use
-`scripts/ps2_codegen.py`.
+`tools/collection/ps2_module.py`; code generation and its report validation use
+`tools/collection/ps2_codegen.py`.
 
 ## Shared internal-entry generation
 
 Set `compact_entries = true` in the recompiler configuration's `[general]`
-section, then run `scripts/ps2_codegen.py` as usual. The common preparation
+section, then run `tools/collection/ps2_codegen.py` as usual. The common preparation
 step folds nested `entry_*` ranges into their owning original function and
 keeps their callable PCs in the generator's resume table. Standalone entries,
 native bindings and branch-delay-slot entries retain independent bodies.
@@ -40,7 +41,7 @@ instruction ranges, tool/input hashes and the generated-entry verification.
 For analysis without running the recompiler:
 
 ```powershell
-py -3.12 scripts/ps2_compact.py '<config.toml>' --output '<new-analysis-directory>'
+py -3.12 tools/collection/ps2_compact.py '<config.toml>' --output '<new-analysis-directory>'
 ```
 
 This writes a derived function map, configuration and report; the input map,
@@ -69,14 +70,14 @@ Export the updated function map after seeding.
 For reviewed callback-table candidates, `--skip-owned <new-report.csv>` leaves
 interior addresses untouched and records their owning functions for inspection.
 
-For additional boot or mode entries, `scripts/ps2_module_extras.py` validates an
+For additional boot or mode entries, `tools/collection/ps2_module_extras.py` validates an
 independent generation against the base image and emits build glue. Its private
 manifest selects `base`, `generated`, `map`, `baseReceipt`, `receipt`, and module
 `id` 0 (boot), 16 (ARCADE), or 17 (ARRANGE). A manifest can contain a `modules`
 array to build several inventories together. It compiles the explicit new bodies and installs their resume PCs
 in empty slots of the same module table. Existing entries cannot be replaced.
-Pass the manifest to `Build-Ps2.ps1 -ModeExtrasManifest` together with the boot,
-ARCADE, ARRANGE and stage build inputs.
+The `espgaluda` target passes this file to the runtime as `PS2_MODE_EXTRAS_MANIFEST`
+alongside the boot, ARCADE, ARRANGE and stage inputs.
 If generation needs the ELF entry row as an anchor, list its already-linked PC
 in `baseEntries`; it is validated against the base table and reuses that body.
 With all three inventories present, `checkLinks: true` checks additional fixed
@@ -89,10 +90,9 @@ missing direct entries; callback and virtual-table targets require data analysis
 After changing only runtime or host C++, reuse the configured tree:
 
 ```powershell
-. scripts/Build-Common.ps1
-Initialize-CollectionBuildEnvironment
-& tools/apps/cmake/bin/cmake.exe --build out/ps2-tools --parallel 2
-& tools/apps/cmake/bin/ctest.exe --test-dir out/ps2-tools --output-on-failure
+cmake --preset windows -DEVAC_USE_GENERATED=ON
+cmake --build --preset windows --target ps2
+ctest --preset windows -R ps2-tools
 ```
 
 Changing generated directories, module manifests or CMake options requires
@@ -100,10 +100,6 @@ configuration again. Keep the active build's log and session in `AGENTS.md`;
 large translation units may take time without producing another log line.
 Compilation batches cache root-symbol references against file names, sizes and
 modification times. Editing a generated body invalidates its batch's cache.
-
-Private gameplay iterations can pass `-FastGameLink` to omit generated-game PDB
-linking. The normal build includes full symbols; use it for final validation
-and packaging so crash reports match the shipped executable.
 
 The development host accepts `boot.elf disc.iso extracted-disc-root test-profile`,
 with optional `--frames N` and `--trace-boot`. Use a fresh profile for each run.

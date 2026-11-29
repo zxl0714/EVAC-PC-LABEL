@@ -6,7 +6,7 @@ import subprocess
 import sys
 import uuid
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/collection'))
 from analysis_paths import private_output
 from project import ROOT, write_json_new
 

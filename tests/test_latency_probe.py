@@ -2,8 +2,8 @@ import sys
 from pathlib import Path
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from latency_probe import COLUMNS, guest_submits, keyboard_coverage, read_trace, summarize_trace
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/collection'))
+from latency_probe import COLUMNS, distribution, guest_submits, keyboard_coverage, read_trace, summarize_trace
 
 
 def event(seq, qpc, kind, *args, thread=10):
@@ -23,6 +23,12 @@ def output_rows():
 
 
 class LatencyProbeTests(unittest.TestCase):
+    def test_small_probe_has_no_p95_claim(self):
+        stats = distribution([1000, 2000, 3000], 60)
+        self.assertIsNone(stats['p95_ms'])
+        self.assertEqual(stats['median_game_frames'], .12)
+        self.assertEqual(distribution(list(range(1, 21)), 60)['p95_ms'], .019)
+
     def test_keyboard_coverage_keeps_misses_and_bindings_separate(self):
         edges = [dict(binding=1, status='observed_by_guest_api', duration_ms=.5,
                       event_to_api_return_ms=.2),

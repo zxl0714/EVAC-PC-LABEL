@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/collection'))
 import sdoj_inputs
 
 
@@ -103,7 +103,7 @@ class SdojInputTests(unittest.TestCase):
 
     def test_cli_cannot_write_report_into_input(self):
         # This temporary input sits outside .local, so private_output also rejects it.
-        result = subprocess.run([sys.executable, str(sdoj_inputs.ROOT / 'scripts/sdoj_inputs.py'), str(self.root),
+        result = subprocess.run([sys.executable, str(sdoj_inputs.ROOT / 'tools/collection/sdoj_inputs.py'), str(self.root),
                                  '--output', str(self.root / 'report.json')], capture_output=True, text=True)
         self.assertEqual(result.returncode, 2)
         self.assertFalse((self.root / 'report.json').exists())

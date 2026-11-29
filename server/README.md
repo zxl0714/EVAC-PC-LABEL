@@ -49,7 +49,7 @@ CUSTOM 录像的原生 mode 为 3，不能发到 ARCADE 等其他模式榜。是
 仍由游戏原有资格判断决定，包括续关和双人限制。
 
 历史 API 显式传入的 `custom-<64位十六进制摘要>` 分区保持可读写，数据不会
-并入原生榜。`scripts/ps4/run_community_checks.py` 包含三个 CUSTOM 榜的
+并入原生榜。`tests/ps4/run_community_checks.py` 包含三个 CUSTOM 榜的
 原生 ABI／HTTP 成绩与录像收发，以及整局 worker 的持久化、附件原字节证明和
 归档检查；均使用临时 SQLite 与随机 loopback，不向正式榜单写入自造记录。
 原生定义的来源和哈希见 `games/ketsui/community-references.json`。
@@ -67,7 +67,7 @@ CUSTOM 录像的原生 mode 为 3，不能发到 ARCADE 等其他模式榜。是
 
 AC-CHALLENGE 使用独立的 99 号榜，累计 66 场景、两种机体和三个人偶的奖牌积分，上限 3,960,000。金／银／铜牌分别为 10,000／3／1 分，按原生整数传输，不乘普通分数的十倍单位。原游戏榜单定义的 `uploadable=0`，只登记积分而不上传占位录像。本作共 50 个可读榜单；普通 CUSTOM 提交限制保持不变。
 
-构建 PS4 组件后，运行 `py -3.12 scripts/ps4/run_community_checks.py`，会创建新的 `.local` 现场，共十二项检查：三作普通成绩／录像、大往生 AC-CHALLENGE、绊地狱三个 CUSTOM 榜的原生 ABI／HTTP 收发、CUSTOM 整局 worker 及本体版本录像。每项使用独立随机 loopback 与 SQLite；录像是不可游玩的自造结构。还会核对新高分出现后旧附件传输不串项、分值不符拒收、字节哈希与服务存储。该入口不访问正式服务、不执行游戏，也不验证原生回放。`scripts/ps4/run_native_checks.py` 另有协议、配置及关闭联网的原生自测。
+构建 PS4 组件后，运行 `py -3.12 tests/ps4/run_community_checks.py`，会创建新的 `.local` 现场，共十二项检查：三作普通成绩／录像、大往生 AC-CHALLENGE、绊地狱三个 CUSTOM 榜的原生 ABI／HTTP 收发、CUSTOM 整局 worker 及本体版本录像。每项使用独立随机 loopback 与 SQLite；录像是不可游玩的自造结构。还会核对新高分出现后旧附件传输不串项、分值不符拒收、字节哈希与服务存储。该入口不访问正式服务、不执行游戏，也不验证原生回放。`tests/ps4/run_native_checks.py` 另有协议、配置及关闭联网的原生自测。
 
 大往生服务校验本作网络结构、双版本、快照／输入边界和成绩／角色／模式匹配。本地存档记录与网络附件的尺寸不同；原生临时 CUSTOM=3 归入合资格 ARCADE 榜的行为单独验证，未开放 CUSTOM 榜或重写录像字节。可用 `python -B -m server.games.daioujou --database <独立数据库> --port 18088` 在 loopback 启动，不自动部署。接口、记录布局和代表性真实收发／回放身份在 `games/daioujou/community-references.json`，完整范围见验收矩阵。
 
@@ -102,7 +102,7 @@ python3 -B -m server.games.sdoj --database /path/to/new/sdoj.sqlite3 --port 1808
 
 ## 虫姬二客户端与本机验证
 
-虫姬二保留自身原生录像／成绩时序。`scripts/futari/local_service.py` 可在全新 `.local` 目录启动随机端口的本机服务，使用相同协议而不改正式路由或数据库；命令和配置方法见 [分析工具](../docs/ANALYSIS.md#虫姬二本机联网现场)。无需 ROM 的传输与故障注入检查由 `tests/futari/run_native_community.py` 启动独立临时服务。
+虫姬二保留自身原生录像／成绩时序。`tools/collection/futari/local_service.py` 可在全新 `.local` 目录启动随机端口的本机服务，使用相同协议而不改正式路由或数据库；命令和配置方法见 [分析工具](../docs/ANALYSIS.md#虫姬二本机联网现场)。无需 ROM 的传输与故障注入检查由 `tests/futari/run_native_community.py` 启动独立临时服务。
 
 客户端新成绩 journal 使用 version=2，成绩、待关联录像及录像重试文件均保存 `origin.game` 和原始游戏 API 端点。只有当前游戏与端点完全匹配时才自动重试，重试继续使用原昵称、构建及提交／成绩引用；端点末尾斜杠统一去除，其他别名不自动视为同一服务。`origin` 只用于本地 journal，不增加网络协议字段。
 
@@ -132,7 +132,7 @@ python3 -B -m unittest discover -s tests -p 'test_feveron_community.py' -v
 
 部署使用独立的 `cave-feveron` 服务、`feveron-current` 版本指针和 `/var/lib/cave-community/feveron/` 状态目录，监听 `127.0.0.1:18091`。服务、每日备份和代理模板位于 `server/deploy/`。正式服务固定到源码 `eba1845ac41e`，目标 Python 的 18 项服务／备份／部署检查、八款 HTTPS 健康检查、空榜读取及首次一致性备份通过；七款旧服务和版本指针未改变。实际本地成绩／录像闭环及断网冷启动完整回放已通过；正式 HTTPS 游戏内验收见[验收矩阵](../docs/TEST_MATRIX.md#v080-弹铳接入)。
 
-上线归档需包含 `server/games/feveron.py` 及其共用依赖 `ketsui.py`、`server/ps4_replay.py`、`server/backup.py` 和包初始化文件。目标 Python 上运行 profile、备份和部署检查；profile 用例还依赖 `tests/test_esprade_community.py`、其他 PS4 profile 模块及 `scripts/ps4/replay_fixture.py`。测试仅使用临时数据库。确认本作本地健康检查后，备份 nginx 片段并只追加 Feveron location，`nginx -t` 通过再 reload；核对七款旧服务、已有代理和数据库均未变化。启动独立每日备份并验证首份一致性快照。
+上线归档需包含 `server/games/feveron.py` 及其共用依赖 `ketsui.py`、`server/ps4_replay.py`、`server/backup.py` 和包初始化文件。目标 Python 上运行 profile、备份和部署检查；profile 用例还依赖 `tests/test_esprade_community.py`、其他 PS4 profile 模块及 `tests/replay_fixture.py`。测试仅使用临时数据库。确认本作本地健康检查后，备份 nginx 片段并只追加 Feveron location，`nginx -t` 通过再 reload；核对七款旧服务、已有代理和数据库均未变化。启动独立每日备份并验证首份一致性快照。
 
 ## 服务器目录与部署
 
@@ -175,7 +175,7 @@ SDOJ 使用单独的 `sdoj-current` 链接、`cave-sdoj.service`、18087 端口�
 
 服务和每日备份 timer 已启用。v0.7.6 在目标 Python 3.10.12 通过 23 项 profile／备份／部署测试；快照的 Title ID、application_id、完整性及既有记录逐行对照通过。七款 HTTPS 健康检查和本作普通／综合／挑战榜读取正常，其他六款服务和 nginx 未修改。以下为首次部署步骤与更新边界。
 
-1. 从干净提交准备仅含 `server/__init__.py`、`server/games/__init__.py`、`server/games/ketsui.py`、`server/games/daioujou.py`、`server/backup.py`、部署模板及 profile／备份／部署测试的归档。测试还需 `scripts/ps4/replay_fixture.py`，它只生成不可游玩的自造记录，不依赖 Windows 构建工具或 ROM。记录提交、成员和哈希；不携带数据库、游戏数据或本机配置。
+1. 从干净提交准备仅含 `server/__init__.py`、`server/games/__init__.py`、`server/games/ketsui.py`、`server/games/daioujou.py`、`server/backup.py`、部署模板及 profile／备份／部署测试的归档。测试还需 `tests/replay_fixture.py`，它只生成不可游玩的自造记录，不依赖 Windows 构建工具或 ROM。记录提交、成员和哈希；不携带数据库、游戏数据或本机配置。
 2. 上传到新的不可变版本目录，核验后用服务器 Python 执行 `test_ps4_community_profiles.py`、`test_community_backup.py`、`test_community_deployment.py`。这一步只使用随机 loopback 和临时 SQLite，不改玩家榜单。先记录原四款服务 PID、各版本指针与 nginx 片段哈希。
 3. 确认 18088、新服务单元、版本指针及大往生数据库均不存在；有已有安装时先检查，不能当作首次部署覆盖。新建 `daioujou-current`，安装本作三个单元，执行 `systemd-analyze verify`、`daemon-reload`，只启动大往生。确认仅监听 127.0.0.1，health 为 CUSA32997／1.04。
 4. 独立备份 nginx 片段，只加入大往生 location。`nginx -t` 成功才 reload，并检查五款合集与两条旧入口的身份，以及未知游戏 404。不要替换或重启绊地狱的旧 Python 服务；本作只在自己的版本目录复用其维护源码。

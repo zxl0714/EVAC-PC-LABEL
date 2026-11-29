@@ -33,7 +33,7 @@ add_custom_command(TARGET guwange_inspect POST_BUILD
 
 if(CAVE_BUILD_GAME)
     if(NOT EXISTS "${CMAKE_SOURCE_DIR}/generated/guwange/generation.json")
-        message(FATAL_ERROR "Run scripts/Generate.ps1 -Game guwange first")
+        message(FATAL_ERROR "Build the guwange target from the windows preset to prepare the game code")
     endif()
     include("${CMAKE_SOURCE_DIR}/generated/guwange/default/sources.cmake")
     add_executable(guwange WIN32 host.cpp boot_observations.cpp main_wait.cpp performance/native_wait.cpp community/guest_hooks.cpp ${GENERATED_SOURCES})

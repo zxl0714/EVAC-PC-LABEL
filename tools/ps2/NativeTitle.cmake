@@ -40,8 +40,8 @@ set(PS2_DAIOUJOU_GALLERY_GENERATED "" CACHE PATH "Private generated DaiOuJou PS2
 
 function(ps2_add_disc_program target prefix generated)
   set(alias_header "${CMAKE_CURRENT_BINARY_DIR}/${prefix}_symbols.h")
-  set(alias_script "${COLLECTION_ROOT}/scripts/ps2_program_symbols.py")
-  execute_process(COMMAND py -3.12 "${alias_script}" "${generated}" "${prefix}" "${alias_header}"
+  set(alias_script "${COLLECTION_ROOT}/tools/collection/ps2_program_symbols.py")
+  execute_process(COMMAND "${Python3_EXECUTABLE}" "${alias_script}" "${generated}" "${prefix}" "${alias_header}"
     RESULT_VARIABLE alias_result ERROR_VARIABLE alias_error)
   if(NOT alias_result EQUAL 0)
     message(FATAL_ERROR "Cannot scope PS2 program ${prefix}: ${alias_error}")
@@ -57,7 +57,7 @@ function(ps2_add_disc_program target prefix generated)
     set(damage_observer "${COLLECTION_ROOT}/games/daioujou-ps2/wire_gadget_damage.py")
     set(observed_damage "${CMAKE_CURRENT_BINARY_DIR}/death_label_damage.cpp")
     add_custom_command(OUTPUT "${observed_damage}"
-      COMMAND py -3.12 "${damage_observer}" "${damage_source}" "${observed_damage}"
+      COMMAND "${Python3_EXECUTABLE}" "${damage_observer}" "${damage_source}" "${observed_damage}"
       DEPENDS "${damage_source}" "${damage_observer}" VERBATIM)
     list(FIND program_sources "${damage_source}" damage_index)
     if(damage_index LESS 0)
@@ -96,8 +96,8 @@ if(PS2_RTYPE_FINAL_GENERATED)
   ps2_configure_native_title(ps2_rtype_final_probe rtype-final "${PS2_RTYPE_FINAL_GENERATED}"
     EVAC_PS2_RTYPE_FINAL "${COLLECTION_ROOT}/games/rtype-final/sdk_bindings.cpp")
   set(bank_directory "${CMAKE_CURRENT_BINARY_DIR}/rtype-final-banks")
-  set(bank_script "${COLLECTION_ROOT}/scripts/ps2_rtype_banks.py")
-  execute_process(COMMAND py -3.12 "${bank_script}" "${PS2_RTYPE_FINAL_BANKS}" "${bank_directory}"
+  set(bank_script "${COLLECTION_ROOT}/tools/collection/ps2_rtype_banks.py")
+  execute_process(COMMAND "${Python3_EXECUTABLE}" "${bank_script}" "${PS2_RTYPE_FINAL_BANKS}" "${bank_directory}"
     RESULT_VARIABLE bank_result ERROR_VARIABLE bank_error)
   if(NOT bank_result EQUAL 0)
     message(FATAL_ERROR "Invalid R-Type Final code banks: ${bank_error}")
@@ -160,7 +160,7 @@ if(PS2_RTYPE_FINAL_GENERATED)
     DEPENDS ${decoder_sources} VERBATIM)
   add_custom_target(ps2_rtype_final_movie_runtime DEPENDS ${decoder_outputs})
   add_dependencies(ps2_rtype_final_probe ps2_rtype_final_movie_runtime)
-  add_executable(ps2_movie_state_contract EXCLUDE_FROM_ALL "${COLLECTION_ROOT}/tests/ps2_movie_state_test.cpp"
+  add_executable(ps2_movie_state_contract "${COLLECTION_ROOT}/tests/ps2_movie_state_test.cpp"
     "${UPSTREAM}/ps2xTest/src/test_function_table.cpp")
   target_compile_definitions(ps2_movie_state_contract PRIVATE PS2X_HAS_FFMPEG=1)
   target_include_directories(ps2_movie_state_contract PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${movie_stubs}"

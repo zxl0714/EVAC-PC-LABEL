@@ -18,6 +18,7 @@
 /EVAC PC LABEL.exe
 /EVAC PC LABEL.pdb
 /local.settings.json
+/CMakeUserPresets.json
 /tools/apps/
 /tools/downloads/
 /tools/state/

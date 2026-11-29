@@ -1,13 +1,13 @@
 # A small pinned DSP component; no Play! CPU, graphics or frontend targets.
 set(PS2_SPU_SOURCE "${CMAKE_BINARY_DIR}/spu-source")
-execute_process(COMMAND py -3.12 "${COLLECTION_ROOT}/scripts/ps2_spu_sources.py"
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${COLLECTION_ROOT}/tools/collection/ps2_spu_sources.py"
   --dependencies "${DEPS}" --output "${PS2_SPU_SOURCE}"
   RESULT_VARIABLE spuPrepareResult OUTPUT_VARIABLE spuPrepareOutput ERROR_VARIABLE spuPrepareError)
 if(NOT spuPrepareResult EQUAL 0)
   message(FATAL_ERROR "PS2 SPU source preparation failed: ${spuPrepareError}")
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-  "${COLLECTION_ROOT}/scripts/ps2_spu_sources.py"
+  "${COLLECTION_ROOT}/tools/collection/ps2_spu_sources.py"
   "${COLLECTION_ROOT}/third_party/ps2/spu/sources.json")
 add_library(ps2_spu STATIC
   "${PS2_SPU_SOURCE}/src/Iop_SpuBase.cpp"

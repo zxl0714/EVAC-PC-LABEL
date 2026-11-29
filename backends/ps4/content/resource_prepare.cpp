@@ -1,4 +1,4 @@
-// Native counterpart of scripts/ketsui/game_fixes.py. PSB/MDF format reference:
+// Native counterpart of tools/collection/ketsui/game_fixes.py. PSB/MDF format reference:
 // FreeMote d87be1f3b8458c81822825fd6d56123d4df860b4 (no resource bodies embedded).
 #include "resource_prepare.h"
 #include "common/paths.h"

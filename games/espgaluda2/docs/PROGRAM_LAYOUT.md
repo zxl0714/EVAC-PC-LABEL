@@ -37,7 +37,7 @@ SDK 已修正 XEX 装载时重置整个共享堆的问题，保留主程序与�
 ## 复查命令
 
 ```powershell
-py -3.12 scripts/analyze_modules.py
+py -3.12 tools/collection/analyze_modules.py
 py -3.12 scripts/module_references.py .local/analysis/<本次目录>
 py -3.12 scripts/ppc_inspect.py .local/analysis/<本次目录> default 0x820BB124 --instructions 40
 ```
@@ -47,7 +47,7 @@ py -3.12 scripts/ppc_inspect.py .local/analysis/<本次目录> default 0x820BB12
 批量检查数据段引用、但尚未注册的短回调：
 
 ```powershell
-py -3.12 scripts/callback_inventory.py .local/analysis/<本次目录> --output .local/callback-review-new.json
+py -3.12 tools/collection/callback_inventory.py .local/analysis/<本次目录> --output .local/callback-review-new.json
 ```
 
 该工具校验 XEX 和段副本哈希，只输出候选，不自动改声明。数据段也有异常展开与清理入口，因此候选不能直接当作虚表。按引用上下文、寄存器调整与控制流核对后写入 default-functions.toml；其中 0x82116AC8 是已确认的虚表转发入口，用于模块释放后的清理路径。尾随的异常处理入口不按普通回调批量注册。
@@ -108,13 +108,7 @@ py -3.12 scripts/callback_inventory.py .local/analysis/<本次目录> --output .
 | 本机／远端录像路径 | 0x820D9FE0／0x820DA078 | 不透明游戏命名空间，不接受任意路径或 URL |
 | 录像上传／下载 | 0x820D91B8／0x820D8ED8 | 保留原始数据，另行确认 G2 网络容器、容量与版本 |
 
-核对元数据与边界哈希：
-
-```powershell
-py -3.12 scripts/analyze_community.py .local/analysis/<本次目录> --output .local/community-census-new.json
-```
-
-工具先核对 default.xex、分析收据和段副本哈希，只输出 view 元数据、函数边界及摘要，不执行游戏，不复制程序正文，不改配置或服务。语义结论来自上述人工控制流核对，不把元数据扫描当作动态验证。原始段、提示文本和报告留在本地忽略目录。
+上述边界由原始模块、静态分析收据和段副本哈希交叉确认。人工核对控制流后记录了各项用途。原始段、提示文本、分析脚本和报告保存在维护者本机。
 
 ### 录像传输与关联
 

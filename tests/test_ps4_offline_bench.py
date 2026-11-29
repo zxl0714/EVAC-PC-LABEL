@@ -6,7 +6,7 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location('ps4_offline_bench', ROOT / 'scripts/ps4/run_offline_bench.py')
+SPEC = importlib.util.spec_from_file_location('ps4_offline_bench', ROOT / 'tools/collection/ps4/run_offline_bench.py')
 bench = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bench)
 

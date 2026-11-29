@@ -12,7 +12,7 @@ import zipfile
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
+sys.path.insert(0, str(ROOT / 'tools/collection'))
 import ps4_extract_tools as tools
 import release_package as release
 import launcher_receipt as receipt
@@ -61,7 +61,7 @@ class ExtractToolTests(unittest.TestCase):
     def test_staging_contains_all_player_dependencies_without_dev_runtime(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); self.fixture(root); tools.prepare(root)
-            for name in ('scripts/Extract-Ps4Pkg.ps1', 'config/README.extract-ps4.txt',
+            for name in ('tools/Extract-Ps4Pkg.ps1', 'config/README.extract-ps4.txt',
                          'config/pkgtool-source.txt', 'config/licenses/GPL-3.0.txt', 'out/build/bin/Extract-PS4.exe'):
                 file = root/name; file.parent.mkdir(parents=True, exist_ok=True); file.write_bytes(b'authored fixture')
             entry = tools.stage(root/'out/build', root/'player', root)
@@ -134,7 +134,7 @@ class ExtractToolTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='evac-extract-script-') as tmp:
             root = Path(tmp); directory = root/'tools'; dependencies = directory/'pkgtool'
             dependencies.mkdir(parents=True)
-            shutil.copy2(ROOT/'scripts/Extract-Ps4Pkg.ps1', directory)
+            shutil.copy2(ROOT/'tools/Extract-Ps4Pkg.ps1', directory)
             shutil.copy2(ROOT/'out/common/bin/ps4_extract_tests.exe', dependencies/'PkgTool.exe')
             (dependencies/'LibOrbisPkg.dll').write_bytes(b'authored sentinel')
             data = bytearray(0x100)

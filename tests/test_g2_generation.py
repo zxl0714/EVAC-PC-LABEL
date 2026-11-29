@@ -7,7 +7,7 @@ import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
+sys.path.insert(0, str(ROOT / 'tools/collection'))
 import generate_game as generate
 from generate_catalogue import load
 

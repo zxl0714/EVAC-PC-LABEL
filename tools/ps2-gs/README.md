@@ -3,7 +3,7 @@
 Build the standalone GS device with the collection toolchain:
 
 ```powershell
-./scripts/Build-Ps2Gs.ps1
+cmake --build --preset windows --target ps2-gs
 ./tools/apps/cmake/bin/ctest.exe --test-dir out/ps2-gs --output-on-failure
 ```
 

@@ -11,7 +11,6 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / 'scripts/ps4'))
 from server.games import daioujou, esprade, feveron, ketsui
 from replay_fixture import record
 from test_esprade_community import score, upload

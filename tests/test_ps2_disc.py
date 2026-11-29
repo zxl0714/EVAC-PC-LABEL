@@ -1,11 +1,13 @@
+import hashlib
 import io
+import json
 from pathlib import Path
 import struct
 import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/collection'))
 import ps2_disc as disc
 
 
@@ -70,6 +72,22 @@ class Ps2DiscTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'overlaps'):
                 disc.inspect(iso, iso)
             self.assertEqual(iso.read_bytes(), image)
+
+    def test_cached_build_verifies_overlay_even_with_the_same_boot_program(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            iso, manifest = root/'disc.iso', root/'modules.json'
+            image = fixture(extra=record(b'STAGE.BIN;1', 23, 3))
+            offset = 23 * disc.SECTOR
+            image[offset:offset + 3] = b'one'
+            iso.write_bytes(image)
+            module = dict(discPath='STAGE.BIN', fileSize=3, sha256=hashlib.sha256(b'one').hexdigest())
+            manifest.write_text(json.dumps(dict(bootSha256=disc.inspect(iso)['elf']['sha256'], modules=[module])))
+            disc.inspect(iso, module_manifest=manifest)
+            image[offset:offset + 3] = b'two'
+            iso.write_bytes(image)
+            with self.assertRaisesRegex(ValueError, 'STAGE.BIN'):
+                disc.inspect(iso, module_manifest=manifest)
 
     def test_ibara_serial_and_unrelated_disc_are_distinct(self):
         with tempfile.TemporaryDirectory() as temporary:

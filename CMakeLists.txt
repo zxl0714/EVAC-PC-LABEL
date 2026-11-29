@@ -1,5 +1,14 @@
 cmake_minimum_required(VERSION 3.25)
-project(EVACPCLabel VERSION 0.10.8 LANGUAGES CXX)
+if(EVAC_COLLECTION_BUILD)
+  set(project_languages NONE)
+else()
+  set(project_languages CXX)
+endif()
+project(EVACPCLabel VERSION 0.10.8 LANGUAGES ${project_languages})
+if(EVAC_COLLECTION_BUILD)
+  include(cmake/Collection.cmake)
+  return()
+endif()
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "EVAC PC LABEL requires Windows x64")
 endif()
@@ -51,9 +60,9 @@ if(CAVE_BUILD_LAUNCHER)
   file(GLOB LAUNCHER_BRAND CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/launcher/branding/*")
   list(APPEND LAUNCHER_ART ${LAUNCHER_BRAND})
   add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/include/artwork.h" "${CMAKE_BINARY_DIR}/include/artwork.rc"
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/generate_artwork.py"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/collection/generate_artwork.py"
       "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/include"
-    DEPENDS launcher/artwork.json launcher/branding.json scripts/generate_artwork.py scripts/product.py scripts/generate_catalogue.py ${CATALOGUE} ${LAUNCHER_ART} VERBATIM)
+    DEPENDS launcher/artwork.json launcher/branding.json tools/collection/generate_artwork.py tools/collection/product.py tools/collection/generate_catalogue.py ${CATALOGUE} ${LAUNCHER_ART} VERBATIM)
   # RC does not report RCDATA dependencies to Ninja. Recompile the embedded
   # resource when source image bytes change, even if the RC text is identical.
   set_source_files_properties("${CMAKE_BINARY_DIR}/include/artwork.rc" PROPERTIES OBJECT_DEPENDS "${LAUNCHER_ART}")

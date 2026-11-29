@@ -1,4 +1,4 @@
-// Native equivalent of scripts/ps4/{native_elf,prepare_native}.py.
+// Native equivalent of tools/collection/ps4/{native_elf,prepare_native}.py.
 #include "elf_prepare.h"
 #include "daioujou_arrange.h"
 #include "ketsui_arrange_audio.h"

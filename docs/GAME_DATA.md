@@ -67,7 +67,7 @@ PKG passcode 通常保留默认的 32 个零；只有 PKG 使用其他 passcode 
 .\tools\Extract-Ps4Pkg.ps1 -InputPkg "D:\Games\update.pkg" -OutputDir "D:\GameExtract\update"
 ```
 
-源码仓库中的脚本位于 `scripts/Extract-Ps4Pkg.ps1`；开发环境依赖准备见 `tools/README.md`。可用 `-PkgTool` 指定外部工具、`-Passcode` 指定 PKG passcode。
+源码仓库中的脚本位于 `tools/Extract-Ps4Pkg.ps1`；开发环境依赖准备见 `tools/README.md`。可用 `-PkgTool` 指定外部工具、`-Passcode` 指定 PKG passcode。
 
 ### Xbox 360 XBLA：狱门山
 
@@ -78,7 +78,7 @@ PKG passcode 通常保留默认的 32 个零；只有 PKG 使用其他 passcode 
 3. 完成后点击 **Open game files**，把里面的全部内容复制到 `game-data/guwange/`。该目录应直接包含 `default.xex`、`module/`、`game_res/` 和 `res/`。
 4. 在启动器点击“刷新”，选择狱门山并启动。
 
-使用本体 0.0.0.4，不叠加 Title Update。自动化提取仍可使用仓库中的 `scripts/Extract-Xbla.ps1` 或随包的同名脚本。
+使用本体 0.0.0.4，不叠加 Title Update。自动化提取仍可使用仓库中的 `tools/Extract-Xbla.ps1` 或随包的同名脚本。
 
 完成后直接选择 `D:\GameExtract\guwange`，或把里面全部内容复制到 `game-data/guwange/`。不要把整个容器改名成 `default.xex`。
 

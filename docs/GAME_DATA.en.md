@@ -65,7 +65,7 @@ Open PowerShell in the program package's root folder and substitute the input an
 .\tools\Extract-Ps4Pkg.ps1 -InputPkg "D:\Games\update.pkg" -OutputDir "D:\GameExtract\update"
 ```
 
-In a source checkout, use `scripts/Extract-Ps4Pkg.ps1`; see `tools/README.md` for dependency preparation. Use `-PkgTool` to select an external tool or `-Passcode` to supply another PKG passcode.
+In a source checkout, use `tools/Extract-Ps4Pkg.ps1`; see `tools/README.md` for dependency preparation. Use `-PkgTool` to select an external tool or `-Passcode` to supply another PKG passcode.
 
 ### Xbox 360 XBLA: Guwange
 
@@ -76,7 +76,7 @@ Unpack the ZIP/RAR first. If it contains a large file with a long name and no ex
 3. Click **Open game files** when finished and copy all contents into `game-data/guwange/`. This folder should directly contain `default.xex`, `module/`, `game_res/`, and `res/`.
 4. Click **Refresh** in the launcher, select Guwange, and start it.
 
-Use base version 0.0.0.4 without a Title Update. For scripted extraction, `scripts/Extract-Xbla.ps1` is also available in the repository and included under `tools/` in the player package.
+Use base version 0.0.0.4 without a Title Update. For scripted extraction, `tools/Extract-Xbla.ps1` is also available in the repository and included under `tools/` in the player package.
 
 Select `D:\GameExtract\guwange` in the launcher, or copy all its contents into `game-data/guwange/`.
 

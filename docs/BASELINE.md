@@ -23,8 +23,8 @@ P1 收尾源码已提交到 ESPGaluda2-PC 的 `ba85ac0c92402e9da9c809ef15ffa2d34
 在合集源码根目录运行，备份位置必须是原工程之外的新目录：
 
 ```powershell
-py -3.12 scripts/snapshot_sources.py <原工程目录> <新备份目录>
-py -3.12 scripts/snapshot_sources.py <备份目录> --verify
+py -3.12 tools/collection/snapshot_sources.py <原工程目录> <新备份目录>
+py -3.12 tools/collection/snapshot_sources.py <备份目录> --verify
 py -3.12 -m unittest discover -s tests -v
 ```
 

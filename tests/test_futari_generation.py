@@ -6,7 +6,7 @@ import tempfile
 import tomllib
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/collection'))
 import generate_game as generate
 from generate_catalogue import load
 from project import ROOT
