@@ -1,6 +1,6 @@
 #include "prepared_cache.h"
 #ifdef _WIN32
-#include <Windows.h>
+#include "common/windows_publish.h"
 #include <bcrypt.h>
 #else
 #include <cerrno>
@@ -114,8 +114,7 @@ struct Lock {
 };
 void Publish(const fs::path& source,const fs::path& destination,bool replace) {
 #ifdef _WIN32
-    Require(MoveFileExW(source.c_str(),destination.c_str(),MOVEFILE_WRITE_THROUGH|(replace?MOVEFILE_REPLACE_EXISTING:0)),
-        "Cannot publish prepared cache");
+    PublishWindowsPath(source,destination,replace);
 #else
     const auto parent=destination.parent_path();
     const int fd=open(parent.c_str(),O_RDONLY|O_DIRECTORY|O_CLOEXEC);

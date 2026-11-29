@@ -47,6 +47,7 @@ jobs:
         shell: pwsh
         run: |
           $suites = [ordered]@{
+            'out/collection' = @('ps4_cache_checks')
             'out/launcher-checks' = 'launcher_ui', 'launcher_controller_ui', 'launcher_controls'
             'out/xbox360-native' = 'procedure_thunks', 'community_sync', 'content_source', 'content_prepare'
             'out/ps2-native-check' = 'ps2_sdk_contract', 'ps2_state_slots_contract', 'ps2_kernel_contract'

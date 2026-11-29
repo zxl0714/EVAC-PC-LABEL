@@ -1,5 +1,6 @@
 """Exercise immutable prepared generations using explicitly authored collections."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import ctypes
 import datetime
 import json
@@ -7,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/collection'))
@@ -120,6 +122,28 @@ class Checks:
         second = self.run(request)
         assert not second['cacheHit'] and second['directory'] != first['directory']
         assert digest(Path(first['directory']) / 'receipt.json') == before
+
+    def active_pointer_in_use(self):
+        root, request = self.fixture('active-pointer-in-use')
+        old = self.run(request)
+        container = root / 'prepared/ketsui'
+        request['recipe']['version'] += 1
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            with (container / 'active.json').open('rb'):
+                published = workers.submit(self.run, request)
+                deadline = time.monotonic() + 10
+                while not any(container.glob('.active-*.json')):
+                    if published.done():
+                        published.result()
+                        raise AssertionError('Update did not replace the open active pointer')
+                    if time.monotonic() >= deadline:
+                        raise AssertionError('New cache generation was never staged')
+                    time.sleep(0.01)
+                # Give the writer time to attempt replacement while our reader is open.
+                time.sleep(0.1)
+            new = published.result()
+        assert not new['cacheHit'] and new['directory'] != old['directory']
+        assert self.run(request)['cacheHit']
 
     def changed_source(self):
         root, request = self.fixture('source-change')
@@ -244,6 +268,7 @@ def main():
     executable = ROOT / 'out/ps4-native/KetsuiResourcePrepareCheck.exe'
     suite = Checks(directory, executable)
     suite.check('first-and-reuse', suite.first_and_reuse)
+    suite.check('active-pointer-in-use', suite.active_pointer_in_use)
     for kind in ('same-size-corruption', 'truncation', 'missing-file', 'unexpected-file', 'bad-receipt',
                  'wrong-receipt-hash', 'wrong-receipt-recipe'):
         suite.check(kind, lambda kind=kind: suite.damage(kind))

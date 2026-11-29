@@ -8,6 +8,9 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#ifdef _WIN32
+#include <thread>
+#endif
 
 using namespace cave;
 namespace {
@@ -85,6 +88,15 @@ int main() {
     Require(Sha256(cache/"boot.elf")==files[0].sha256 && Sha256(original)==hash,"Prepared boot differs from the original ISO");
     Require(PreparePs2Disc(paths,original,hash,prepared)==cache,"Verified prepared cache was not reused");
     Write(cache/"unexpected.bin","stale override");
+#ifdef _WIN32
+    const auto reader=CreateFileW(cache.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE,
+                                  nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr);
+    Require(reader!=INVALID_HANDLE_VALUE,"Cannot open the authored cache directory");
+    std::jthread release_reader([reader] {
+      std::this_thread::sleep_for(std::chrono::milliseconds(200));
+      CloseHandle(reader);
+    });
+#endif
     Require(PreparePs2Disc(paths,original,hash,prepared)==cache && !fs::exists(cache/"unexpected.bin"),
             "Unexpected prepared resources were accepted");
     bool retained=false;

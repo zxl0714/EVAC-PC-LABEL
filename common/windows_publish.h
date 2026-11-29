@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <chrono>
 #include <filesystem>
+#include <system_error>
 #include <thread>
 
 namespace cave {
@@ -21,6 +22,13 @@ DWORD PublishWindowsPath(const std::filesystem::path& source,const std::filesyst
       return error;
     std::this_thread::sleep_for(std::chrono::milliseconds(40));
   }
+}
+
+inline void PublishWindowsPath(const std::filesystem::path& source,const std::filesystem::path& target,
+                               bool replace_existing) {
+  if(const DWORD error=PublishWindowsPath(source,target,replace_existing,[]{}))
+    throw std::filesystem::filesystem_error("Cannot publish path",source,target,
+                                            std::error_code(static_cast<int>(error),std::system_category()));
 }
 
 template<class BeforeAttempt>

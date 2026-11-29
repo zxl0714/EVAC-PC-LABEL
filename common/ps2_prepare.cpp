@@ -3,7 +3,7 @@
 #include "backends/ps2/iso_disc.h"
 #include "backends/ps2/disc_image.h"
 #ifdef _WIN32
-#include <Windows.h>
+#include "common/windows_publish.h"
 #else
 #include <unistd.h>
 #endif
@@ -16,6 +16,13 @@
 
 namespace cave {
 namespace {
+void PublishCacheDirectory(const fs::path& source,const fs::path& destination) {
+#ifdef _WIN32
+  PublishWindowsPath(source,destination,false);
+#else
+  fs::rename(source,destination);
+#endif
+}
 std::string TransactionSuffix() {
 #ifdef _WIN32
   const auto pid=GetCurrentProcessId();
@@ -86,9 +93,9 @@ fs::path PreparePs2Disc(const GamePaths& paths,const fs::path& image,std::string
     // Preserve damaged or older caches as evidence; never merge them into a new
     // verified boot set or touch the user's original image.
     const auto retained=DataChild(paths.prepared,"previous-"+TransactionSuffix());
-    fs::rename(destination,retained);
+    PublishCacheDirectory(destination,retained);
   }
-  fs::rename(stage,destination);
+  PublishCacheDirectory(stage,destination);
   return destination;
 }
 }
