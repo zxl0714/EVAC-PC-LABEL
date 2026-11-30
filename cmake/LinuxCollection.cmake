@@ -112,8 +112,9 @@ if(ps4_games)
       -P "${CMAKE_CURRENT_LIST_DIR}/LinuxPs2.cmake"
     COMMAND "${CMAKE_COMMAND}" --build "${EVAC_LINUX_WORK_DIR}/ps4-collection" --parallel "${EVAC_JOBS}"
       --target Ps4CompatibilityTests Ps4ImageReservationTests Ps4ThreadTests Ps4SaveTests Ps4MediaTests Ps4VideoTests
+               Ps4GuestLibcTests Ps4CommunityTests
     COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${EVAC_LINUX_WORK_DIR}/ps4-collection"
-      --no-tests=error --output-on-failure -R "^ps4_(compatibility|image_reservation|guest_threads|save_recovery|movie)$"
+      --no-tests=error --output-on-failure -R "^ps4_(compatibility|image_reservation|guest_threads|guest_libc|community_loopback|save_recovery|movie)$"
     COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${EVAC_LINUX_WORK_DIR}/ps4-collection"
       --no-tests=error --output-on-failure -R "^ps4_guest_video$"
     COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${EVAC_LINUX_WORK_DIR}/ps4-collection"
