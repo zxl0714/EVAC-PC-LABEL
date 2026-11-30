@@ -45,6 +45,14 @@ jobs:
         run: ctest --test-dir out/common --output-on-failure --no-tests=error -R '^(common|launch|ps2_data|arrange_import|verification_cache|launcher_preview|launcher_input|update_check)$'
       - name: Test launcher windows, controls and controllers
         run: ctest --test-dir out/launcher-checks --output-on-failure --no-tests=error
+      - name: Test imports, player reports and ZIP assembly with synthetic inputs
+        shell: pwsh
+        run: |
+          $env:EVAC_REPORT_TEST_EXE = (Resolve-Path 'out/common/bin/cave_report_tests.exe').Path
+          foreach ($suite in 'test_xbox360_extract_native.py', 'test_log_reports.py', 'test_file_uploads.py', 'test_release_package.py') {
+            python -m unittest discover -s tests -p $suite -b
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
       - name: Build Xbox 360, PS2 and PS4 runtimes without game data
         run: tools/apps/cmake/bin/cmake.exe --build --preset windows --target xbox360-checks ps2-checks ps4
       - name: Exercise runtime contracts
@@ -61,14 +69,6 @@ jobs:
               ctest --test-dir $suite.Key --no-tests=error --output-on-failure -R "^$test$"
               if ($LASTEXITCODE) { exit $LASTEXITCODE }
             }
-          }
-      - name: Test imports, player reports and ZIP assembly with synthetic inputs
-        shell: pwsh
-        run: |
-          $env:EVAC_REPORT_TEST_EXE = (Resolve-Path 'out/common/bin/cave_report_tests.exe').Path
-          foreach ($suite in 'test_xbox360_extract_native.py', 'test_log_reports.py', 'test_file_uploads.py', 'test_release_package.py') {
-            python -m unittest discover -s tests -p $suite -b
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
       - name: Assemble and open the extracted Windows test package
         shell: pwsh

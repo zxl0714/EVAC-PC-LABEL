@@ -292,7 +292,8 @@ void Extract(const fs::path& archive,const fs::path& destination) {
   const auto length=GetSystemDirectoryW(system.data(),DWORD(system.size()));
   Require(length && length<system.size(),"Cannot locate Windows tar");
   const auto tar=fs::path(system.data())/"tar.exe";
-  const auto command=L"-xf "+QuoteArgument(archive.native())+L" -C "+QuoteArgument(destination.native());
+  // Only the cache-relative archive name needs to go through tar's argument parser.
+  const auto command=L"-xf "+QuoteArgument(archive.lexically_relative(destination).native());
   const auto process=Spawn(tar,command,destination);
   DWORD code{};
   Require(WaitForSingleObject(process.value,INFINITE)==WAIT_OBJECT_0 &&

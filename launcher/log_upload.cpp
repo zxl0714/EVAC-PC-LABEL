@@ -293,9 +293,11 @@ fs::path Package(const fs::path& root,const Session& session,std::string_view me
   const auto archive=output/L"report.zip";
   std::array<wchar_t,MAX_PATH> system{};if(!GetSystemDirectoryW(system.data(),DWORD(system.size())))throw std::runtime_error("Cannot locate Windows tar");
   const auto tar=fs::path(system.data())/L"tar.exe";
-  std::wstring command=QuoteArgument(tar.wstring())+L" -a -c -f "+QuoteArgument(archive.wstring())+L" -C "+QuoteArgument(stage.wstring())+L" .";
+  // Some Windows tar versions convert file arguments to the system code page.
+  // Pass the player directory through CreateProcessW's Unicode working directory.
+  std::wstring command=QuoteArgument(tar.wstring())+L" -a -c -f report.zip -C files .";
   STARTUPINFOW startup{};startup.cb=sizeof(startup);PROCESS_INFORMATION process{};
-  if(!CreateProcessW(tar.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&startup,&process))
+  if(!CreateProcessW(tar.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,output.c_str(),&startup,&process))
     throw std::runtime_error("Cannot start Windows tar to package logs");
   CloseHandle(process.hThread);WaitForSingleObject(process.hProcess,INFINITE);
   DWORD code{};GetExitCodeProcess(process.hProcess,&code);CloseHandle(process.hProcess);

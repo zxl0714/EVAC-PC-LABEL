@@ -70,7 +70,7 @@ void Zip(const fs::path& archive,const fs::path& content) {
   Require(okay,"Create fixture ZIP");
 }
 void ProgramInstall(const fs::path& parent) {
-  const auto installed=parent/"installed",incoming=parent/"incoming";
+  const auto installed=parent/L"installed-\U0001f3ae",incoming=parent/"incoming";
   Package(installed,"0.10.2","old");Package(incoming,"0.10.3","new");
   const auto config=EnsureConfig(installed);
   Write(config,"[keyboard]\nsouth=F\n[keyboard_p2]\nsouth=Numpad0\n[game.ketsui.keyboard_p2]\nstart=2\n");

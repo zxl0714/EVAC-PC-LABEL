@@ -16,6 +16,12 @@ from server import reports
 
 
 class LogReportTests(unittest.TestCase):
+    def fixture_archive(self, option):
+        result = subprocess.run([os.environ['EVAC_REPORT_TEST_EXE'], option], capture_output=True,
+                                timeout=45, creationflags=subprocess.CREATE_NO_WINDOW)
+        self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
+        return Path(result.stdout.decode('utf-8').strip())
+
     def test_service_accepts_every_launcher_game(self):
         source = Path(__file__).resolve().parents[1] / 'games/catalogue.json'
         games = {game['id'] for game in json.loads(source.read_text(encoding='utf-8'))['games']}
@@ -25,9 +31,7 @@ class LogReportTests(unittest.TestCase):
                          'requires the opt-in Windows Error Reporting crash fixture')
     def test_fast_fail_includes_windows_fault_after_process_disappears(self):
         fixture = Path(os.environ['EVAC_REPORT_TEST_EXE'])
-        result = subprocess.run([fixture, '--fixture-fault'], capture_output=True, check=True,
-                                timeout=45, creationflags=subprocess.CREATE_NO_WINDOW)
-        body = Path(result.stdout.decode('utf-8').strip()).read_bytes()
+        body = self.fixture_archive('--fixture-fault').read_bytes()
         with zipfile.ZipFile(io.BytesIO(body)) as archive:
             receipt = archive.read('./logs/launcher-exit.txt').decode()
             evidence = dict(line.split('=', 1) for line in archive.read('./logs/process-at-upload.txt').decode().splitlines())
@@ -41,9 +45,7 @@ class LogReportTests(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get('EVAC_REPORT_TEST_EXE'), 'requires compiled report fixture')
     def test_abrupt_exit_survives_closed_process_handle(self):
-        result = subprocess.run([os.environ['EVAC_REPORT_TEST_EXE'], '--fixture-exit'],
-            capture_output=True, check=True, timeout=45, creationflags=subprocess.CREATE_NO_WINDOW)
-        path = Path(result.stdout.decode('utf-8').strip())
+        path = self.fixture_archive('--fixture-exit')
         with zipfile.ZipFile(path) as archive:
             receipt = archive.read('./logs/launcher-exit.txt').decode()
             self.assertIn('exit_code_hex=0x00004123', receipt)
@@ -53,10 +55,7 @@ class LogReportTests(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get('EVAC_REPORT_TEST_EXE'), 'requires compiled report fixture')
     def test_launcher_automatically_summarizes_old_dumps(self):
-        result = subprocess.run([os.environ['EVAC_REPORT_TEST_EXE'], '--fixture'],
-            capture_output=True, check=True, timeout=45, creationflags=subprocess.CREATE_NO_WINDOW)
-        archive_path = Path(result.stdout.decode('utf-8').strip())
-        body = archive_path.read_bytes()
+        body = self.fixture_archive('--fixture').read_bytes()
         with zipfile.ZipFile(io.BytesIO(body)) as archive:
             names = archive.namelist()
             summaries = [archive.read(n).decode('utf-8') for n in names if '/auto-crash-' in n]
