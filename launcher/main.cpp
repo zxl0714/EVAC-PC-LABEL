@@ -712,13 +712,10 @@ class App : public RunningGame {
     EnableWindow(save_control,enabled&&preferences_dirty);
   }
   void PopulateDisplay(const Settings& settings) {
-    display_choices={{true,settings.window_width,settings.window_height}};
-    const DisplaySelection current{false,settings.window_width,settings.window_height};
+    const DisplaySelection current{settings.fullscreen,settings.window_width,settings.window_height};
     const auto* arcade=SelectedArcade();
-    if(!arcade)display_choices.insert(display_choices.end(),kWindowSelections.begin(),kWindowSelections.end());
-    auto found=std::find(display_choices.begin()+1,display_choices.end(),current);
-    if(found==display_choices.end()){display_choices.push_back(current);found=display_choices.end()-1;}
-    const auto selected=settings.fullscreen?0:std::distance(display_choices.begin(),found);
+    display_choices=GameDisplayChoices(current,arcade!=nullptr);
+    const auto selected=std::ranges::find(display_choices,current)-display_choices.begin();
     SendMessageW(fullscreen_control,CB_RESETCONTENT,0,0);
     for(const auto& choice:display_choices) {
       const auto label=arcade&&!choice.fullscreen?std::wstring(T(L"窗口模式")):DisplayLabel(choice);
@@ -744,6 +741,7 @@ class App : public RunningGame {
     const auto saved=ResolveSharedSettings(Ini::Parse(preferences_text));
     if(*selection==DisplaySelection{saved.fullscreen,saved.window_width,saved.window_height})return;
     SaveSharedDisplay(options.root,preferences_text,*selection);
+    display_choices.front()={true,selection->width,selection->height};
     preferences_text=Ini::ReadText(ConfigPath(options.root));
     const auto count=GetWindowTextLengthW(nickname_control);
     std::wstring name(size_t(count)+1,L'\0');GetWindowTextW(nickname_control,name.data(),int(name.size()));name.resize(count);
@@ -772,14 +770,8 @@ class App : public RunningGame {
   void UpdateOverrideHint(const Ini& ini) {
     override_hint.clear();
     if(library.visible.empty())return;
-    if(SelectedArcade()) {
-      override_hint=T(L"请在游戏内设置按键");
-      return;
-    }
-    const auto section="game."+std::string(LauncherCatalogue()[selected].id);
-    if(ini.Get(section+".display","fullscreen") || ini.Get(section+".display","window_width") ||
-       ini.Get(section+".display","window_height") || ini.Get(section+".community","nickname"))
-      override_hint=T(L"此游戏有独立的显示／昵称设置，请在配置文件中调整");
+    const auto hint=GameSettingsHint(LauncherCatalogue()[selected],ini);
+    if(!hint.empty())override_hint=T(hint);
   }
   bool SavePreferences() {
     if(!preferences_dirty)return true;
@@ -1280,14 +1272,8 @@ class App : public RunningGame {
     return {};
   }
   std::optional<size_t> DropGameAt(float x,float y) const {
-    if(library.visible.empty() || x<layout.margin() || x>=layout.width-layout.margin() ||
-       y<layout.header() || y>=layout.footer())return {};
-    const auto row=size_t(std::max(0.f,y-layout.header()+layout.scroll+layout.row_gap()/2)/
-                          (layout.row_height()+layout.row_gap()));
-    const auto column=std::min(layout.columns()-1,size_t(
-        (x-layout.margin()+cave::launcher::kCoverColumnGap/2)/
-        (layout.cover_width()+cave::launcher::kCoverColumnGap)));
-    return library.visible[std::min(row*layout.columns()+column,library.visible.size()-1)];
+    if(const auto position=layout.drop_position(x,y))return library.visible.at(*position);
+    return {};
   }
   std::optional<CardDrag> DragPreview() const {
     if(!card_press || !card_press->dragged)return {};

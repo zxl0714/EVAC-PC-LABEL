@@ -3,11 +3,27 @@
 #include "common/config_update.h"
 #include "common/settings.h"
 #include "launcher/window_size.h"
+#include <algorithm>
 #include <charconv>
 #include <vector>
 #include <stdexcept>
 
 namespace cave::launcher {
+inline std::vector<DisplaySelection> GameDisplayChoices(DisplaySelection saved,bool arcade) {
+  std::vector<DisplaySelection> choices{{true,saved.width,saved.height}};
+  if(!arcade)choices.insert(choices.end(),kWindowSelections.begin(),kWindowSelections.end());
+  saved.fullscreen=false;
+  if(std::ranges::find(choices,saved)==choices.end())choices.push_back(saved);
+  return choices;
+}
+inline std::wstring_view GameSettingsHint(const Game& game,const Ini& ini) {
+  if(FindArcadeRecomp(game.id))return L"请在游戏内设置按键";
+  const auto section="game."+std::string(game.id);
+  if(ini.Get(section+".display","fullscreen") || ini.Get(section+".display","window_width") ||
+     ini.Get(section+".display","window_height") || ini.Get(section+".community","nickname"))
+    return L"此游戏有独立的显示／昵称设置，请在配置文件中调整";
+  return {};
+}
 inline bool ReadBigPicture(const Ini& ini) {
   const auto value=ini.Get("collection","launcher_big_picture");
   return value && value->text=="true";

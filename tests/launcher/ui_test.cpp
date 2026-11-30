@@ -496,6 +496,11 @@ void DisplayDropdownChecks() {
     Require(!app.BigPicture() && app.SelectedDisplay()==choice,"Returning to desktop changed the selected resolution");
     Require(app.display_choices.front().fullscreen && SendMessageW(app.fullscreen_control,CB_GETCOUNT,0,0)==LRESULT(app.display_choices.size()),
             "Fullscreen must remain the first display option after returning to desktop");
+    SendMessageW(app.fullscreen_control,CB_SETCURSEL,0,0);
+    App::Window(app.hwnd,WM_COMMAND,MAKEWPARAM(kFullscreenControl,CBN_SELENDOK),0);
+    const auto saved=ResolveSharedSettings(Ini::Load(ConfigPath(fixture.root)));
+    Require(saved.fullscreen && saved.window_width==choice.width && saved.window_height==choice.height,
+            "Entering fullscreen restored an earlier window resolution");
   }
 }
 void GameLibraryChecks() {

@@ -280,11 +280,10 @@ private:
 class Library final : public QWidget {
 public:
     Library(const Options& opts,const Ini& ini)
-        : options(opts), library(ini), language(opts.language.value_or(ReadLanguage(ini))),
+        : options(opts), preferences(ini), library(ini), language(opts.language.value_or(ReadLanguage(ini))),
           renderer(language),
-          mode(ReadBigPictureMode(ini)), big(opts.big_picture || ReadBigPicture(ini)),
-          eandis(ReadSdojRecomp(ini)),selected(InitialSelection(ini,opts.selection)), rows(LauncherCatalogue().size()) {
-        menu_keys=ResolveSharedSettings(ini).keyboard;
+          big(opts.big_picture || ReadBigPicture(ini)),
+          selected(InitialSelection(ini,opts.selection)), rows(LauncherCatalogue().size()) {
         if(!opts.selection.empty() && library.Hidden(selected))library.show_hidden=true;
         library.Rebuild();
         RepairSelection();
@@ -302,9 +301,6 @@ public:
         setMouseTracking(true);
         resize(desktop.width,desktop.height);
         move(area.center()-rect().center());
-        const auto settings=ResolveSharedSettings(ini);
-        nickname.setText(QString::fromStdString(settings.nickname));
-        savedName=nickname.text();
         connect(&nickname,&QLineEdit::textChanged,this,[this]{save.setEnabled(nickname.text()!=savedName);});
         connect(&save,&QPushButton::clicked,this,[this]{Guard([this]{
             const auto before=Ini::ReadText(EnsureConfig(options.root));
@@ -313,16 +309,16 @@ public:
                                   nickname.text().toStdString());
             savedName=nickname.text(); save.setEnabled(false);
         });});
-        save.setEnabled(false);
-        auto current=DisplaySelection{false,settings.window_width,settings.window_height};
-        choices.push_back({true,current.width,current.height});
-        for(const auto choice:kWindowSelections)choices.push_back(choice);
-        if(std::ranges::find(choices,current)==choices.end())choices.push_back(current);
-        for(const auto choice:choices)display.addItem(choice.fullscreen?T(L"全屏"):
-            QString("%1 × %2").arg(choice.width).arg(choice.height));
-        display.setCurrentIndex(settings.fullscreen?0:int(std::ranges::find(choices,current)-choices.begin()));
+        connect(&nickname,&QLineEdit::returnPressed,this,[this]{
+            if(save.isEnabled())save.click();
+            if(!save.isEnabled())setFocus();
+        });
         connect(&display,&QComboBox::activated,this,[this](int i){Guard([&]{
-            SaveSharedDisplay(options.root,Ini::ReadText(EnsureConfig(options.root)),choices.at(i));setFocus();
+            const auto choice=choices.at(i);
+            SaveSharedDisplay(options.root,Ini::ReadText(EnsureConfig(options.root)),choice);
+            currentDisplay=choice;
+            choices.front()={true,choice.width,choice.height};
+            setFocus();
         });});
         connect(&scroll,&QScrollBar::valueChanged,this,[this](int value){layout.scroll=float(value);update();});
         connect(&inspections,&QFutureWatcher<std::vector<Row>>::finished,this,[this]{Guard([this]{
@@ -360,11 +356,18 @@ public:
             }
         });
         auto* toggle=new QShortcut(QKeySequence(Qt::Key_F11),this);
+        toggle->setAutoRepeat(false);
         connect(toggle,&QShortcut::activated,this,[this]{Guard([this]{SetBig(!big);});});
+        auto* refresh=new QShortcut(QKeySequence(Qt::Key_F5),this);
+        refresh->setAutoRepeat(false);
+        connect(refresh,&QShortcut::activated,this,[this]{Guard([this]{
+            const auto action=BigPictureKey(menu_keys,cave::key::F1+4);
+            if(big && action!=MenuKey::None)Navigate(action);
+            else ReloadPreferences();
+        });});
         if(opts.preview.empty()) {
             try {
                 controller=std::make_unique<MenuController>();
-                controller->SetMappings(ControllerMappings(ini));
             } catch(const std::exception& ex) {qWarning("%s",ex.what());}
             connect(&poll,&QTimer::timeout,this,[this]{
                 if(externalExit && child.state()==QProcess::Running)externalExit->Poll(child.processId(),controller.get());
@@ -379,7 +382,7 @@ public:
                 });
             }
         }
-        StyleControls(); Reflow(); RevealSelection();
+        ApplyPreferences();Reflow();RevealSelection();
     }
     void Open(){if(big)showFullScreen();else show();setFocus();}
     void Preview() {
@@ -401,6 +404,7 @@ public:
     }
 private:
     const Options options;
+    Ini preferences;
     GameLibrary library;
     Language language;
     LibraryRenderer renderer;
@@ -415,6 +419,7 @@ private:
     QPushButton save{this};
     QComboBox display{this};
     QScrollBar scroll{Qt::Vertical,this};
+    DisplaySelection currentDisplay;
     std::vector<DisplaySelection> choices;
     QString savedName;
     std::array<Binding,16> menu_keys;
@@ -451,6 +456,42 @@ private:
         inspecting=true;
         inspections.setFuture(QtConcurrent::run(InspectLibrary,options.root));
     }
+    void ReloadPreferences() {
+        if(child.state()!=QProcess::NotRunning)return;
+        if(nickname.text()!=savedName &&
+           QMessageBox::question(this,T(L"刷新配置"),T(L"刷新将放弃尚未保存的快捷设置，重新读取 config.ini。继续吗？"),
+                                 QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+        preferences=Ini::Load(EnsureConfig(options.root));
+        ApplyPreferences();
+        if(updater)updater->Refresh();
+        Refresh();
+        update();
+    }
+    void ApplyPreferences() {
+        const auto settings=ResolveSharedSettings(preferences);
+        language=options.language.value_or(ReadLanguage(preferences));
+        mode=ReadBigPictureMode(preferences);
+        eandis=ReadSdojRecomp(preferences);
+        menu_keys=settings.keyboard;
+        if(controller)controller->SetMappings(ControllerMappings(preferences));
+        currentDisplay={settings.fullscreen,settings.window_width,settings.window_height};
+        savedName=QString::fromStdString(settings.nickname);
+        nickname.setText(savedName);
+        save.setEnabled(false);
+        StyleControls();
+    }
+    bool ArcadeSelected() const {return !library.visible.empty() && FindArcadeRecomp(GameAtSelection().id);}
+    void PopulateDisplay() {
+        const bool arcade=ArcadeSelected();
+        choices=GameDisplayChoices(currentDisplay,arcade);
+        display.clear();
+        for(const auto choice:choices) {
+            if(choice.fullscreen)display.addItem(T(L"全屏"));
+            else if(arcade)display.addItem(T(L"窗口模式"));
+            else display.addItem(QString("%1 × %2").arg(choice.width).arg(choice.height));
+        }
+        display.setCurrentIndex(int(std::ranges::find(choices,currentDisplay)-choices.begin()));
+    }
     void StyleControls() {
         QFont font;
         font.setFamilies({"Segoe UI","Selawik","Noto Sans CJK JP","sans-serif"});
@@ -461,7 +502,7 @@ private:
                       "QPushButton:disabled{color:#879089;background:#fafafa;}"
                       "QComboBox{background:white;color:#23312d;}");
         save.setText(T(L"保存"));
-        display.setItemText(0,T(L"全屏"));
+        PopulateDisplay();
     }
     void Reflow() {
         layout={float(width()),float(height()),float(scroll.value()),library.visible.size()};
@@ -481,6 +522,7 @@ private:
     }
     void RepairSelection() {
         if(!library.visible.empty() && std::ranges::find(library.visible,selected)==library.visible.end())selected=library.visible.front();
+        if(!choices.empty() && (choices.size()==2)!=ArcadeSelected())PopulateDisplay();
     }
     void RevealSelection() {
         if(big || library.visible.empty())return;
@@ -488,12 +530,18 @@ private:
         if(r.top<layout.header())scroll.setValue(qFloor(layout.scroll+r.top-layout.header()));
         else if(r.bottom>layout.footer())scroll.setValue(qCeil(layout.scroll+r.bottom-layout.footer()));
     }
-    void Select(size_t index){selected=index;RevealSelection();setFocus();update();}
+    void Select(size_t index){
+        const bool wasArcade=ArcadeSelected();
+        selected=index;
+        if(wasArcade!=ArcadeSelected())PopulateDisplay();
+        RevealSelection();setFocus();update();
+    }
     void Write(std::string key,std::string value) {
         const IniEdit edit{"collection",std::move(key),std::move(value)};
         UpdateConfig(options.root,Ini::ReadText(EnsureConfig(options.root)),{&edit,1});
     }
     void SetBig(bool next) {
+        press.reset();drag.reset();
         if(!big)desktop={width(),height()};
         big=next;menu=false;SaveSelection(options.root,selected,desktop,big);
         if(big)showFullScreen();else {showNormal();resize(desktop.width,desktop.height);}
@@ -595,7 +643,8 @@ private:
     void Navigate(MenuKey key) {
         if(key==MenuKey::None)return;
         if(big && menu) {
-            if(key==MenuKey::Up || key==MenuKey::Down)menuItem=1-menuItem;
+            if(key==MenuKey::Up || key==MenuKey::Left)menuItem=0;
+            if(key==MenuKey::Down || key==MenuKey::Right)menuItem=1;
             if(key==MenuKey::Back)menu=false;
             if(key==MenuKey::Confirm){if(menuItem)close();else SetBig(false);}
             update();return;
@@ -610,7 +659,7 @@ private:
             if(key==MenuKey::Left && pos)--pos;
             if(key==MenuKey::Right && pos+1<count)++pos;
             if(key==MenuKey::Up && pos>=cols)pos-=cols;
-            if(key==MenuKey::Down && (pos/cols+1)*cols<count)pos=std::min(pos+cols,count-1);
+            if(key==MenuKey::Down)pos=std::min(pos+cols,count-1);
         }
         Select(library.visible[pos]);
     }
@@ -790,8 +839,12 @@ private:
     void paintEvent(QPaintEvent*) override {
         QPainter canvas(this);
         if(big)renderer.DrawBigPicture(canvas,View(),rows,library,{},false,menu,menuItem,eandis);
-        else renderer.Draw(canvas,layout,rows,selected,hover,false,{}, {},false,0,{},&library,updater && updater->Visible(),
-                           drag?&*drag:nullptr,buttonHover,eandis,externalHover);
+        else {
+            const auto hint=library.visible.empty()?std::wstring_view{}:GameSettingsHint(GameAtSelection(),preferences);
+            const std::wstring_view translated=hint.empty()?L"":Translate(language,hint);
+            renderer.Draw(canvas,layout,rows,selected,hover,false,{}, {},false,0,translated,&library,updater && updater->Visible(),
+                          drag?&*drag:nullptr,buttonHover,eandis,externalHover);
+        }
     }
     void resizeEvent(QResizeEvent*) override {Reflow();}
     void closeEvent(QCloseEvent* e) override {
@@ -804,6 +857,10 @@ private:
         e->accept();
     }
     void keyPressEvent(QKeyEvent* e) override {
+        if(press) {
+            if(e->key()==Qt::Key_Escape){press.reset();drag.reset();update();}
+            return;
+        }
         if(big) {
             const auto action=BigPictureKey(menu_keys,QtBindingKey(*e));
             if(action!=MenuKey::None) {
@@ -819,17 +876,36 @@ private:
             return;
         }
         MenuKey key;
+        if(e->key()==Qt::Key_Menu || (e->key()==Qt::Key_F10 && e->modifiers()==Qt::ShiftModifier)) {
+            if(!library.visible.empty()) {
+                const auto card=layout.card(Position());
+                GameMenu(selected,mapToGlobal(QPoint(qRound(card.left),qRound(card.top))));
+            }
+            return;
+        }
         switch(e->key()) {
+        case Qt::Key_Home:case Qt::Key_End:
+            if(!library.visible.empty())Select(e->key()==Qt::Key_Home?library.visible.front():library.visible.back());
+            return;
+        case Qt::Key_PageUp:case Qt::Key_PageDown:
+            scroll.setValue(scroll.value()+(e->key()==Qt::Key_PageUp?-1:1)*scroll.pageStep());
+            return;
         case Qt::Key_Up:key=MenuKey::Up;break; case Qt::Key_Down:key=MenuKey::Down;break;
         case Qt::Key_Left:key=MenuKey::Left;break; case Qt::Key_Right:key=MenuKey::Right;break;
-        case Qt::Key_Return:case Qt::Key_Enter:key=MenuKey::Confirm;break;
+        case Qt::Key_Return:case Qt::Key_Enter:case Qt::Key_Space:key=MenuKey::Confirm;break;
         case Qt::Key_Escape:key=MenuKey::Back;break;
         default:QWidget::keyPressEvent(e);return;
         }
         Guard([&]{Navigate(key);});
     }
     void wheelEvent(QWheelEvent* e) override {
-        if(!big)scroll.setValue(scroll.value()-qRound(e->pixelDelta().isNull()?e->angleDelta().y()*.65:e->pixelDelta().y()));
+        const auto pixels=e->pixelDelta().y(),angle=e->angleDelta().y();
+        const auto delta=pixels?pixels:angle;
+        if(big && delta) {
+            const bool down=delta<0;
+            const auto key=menu || View().Portrait()?(down?MenuKey::Down:MenuKey::Up):(down?MenuKey::Right:MenuKey::Left);
+            Guard([&]{Navigate(key);});
+        } else if(!big)scroll.setValue(scroll.value()-(pixels?pixels:qRound(angle*.75)));
         e->accept();
     }
     void mousePressEvent(QMouseEvent* e) override {
@@ -852,10 +928,9 @@ private:
             const auto r=layout.card(i);
             const auto dx=float(p.x()-origin.x()),dy=float(p.y()-origin.y());
             drag=CardDrag{*press,{r.left+dx,r.top+dy,r.right+dx,r.bottom+dy},{}};
-            if(next && *next!=*press){
-                const auto j=std::ranges::find(library.visible,*next)-library.visible.begin();
-                const auto dest=layout.card(j);
-                const auto edge=j>i?dest.right+6:dest.left-6;
+            if(const auto j=layout.drop_position(p.x(),p.y());j && library.visible.at(*j)!=*press){
+                const auto dest=layout.card(*j);
+                const auto edge=*j>size_t(i)?dest.right+6:dest.left-6;
                 drag->insertion=ViewRect{edge-2,dest.top+8,edge+2,dest.bottom-8};
             }
         }
@@ -866,28 +941,38 @@ private:
         if(e->button()!=Qt::LeftButton)return;
         Guard([&]{
             if(drag){
-                if(const auto to=At(e->position())){library.Move(drag->game,*to);Write("game_order",library.Encode(library.order));}
+                const auto to=layout.drop_position(e->position().x(),e->position().y());
+                if(to && library.visible.at(*to)!=drag->game){
+                    auto reordered=library;
+                    reordered.Move(drag->game,library.visible[*to]);
+                    Write("game_order",GameLibrary::Encode(reordered.order));
+                    library=std::move(reordered);
+                }
             }else if(press==At(e->position()) && (origin-e->position()).manhattanLength()<QApplication::startDragDistance())Click(e->position());
         });
         press.reset();drag.reset();update();
     }
     void contextMenuEvent(QContextMenuEvent* e) override {
         if(big)return;
-        const auto game=At(e->pos());
-        if(!game)return;
+        if(const auto game=At(e->pos()))GameMenu(*game,e->globalPos());
+    }
+    void GameMenu(size_t game,QPoint at) {
         QMenu context(this);
-        auto* visibility=context.addAction(T(library.Hidden(*game)?L"取消隐藏":L"隐藏游戏"));
         auto* details=context.addAction(T(L"游戏数据详情"));
-        details->setEnabled(!LauncherCatalogue()[*game].coming_soon);
-        const auto* chosen=context.exec(e->globalPos());
+        details->setEnabled(!LauncherCatalogue()[game].coming_soon);
+        auto* visibility=context.addAction(T(library.Hidden(game)?L"取消隐藏":L"隐藏游戏"));
+        const auto* chosen=context.exec(at);
         if(chosen==details)Guard([&]{
-            const auto body=GameDataDetails(options.root,LauncherCatalogue()[*game],rows[*game],language);
+            const auto body=GameDataDetails(options.root,LauncherCatalogue()[game],rows[game],language);
             QMessageBox dialog(QMessageBox::Information,T(L"游戏数据详情"),Label(body),QMessageBox::Ok,this);
             dialog.setTextFormat(Qt::PlainText);
             dialog.exec();
         });
         else if(chosen==visibility)Guard([&]{
-            library.SetHidden(*game,!library.Hidden(*game));Write("hidden_games",library.Encode(library.hidden));RepairSelection();Reflow();
+            auto next=library;
+            next.SetHidden(game,!library.Hidden(game));
+            Write("hidden_games",GameLibrary::Encode(next.hidden));
+            library=std::move(next);RepairSelection();Reflow();RevealSelection();
         });
     }
 };

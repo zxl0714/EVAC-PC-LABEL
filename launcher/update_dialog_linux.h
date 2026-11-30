@@ -9,6 +9,7 @@ class LinuxUpdater final : public QObject {
 public:
     LinuxUpdater(QWidget* parent,const fs::path& root,const Language& language,std::function<bool()> canPrompt);
     bool Visible() const;
+    void Refresh() {refresh_=0;}
     void Show();
 private:
     void Tick();

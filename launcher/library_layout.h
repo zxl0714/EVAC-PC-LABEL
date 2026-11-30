@@ -3,6 +3,7 @@
 #include "launcher/window_size.h"
 #include "launcher/view_rect.h"
 #include <numeric>
+#include <optional>
 #include "launcher/sdoj_project.h"
 
 namespace cave::launcher {
@@ -26,6 +27,12 @@ struct Layout {
     const auto top=header()+float(index/columns())*(row_height()+row_gap())-scroll;
     const auto left=margin()+float(index%columns())*(cover_width()+cave::launcher::kCoverColumnGap);
     return {left,top,left+cover_width(),top+row_height()};
+  }
+  std::optional<size_t> drop_position(float x,float y) const {
+    if(!game_count || x<margin() || x>=width-margin() || y<header() || y>=footer())return {};
+    const auto row=size_t(std::max(0.f,y-header()+scroll+row_gap()/2)/(row_height()+row_gap()));
+    const auto column=std::min(columns()-1,size_t((x-margin()+kCoverColumnGap/2)/(cover_width()+kCoverColumnGap)));
+    return std::min(row*columns()+column,game_count-1);
   }
   ViewRect play() const {
     const auto right=width-margin();

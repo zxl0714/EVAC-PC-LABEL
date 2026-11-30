@@ -6,6 +6,8 @@
 
 Choose fullscreen or a 1280×720, 1600×900, 1920×1080, 2560×1440 or 3840×2160 window above the launch button. The launcher remembers your selection. Edit your leaderboard nickname at the top right. The launcher defaults to English. Select `CN / EN / JP` to change its language. If a game cannot display characters in your nickname, saving shows the affected games and the names passed to them. In-game languages depend on the original game.
 
+For DonPachi Recomp and DoDonPachi Recomp, the display selector offers **Windowed** and **Fullscreen**. Each game sets its own window size. After editing `config.ini`, press **F5** in the launcher to reload the settings and check the game data again.
+
 The launcher remembers its window size when closed and fits it within the available screen area when the display resolution or scaling changes.
 
 To play PS4 DoDonPachi DaiOuJou in TATE mode, turn your monitor on its side and keep Windows display orientation set to **Landscape**. Launch the game fullscreen, open **SCREEN → 画面回転方向**, and choose the 90° direction that makes the text upright. You can also adjust the playfield size on this screen.

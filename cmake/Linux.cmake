@@ -183,6 +183,9 @@ if(CAVE_BUILD_LAUNCHER)
     find_program(EVAC_XVFB_RUN xvfb-run)
     find_program(EVAC_XDOTOOL xdotool)
     if(EVAC_XVFB_RUN AND EVAC_XDOTOOL)
+      add_test(NAME launcher_library_navigation COMMAND "${EVAC_XVFB_RUN}" -a "${Python3_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/tests/launcher_library_linux.py" "$<TARGET_FILE:evac_linux_launcher>")
+      set_tests_properties(launcher_library_navigation PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=xcb" TIMEOUT 45)
       add_test(NAME launcher_external_exit COMMAND "${EVAC_XVFB_RUN}" -a "${Python3_EXECUTABLE}"
         "${PROJECT_SOURCE_DIR}/tests/launcher_external_exit_linux.py" "$<TARGET_FILE:evac_linux_launcher>")
       set_tests_properties(launcher_external_exit PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=xcb" TIMEOUT 45)
