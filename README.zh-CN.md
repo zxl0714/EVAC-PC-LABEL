@@ -9,14 +9,14 @@
 EVAC PC LABEL 是将经典射击游戏移植到 PC 的开源项目，提供统一的启动器和游玩体验。Xbox 360 和 PS2 游戏采用静态重编译；PS4 游戏通过专用运行时执行原始 x86-64 代码，并在需要时转换不兼容的 CPU 指令。
 
 <p align="center">
-  <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/latest"><strong>下载 Windows 版</strong></a> ·
+  <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/latest"><strong>下载</strong></a> ·
   <a href="docs/GAME_DATA.md">游戏数据</a> ·
   <a href="docs/SETTINGS.md">设置与操作</a> ·
-  <a href="docs/RELEASE_NOTES_v0.10.8.md#简体中文">v0.10.8 更新说明</a>
+  <a href="docs/RELEASE_NOTES_v0.11.0.md#简体中文">v0.11.0 更新说明</a>
 </p>
 
 <p align="center">
-  <a href="docs/images/launcher.png"><img src="docs/images/launcher.png" width="640" alt="EVAC PC LABEL v0.10.8 启动器的十五款游戏封面"></a>
+  <a href="docs/images/launcher.png"><img src="docs/images/launcher.png" width="640" alt="EVAC PC LABEL 启动器的十五款游戏封面"></a>
 </p>
 
 ## 延迟与性能
@@ -67,21 +67,23 @@ EVAC PC LABEL 是将经典射击游戏移植到 PC 的开源项目，提供统�
 
 ## 开始游玩
 
-Windows x64。Xbox 360 游戏自动选择 Direct3D 12 或 Vulkan。PS4 和 PS2 游戏需要 Vulkan 1.3。
+Xbox 360 游戏在 Windows x64 上使用 Direct3D 12 或 Vulkan，在 Linux x86-64 上使用 Vulkan。PS4 和 PS2 游戏需要 Vulkan 1.3。[Linux 系统要求（英文）](docs/LINUX.md#run)
 
-1. **下载并解压**[最新程序包](https://github.com/zxl0714/EVAC-PC-LABEL/releases/latest)，发布页提供 SHA-256 校验文件。游戏数据自行准备。
-2. **打开 `EVAC PC LABEL.exe`**，选中游戏，点击“游戏数据…”。Xbox 360 和 PS4 选择已解包的游戏目录。PS2 可点“选择光盘镜像…”直接选择 ISO 或 CHD。
+1. **下载并解压程序包**。在[发布页](https://github.com/zxl0714/EVAC-PC-LABEL/releases/latest)选择以 `-win-x64.zip`（Windows）或 `-linux-x64.tar.gz`（Linux）结尾的文件。发布页提供 SHA-256 校验文件，游戏数据自行准备。
+2. **打开启动器**。Windows 上打开 `EVAC PC LABEL.exe`，Linux 上打开 `EVAC PC LABEL`。选中游戏，点击「游戏数据…」。Xbox 360 和 PS4 选择已解包的游戏目录。PS2 可点「选择光盘镜像…」选择 ISO 或 CHD。
 3. **点击“启动游戏”**。首次启动会校验数据并自动准备运行文件；后续启动和更新会复用未变化文件的校验结果。
 
-Xbox 360 ISO 可用随包的 `tools/Extract-Xbox360.exe` 提取，PS4 PKG 使用 `tools/Extract-PS4.exe`。各平台的目录示例与 DLC 处理方法见[游戏数据指南](docs/GAME_DATA.md)。备用启动入口为 `Launch.bat`。
+Windows 包还提供备用启动入口 `Launch.bat`、Xbox 360 ISO 提取工具 `tools/Extract-Xbox360.exe` 和 PS4 PKG 提取工具 `tools/Extract-PS4.exe`。Linux 可在启动器的「游戏数据…」中导入这两种格式。[目录示例、XBLA 和 DLC 说明](docs/GAME_DATA.md)
 
 ### 命令行启动
 
-在合集目录打开 PowerShell，即可用命令直接启动虫姬二。
+在 Windows 的合集目录打开 PowerShell，可用以下命令直接启动虫姬二。
 
 ```powershell
 & '.\EVAC PC LABEL.exe' --game futari
 ```
+
+在 Linux 的合集目录中运行 `"./EVAC PC LABEL" --game futari`。
 
 换个游戏 ID 就能启动其他游戏，数据和存档与启动器共用。[游戏 ID 和可选参数](docs/CLI.md)
 
@@ -93,7 +95,7 @@ Xbox 360 ISO 可用随包的 `tools/Extract-Xbox360.exe` 提取，PS4 PKG 使用
 - **Radeon 玩家**可在 `[display]` 下设 `amd_anti_lag = true` 试用 Anti-Lag 2，标准包默认关闭。[设置说明](docs/SETTINGS.md#amd-radeon-anti-lag-2)
 - **低延迟设置**：[NEO](docs/SETTINGS.md#neo-模式) · [最大往生 Frame Delay](docs/SETTINGS.md#最大往生-frame-delay) · [G2 Frame Delay](docs/SETTINGS.md#g2-frame-delay)
 - **社区排行榜**：默认联网，无须注册。先把默认昵称 `Player` 改为自己的名字。[排行榜与录像 →](docs/SETTINGS.md#社区排行榜)
-- **更新与备份**：Windows 版下载好更新后，点击右上角红点即可重启更新，也可以手动覆盖程序包。Linux 版请先关闭启动器和游戏，再把新包解压到原来放 `evac-pc-label` 的目录，覆盖同名文件。备份时保留整个 `user-data/`，其中包含配置、存档和录像。[Windows 更新说明 →](docs/SETTINGS.md#更新与备份)
+- **更新与备份**：下载好更新后，点击启动器右上角的红点，选择「重启并更新」。从 v0.10.8 Linux 测试版升级时，先关闭启动器和游戏，再把新包解压到原来放 `evac-pc-label` 的目录，覆盖同名文件。备份时保留整个 `user-data/`，其中包含配置、存档和录像。[更新说明 →](docs/SETTINGS.md#更新与备份)
 
 ## 遇到问题
 

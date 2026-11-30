@@ -9,14 +9,14 @@
 EVAC PC LABEL is an open-source project that ports classic shooters to PC with a unified launcher and play experience. Xbox 360 and PS2 titles use static recompilation. PS4 titles execute their original x86-64 code through a dedicated runtime, with CPU instruction translation where needed.
 
 <p align="center">
-  <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/latest"><strong>Download for Windows</strong></a> ·
+  <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/latest"><strong>Downloads</strong></a> ·
   <a href="docs/GAME_DATA.en.md">Game data</a> ·
   <a href="docs/SETTINGS.en.md">Settings & controls</a> ·
-  <a href="docs/RELEASE_NOTES_v0.10.8.md#english">v0.10.8 release notes</a>
+  <a href="docs/RELEASE_NOTES_v0.11.0.md#english">v0.11.0 release notes</a>
 </p>
 
 <p align="center">
-  <a href="docs/images/launcher.png"><img src="docs/images/launcher.png" width="640" alt="EVAC PC LABEL v0.10.8 launcher showing fifteen games in a cover grid"></a>
+  <a href="docs/images/launcher.png"><img src="docs/images/launcher.png" width="640" alt="EVAC PC LABEL launcher showing fifteen games in a cover grid"></a>
 </p>
 
 ## Latency and performance
@@ -67,21 +67,23 @@ Select a title for supported versions, extraction steps and folder examples. Pre
 
 ## Getting started
 
-Windows x64. Xbox 360 games automatically select Direct3D 12 or Vulkan. PS4 and PS2 games require Vulkan 1.3.
+On Windows x64, Xbox 360 games use Direct3D 12 or Vulkan. On Linux x86-64 they use Vulkan. PS4 and PS2 games require Vulkan 1.3. [Linux system requirements](docs/LINUX.md#run)
 
-1. **Download and extract** the [latest program package](https://github.com/zxl0714/EVAC-PC-LABEL/releases/latest). SHA-256 checksums are provided on the release page. Supply your own game data.
-2. **Open `EVAC PC LABEL.exe`**, select a game, and open **Game data…**. Choose the extracted game folder for Xbox 360 or PS4. For PS2, choose **Choose disc image…** and select an ISO or CHD.
+1. **Download and extract** the `-win-x64.zip` for Windows or the `-linux-x64.tar.gz` for Linux. The [release page](https://github.com/zxl0714/EVAC-PC-LABEL/releases/latest) lists SHA-256 checksums. Supply your own game data.
+2. **Open the launcher** (`EVAC PC LABEL.exe` on Windows or `EVAC PC LABEL` on Linux), select a game, and open **Game data…**. Choose the extracted game folder for Xbox 360 or PS4. For PS2, choose **Choose disc image…** and select an ISO or CHD.
 3. **Click Launch game.** The launcher verifies the data and prepares runtime files on first launch. Later launches and updates reuse verification results for unchanged files.
 
-Extract Xbox 360 ISOs with `tools/Extract-Xbox360.exe` and PS4 PKGs with `tools/Extract-PS4.exe`. For folder examples, XBLA packages and DLC, see the [game data guide](docs/GAME_DATA.en.md). `Launch.bat` is an alternative launch entry.
+The Windows package also includes `Launch.bat`, `tools/Extract-Xbox360.exe` for Xbox 360 ISOs and `tools/Extract-PS4.exe` for PS4 PKGs. The Linux launcher imports these formats from **Game data…**. [Folders, XBLA packages and DLC](docs/GAME_DATA.en.md)
 
 ### Command-line launch
 
-Use this command in PowerShell from the collection folder to launch Mushihimesama Futari directly.
+To launch Mushihimesama Futari from the collection folder, use PowerShell on Windows:
 
 ```powershell
 & '.\EVAC PC LABEL.exe' --game futari
 ```
+
+On Linux, run `"./EVAC PC LABEL" --game futari`.
 
 Change the game ID to launch another title. Games use the same data and saves as when launched from the app. [Game IDs and optional arguments](docs/CLI.en.md)
 
@@ -93,7 +95,7 @@ Choose fullscreen or a window resolution, edit your leaderboard nickname, and sw
 - **Radeon users** can try Anti-Lag 2 by setting `amd_anti_lag = true` under `[display]`. The standard package defaults to off. [Settings](docs/SETTINGS.en.md#amd-radeon-anti-lag-2)
 - **Low-latency settings:** [NEO](docs/SETTINGS.en.md#neo-mode) · [SDOJ Frame Delay](docs/SETTINGS.en.md#sdoj-frame-delay) · [G2 Frame Delay](docs/SETTINGS.en.md#g2-frame-delay)
 - **Community leaderboards:** enabled by default, with no registration. Change `Player` to your own nickname before playing. [Rankings and replays →](docs/SETTINGS.en.md#community-leaderboards)
-- **Updates and backups:** on Windows, click the red dot to install a downloaded update, or replace the program files manually. On Linux, close the launcher and all games, then extract the new archive into the folder containing `evac-pc-label`. Back up the entire `user-data/` folder for settings, saves and replays. [Windows update options →](docs/SETTINGS.en.md#updating-and-backups)
+- **Updates and backups:** click the red dot in the launcher and choose **Restart and update**. To upgrade from a v0.10.8 Linux test build, close the launcher and games, then extract the new archive into the folder containing `evac-pc-label`. Back up the entire `user-data/` folder for settings, saves and replays. [Update options →](docs/SETTINGS.en.md#updating-and-backups)
 
 ## Troubleshooting
 
