@@ -16,7 +16,7 @@ def x11(*args, check=True):
 
 
 class LibraryTest(unittest.TestCase):
-    def open(self, selected):
+    def open(self, selected, install_arcade=False):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
@@ -27,6 +27,14 @@ class LibraryTest(unittest.TestCase):
             "launcher_covers_width=980\nlauncher_covers_height=750\n"
             "[display]\nfullscreen=true\nwindow_width=1234\nwindow_height=696\n"
         )
+        if install_arcade:
+            rom = root / "game-data/donpachi/donpachi.zip"
+            rom.parent.mkdir(parents=True)
+            rom.touch()
+            player = root / "external/DonPachi-Recomp/donpachi"
+            player.parent.mkdir(parents=True)
+            player.write_text('#!/bin/sh\ncp ../../user-data/config.ini ../../launched.ini\n')
+            player.chmod(0o755)
         self.launcher = subprocess.Popen([LAUNCHER, "--root", root, "--language", "en"])
         self.addCleanup(self.stop)
         for _ in range(100):
@@ -128,16 +136,68 @@ class LibraryTest(unittest.TestCase):
         x11("mousemove", "--window", self.window, "745", "80", "click", "1",
             "key", "ctrl+a", "type", "Player Two")
         x11("key", "F5")
-        for _ in range(50):
-            prompt = x11("search", "--onlyvisible", "--all", "--pid", str(self.launcher.pid),
-                         "--name", "^Refresh configuration$", check=False)
-            if prompt.stdout.strip():
-                break
-            time.sleep(.05)
-        else:
-            self.fail("Reloading with an unsaved nickname did not ask for confirmation")
-        x11("key", "Escape", "Return")
+        self.wait_for_dialog("Refresh configuration", True)
+        x11("key", "Escape")
+        self.wait_for_dialog("Refresh configuration", False)
+        x11("key", "Return")
         self.expect("community", "nickname", "Player Two")
+
+    def wait_for_dialog(self, title, visible):
+        for _ in range(60):
+            match = x11("search", "--onlyvisible", "--all", "--pid", str(self.launcher.pid),
+                        "--name", f"^{title}$", check=False)
+            if bool(match.stdout.strip()) == visible:
+                # Xvfb runs without a window manager to focus modal windows.
+                x11("windowfocus", "--sync", match.stdout.splitlines()[-1] if visible else self.window)
+                return
+            time.sleep(.04)
+        self.fail(f"{title} did not {'open' if visible else 'close'}")
+
+    def test_nickname_warning_before_save_and_launch(self):
+        self.open("donpachi", install_arcade=True)
+        draft = "VeryLongPlayerName"
+        warning = "Check leaderboard nickname"
+        original = self.config.read_bytes()
+        x11("mousemove", "--window", self.window, "745", "80", "click", "1",
+            "key", "ctrl+a", "type", draft)
+        x11("key", "Return")
+        self.wait_for_dialog(warning, True)
+        x11("key", "Escape")
+        self.wait_for_dialog(warning, False)
+        self.assertEqual(self.config.read_bytes(), original)
+
+        # Launch from the desktop with the draft still in the nickname field.
+        x11("mousemove", "--window", self.window, "880", "715", "click", "1")
+        self.wait_for_dialog(warning, True)
+        x11("key", "Escape")
+        self.wait_for_dialog(warning, False)
+        started = self.config.parents[1] / "launched.ini"
+        self.assertFalse(started.exists())
+        self.assertEqual(self.config.read_bytes(), original)
+
+        # The child should see the approved name and the latest desktop window size.
+        x11("windowsize", "--sync", self.window, "940", "740")
+        x11("mousemove", "--window", self.window, "860", "700", "click", "1")
+        self.wait_for_dialog(warning, True)
+        x11("key", "Right", "space")
+        for _ in range(100):
+            if started.exists():
+                break
+            time.sleep(.04)
+        settings = configparser.ConfigParser()
+        self.assertTrue(settings.read(started), "The approved launch did not start the game")
+        self.assertEqual(settings["community"]["nickname"], draft)
+        self.assertEqual(settings["collection"]["launcher_covers_width"], "940")
+        self.assertEqual(settings["collection"]["launcher_covers_height"], "740")
+
+    def test_enter_saves_nickname_without_opening_game(self):
+        self.open("donpachi", install_arcade=True)
+        x11("mousemove", "--window", self.window, "745", "80", "click", "1",
+            "key", "ctrl+a", "type", "Player Two")
+        x11("key", "Return", "F11")
+        self.expect("community", "nickname", "Player Two")
+        self.expect("collection", "launcher_big_picture", "true")
+        self.assertFalse((self.config.parents[1] / "launched.ini").exists())
 
 
 if __name__ == "__main__":

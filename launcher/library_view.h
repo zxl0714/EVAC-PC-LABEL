@@ -19,6 +19,7 @@ std::wstring_view RecompProject(const Game& game,bool sdoj_external);
 std::wstring Status(const Inspection& inspection,Language language);
 bool CanPlay(const Inspection& inspection);
 std::wstring GameDataDetails(const fs::path& root,const Game& game,const Row& row,Language language);
+std::wstring NicknameDisplayDetails(const Ini& ini,std::string_view nickname,const fs::path& root,Language language);
 bool ArcadeNeedsSetup(const Inspection& inspection);
 std::wstring LauncherCaption();
 

@@ -1,4 +1,5 @@
 #include "launcher/library_view.h"
+#include "launcher/nickname.h"
 #include "artwork.h"
 #include <QCoreApplication>
 #include <QFontDatabase>
@@ -112,6 +113,40 @@ void Bitmap(QPainter& canvas,const QImage& image,ViewRect destination,ViewRect s
   canvas.restore();
 }
 } // namespace
+
+std::wstring NicknameDisplayDetails(const Ini& ini,std::string_view nickname,const fs::path& root,Language language) {
+  const auto issues=NicknameIssues(ini,nickname,root);
+  const auto T=[language](std::wstring_view key){return Translate(language,key);};
+  std::wstring details;
+  std::vector<bool> printed(issues.size());
+  for(size_t index=0;index<issues.size();++index) {
+    if(printed[index])continue;
+    const auto& item=issues[index];
+    for(size_t other=index;other<issues.size();++other) {
+      const auto& match=issues[other];
+      if(match.native_name!=item.native_name || match.missing!=item.missing || match.alias!=item.alias || match.shortened!=item.shortened)continue;
+      if(other!=index)details+=L" / ";
+      details+=Wide(match.game->DisplayName());
+      if(!match.version.empty())details+=L" ("+Wide(match.version)+L")";
+      printed[other]=true;
+    }
+    details+=L"\n";
+    if(!item.missing.empty()) {
+      details+=T(L"不支持的字符：");
+      for(const auto cp:item.missing) {
+        details+=L"「"+QString::fromUcs4(&cp,1).toStdWString()+L"」("+
+                 QString::asprintf("U+%04X",unsigned(cp)).toStdWString()+L") ";
+      }
+      details+=L"\n";
+    }
+    details+=item.alias?T(L"游戏内显示名："):T(L"传入游戏的显示名：");
+    details+=Wide(item.native_name)+L"\n";
+    if(!item.alias && !item.missing.empty())details+=std::wstring(T(L"其中缺少字形的字符无法正常显示。"))+L"\n";
+    if(item.shortened)details+=std::wstring(T(L"超出游戏昵称长度的部分会截短。"))+L"\n";
+    details+=L"\n";
+  }
+  return details;
+}
 
 const QImage& LibraryRenderer::Image(size_t index,bool grey) {
   auto& image=covers.at(index);

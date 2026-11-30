@@ -12,7 +12,6 @@
 #include "launcher/preferences.h"
 #include "launcher/game_library.h"
 #include "launcher/data_state.h"
-#include "launcher/nickname.h"
 #include "launcher/single_instance.h"
 #include "launcher/update_check.h"
 #include "launcher/program_update.h"
@@ -95,45 +94,13 @@ void Error(HWND window,std::string_view message) {
   value=std::wstring(T(L"操作失败。详细信息：\n\n"))+value;
   MessageBoxW(window,value.c_str(),kWindowTitle,MB_OK|MB_ICONERROR);
 }
-std::wstring WideCodepoint(char32_t cp) {
-  if(cp<0x10000)return std::wstring(1,wchar_t(cp));
-  cp-=0x10000;return {wchar_t(0xd800+(cp>>10)),wchar_t(0xdc00+(cp&0x3ff))};
-}
-bool ConfirmNickname(HWND window,const std::vector<cave::launcher::NicknameIssue>& issues) {
-  if(issues.empty())return true;
-  std::wstring body=T(L"部分游戏无法原样显示此昵称。完整昵称仍会保留。"),details;
-  std::vector<bool> printed(issues.size());
-  for(size_t index=0;index<issues.size();++index) {
-    if(printed[index])continue;
-    const auto& item=issues[index];
-    for(size_t other=index;other<issues.size();++other) {
-      const auto& match=issues[other];
-      if(match.native_name!=item.native_name || match.missing!=item.missing || match.alias!=item.alias || match.shortened!=item.shortened)continue;
-      if(other!=index)details+=L" / ";
-      details+=Wide(match.game->DisplayName());
-      if(!match.version.empty())details+=L" ("+Wide(match.version)+L")";
-      printed[other]=true;
-    }
-    details+=L"\n";
-    if(!item.missing.empty()) {
-      details+=T(L"不支持的字符：");
-      for(const auto cp:item.missing) {
-        wchar_t code[16]{};swprintf_s(code,L"U+%04X",unsigned(cp));
-        details+=L"「"+WideCodepoint(cp)+L"」("+code+L") ";
-      }
-      details+=L"\n";
-    }
-    details+=item.alias?T(L"游戏内显示名："):T(L"传入游戏的显示名：");
-    details+=Wide(item.native_name)+L"\n";
-    if(!item.alias && !item.missing.empty())details+=std::wstring(T(L"其中缺少字形的字符无法正常显示。"))+L"\n";
-    if(item.shortened)details+=std::wstring(T(L"超出游戏昵称长度的部分会截短。"))+L"\n";
-    details+=L"\n";
-  }
+bool ConfirmNickname(HWND window,const std::wstring& details) {
+  if(details.empty())return true;
   const TASKDIALOG_BUTTON buttons[]{{IDCANCEL,T(L"返回修改")},{IDYES,T(L"仍然保存")}};
   TASKDIALOGCONFIG dialog{};dialog.cbSize=sizeof(dialog);
   dialog.hwndParent=window;dialog.dwFlags=TDF_ALLOW_DIALOG_CANCELLATION|TDF_SIZE_TO_CONTENT;
   dialog.pszWindowTitle=kWindowTitle;dialog.pszMainIcon=TD_WARNING_ICON;
-  dialog.pszMainInstruction=T(L"确认排行榜昵称");dialog.pszContent=body.c_str();
+  dialog.pszMainInstruction=T(L"确认排行榜昵称");dialog.pszContent=T(L"部分游戏无法原样显示此昵称。完整昵称仍会保留。");
   dialog.pszExpandedInformation=details.c_str();dialog.pszExpandedControlText=T(L"隐藏详情");
   dialog.pszCollapsedControlText=T(L"查看游戏内显示详情");
   dialog.dwFlags|=TDF_EXPANDED_BY_DEFAULT;
@@ -781,7 +748,7 @@ class App : public RunningGame {
     const auto nickname=Utf8(name);const auto display=SelectedDisplay();
     (void)PreviewSharedPreferences(preferences_text,display,nickname);
     if(nickname!=ResolveSharedSettings(Ini::Parse(preferences_text)).nickname &&
-        !ConfirmNickname(hwnd,cave::launcher::NicknameIssues(Ini::Parse(preferences_text),nickname,options.root))) {
+        !ConfirmNickname(hwnd,NicknameDisplayDetails(Ini::Parse(preferences_text),nickname,options.root,language))) {
       SetFocus(nickname_control);return false;
     }
     SaveSharedPreferences(options.root,preferences_text,display,nickname);

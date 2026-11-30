@@ -279,6 +279,17 @@ private:
     QDialogButtonBox buttons;
 };
 
+class NicknameEdit final : public QLineEdit {
+public:
+    using QLineEdit::QLineEdit;
+protected:
+    void keyPressEvent(QKeyEvent* event) override {
+        QLineEdit::keyPressEvent(event);
+        // Return submits the nickname. Keep the same press from launching the selected game.
+        if(event->key()==Qt::Key_Return || event->key()==Qt::Key_Enter)event->accept();
+    }
+};
+
 class Library final : public QWidget {
 public:
     Library(const Options& opts,const Ini& ini)
@@ -304,13 +315,7 @@ public:
         resize(desktop.width,desktop.height);
         move(area.center()-rect().center());
         connect(&nickname,&QLineEdit::textChanged,this,[this]{save.setEnabled(nickname.text()!=savedName);});
-        connect(&save,&QPushButton::clicked,this,[this]{Guard([this]{
-            const auto before=Ini::ReadText(EnsureConfig(options.root));
-            const auto current=ResolveSharedSettings(Ini::Parse(before));
-            SaveSharedPreferences(options.root,before,{current.fullscreen,current.window_width,current.window_height},
-                                  nickname.text().toStdString());
-            savedName=nickname.text(); save.setEnabled(false);
-        });});
+        connect(&save,&QPushButton::clicked,this,[this]{Guard([this]{SaveNickname();});});
         connect(&nickname,&QLineEdit::returnPressed,this,[this]{
             if(save.isEnabled())save.click();
             if(!save.isEnabled())setFocus();
@@ -411,12 +416,12 @@ private:
     LibraryRenderer renderer;
     std::unique_ptr<update::LinuxUpdater> updater;
     BigPictureMode mode;
-    bool big{},menu{},eandis{};
+    bool big{},menu{},eandis{},desktopMaximized{};
     size_t selected{},menuItem{};
     std::vector<Row> rows;
     Layout layout;
     WindowSize desktop{};
-    QLineEdit nickname{this};
+    NicknameEdit nickname{this};
     QPushButton save{this};
     QComboBox display{this};
     QScrollBar scroll{Qt::Vertical,this};
@@ -450,6 +455,36 @@ private:
     BigPictureLayout View() const {return {float(width()),float(height()),library.visible.size(),Position(),mode};}
     void Guard(auto action) {
         try{action();}catch(const std::exception& ex){QMessageBox::warning(this,windowTitle(),QString::fromUtf8(ex.what()));}
+    }
+    bool SaveNickname() {
+        if(nickname.text()==savedName)return true;
+        const auto name=nickname.text().toStdString();
+        const auto before=Ini::ReadText(EnsureConfig(options.root));
+        const auto ini=Ini::Parse(before);
+        const auto current=ResolveSharedSettings(ini);
+        const DisplaySelection currentSize{current.fullscreen,current.window_width,current.window_height};
+        (void)PreviewSharedPreferences(before,currentSize,name);
+        if(current.nickname!=name) {
+            const auto details=NicknameDisplayDetails(ini,name,options.root,language);
+            if(!details.empty()) {
+                QMessageBox prompt(QMessageBox::Warning,T(L"确认排行榜昵称"),
+                    T(L"部分游戏无法原样显示此昵称。完整昵称仍会保留。"),QMessageBox::NoButton,this);
+                prompt.setTextFormat(Qt::PlainText);
+                prompt.setDetailedText(Label(details));
+                auto* cancel=prompt.addButton(T(L"返回修改"),QMessageBox::RejectRole);
+                auto* accept=prompt.addButton(T(L"仍然保存"),QMessageBox::AcceptRole);
+                prompt.setDefaultButton(cancel);
+                prompt.setEscapeButton(cancel);
+                if(!ConfirmWithController(prompt,accept,cancel)) {
+                    if(!big)nickname.setFocus();
+                    return false;
+                }
+            }
+            SaveSharedPreferences(options.root,before,currentSize,name);
+        }
+        savedName=nickname.text();
+        save.setEnabled(false);
+        return true;
     }
     void Refresh() {
         if(inspecting){rescanRequested=true;return;}
@@ -540,11 +575,19 @@ private:
         const IniEdit edit{"collection",std::move(key),std::move(value)};
         UpdateConfig(options.root,Ini::ReadText(EnsureConfig(options.root)),{&edit,1});
     }
+    WindowSize DesktopSize() const {
+        if(big)return desktop;
+        const auto bounds=(isMaximized() || isMinimized())?normalGeometry():geometry();
+        return bounds.isValid()?WindowSize{bounds.width(),bounds.height()}:desktop;
+    }
     void SetBig(bool next) {
         press.reset();drag.reset();
-        if(!big)desktop={width(),height()};
+        if(!big){desktop=DesktopSize();desktopMaximized=isMaximized();}
         big=next;menu=false;SaveSelection(options.root,selected,desktop,big);
-        if(big)showFullScreen();else {showNormal();resize(desktop.width,desktop.height);}
+        if(big)showFullScreen();
+        else if(desktopMaximized)showMaximized();
+        else {showNormal();resize(desktop.width,desktop.height);}
+        if(controller)controller->Reset();
         Reflow();RevealSelection();setFocus();
     }
     void Return(){
@@ -570,13 +613,7 @@ private:
         prompt.setDefaultButton(QMessageBox::No);
         if (prompt.exec()==QMessageBox::Yes) Guard([&]{reports::ShowUpload(this,options.root,language,id,false);});
     }
-    void StopExternalFor(AfterStop next) {
-        if(afterStop!=AfterStop::None)return;
-        QMessageBox prompt(QMessageBox::Question,QStringLiteral("SDOJ-Recomp"),
-            T(L"SDOJ-Recomp 仍在运行。结束进程并继续？尚未保存的进度可能会丢失。"),
-            QMessageBox::Yes|QMessageBox::Cancel,this);
-        prompt.setDefaultButton(QMessageBox::Cancel);
-        connect(&child,&QProcess::finished,&prompt,&QDialog::reject);
+    bool ConfirmWithController(QMessageBox& prompt,QAbstractButton* accept,QAbstractButton* cancel) {
         // The normal library poll pauses while a modal dialog owns the input.
         QTimer input;
         if(controller) {
@@ -584,20 +621,29 @@ private:
             connect(&input,&QTimer::timeout,&prompt,[&]{
                 if(!prompt.isActiveWindow())return;
                 const auto key=controller->Poll();
-                auto* yes=prompt.button(QMessageBox::Yes);
-                auto* cancel=prompt.button(QMessageBox::Cancel);
                 if(key==MenuKey::Left || key==MenuKey::Right)
-                    (yes->hasFocus()?cancel:yes)->setFocus();
+                    (accept->hasFocus()?cancel:accept)->setFocus();
                 else if(key==MenuKey::Back)cancel->click();
-                else if(key==MenuKey::Confirm)(yes->hasFocus()?yes:cancel)->click();
+                else if(key==MenuKey::Confirm)(accept->hasFocus()?accept:cancel)->click();
             });
             input.start(16);
         }
-        const auto answer=prompt.exec();
+        prompt.exec();
+        if(controller)controller->Reset();
+        return prompt.clickedButton()==accept;
+    }
+    void StopExternalFor(AfterStop next) {
+        if(afterStop!=AfterStop::None)return;
+        QMessageBox prompt(QMessageBox::Question,QStringLiteral("SDOJ-Recomp"),
+            T(L"SDOJ-Recomp 仍在运行。结束进程并继续？尚未保存的进度可能会丢失。"),
+            QMessageBox::Yes|QMessageBox::Cancel,this);
+        prompt.setDefaultButton(QMessageBox::Cancel);
+        connect(&child,&QProcess::finished,&prompt,&QDialog::reject);
+        const bool accepted=ConfirmWithController(prompt,prompt.button(QMessageBox::Yes),prompt.button(QMessageBox::Cancel));
         if(child.state()==QProcess::NotRunning) {
             if(next==AfterStop::Close)QTimer::singleShot(0,this,&QWidget::close);
             else Launch();
-        } else if(answer==QMessageBox::Yes) {
+        } else if(accepted) {
             afterStop=next;
             setEnabled(false);
             stopTimeout.start(3000);
@@ -632,7 +678,8 @@ private:
                 QString::fromStdString(rows[selected].inspection.missing_runtime.front())+": "+T(L"运行组件不可用"));
             return;
         }
-        SaveSelection(options.root,selected,desktop,big);
+        if(!SaveNickname())return;
+        SaveSelection(options.root,selected,DesktopSize(),big);
         try { activeCommand=LaunchCommand(options.root,game,options.profile,{},qRound(96*devicePixelRatioF())); }
         catch (const std::exception& e) { LaunchFailed(QString::fromUtf8(e.what())); return; }
         StartProcess(child,activeCommand);
@@ -696,7 +743,7 @@ private:
             }
             confirm.accept();
         });
-        if(confirm.exec()!=QDialog::Accepted)return;
+        if(confirm.exec()!=QDialog::Accepted || !SaveNickname())return;
         std::vector<Ps4PkgInput> inputs;
         for(size_t i=0;i<fields.size();++i)
             inputs.push_back({files[qsizetype(i)].toStdString(),fields[i]->text().toStdString()});
@@ -742,12 +789,15 @@ private:
             const auto prompt=T(L"将完整复制并校验游戏数据。\n\n来源：")+path+T(L"\n目标：")+QString::fromStdString(target.string())+
                 T(PreservesXArrangeOnImport(game.id)?L"\n\n导入会保留目标中的放置说明和 X Arrange 曲包。\n继续吗？":
                     L"\n\n源文件保持不变。目标须为空或只含放置说明；已有游戏数据不会被覆盖。\n继续吗？");
-            if(QMessageBox::question(this,T(L"复制到合集"),prompt,QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+            if(QMessageBox::question(this,T(L"复制到合集"),prompt,QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes || !SaveNickname())return;
             CopyDialog(this,language).Run([&](const CopyProgress& report,const std::atomic_bool& cancelled) {
                 if(choice==container)ImportXboxGame(options.root,game,data,report,cancelled);
                 else CopyDataToCollection(options.root,game,data,report,[&]{return cancelled.load();});
             });
-        } else SetDataDirectory(options.root,game,data);
+        } else {
+            if(!SaveNickname())return;
+            SetDataDirectory(options.root,game,data);
+        }
         Refresh();
     }
 
@@ -848,7 +898,7 @@ private:
             StopExternalFor(AfterStop::Close);
             return;
         }
-        Guard([this]{if(!big)desktop={width(),height()};SaveSelection(options.root,selected,desktop,big);});
+        Guard([this]{SaveSelection(options.root,selected,DesktopSize(),big);});
         e->accept();
     }
     void keyPressEvent(QKeyEvent* e) override {
