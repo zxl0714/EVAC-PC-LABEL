@@ -345,10 +345,6 @@ public:
         });
         stopTimeout.setSingleShot(true);
         connect(&stopTimeout,&QTimer::timeout,&child,&QProcess::kill);
-        connect(&child,&QProcess::started,this,[this]{
-            // The external Linux player can outlive its last window during shutdown.
-            if(!activeCommand.externalSdoj)hide();
-        });
         connect(&child,&QProcess::finished,this,[this](int code,QProcess::ExitStatus status){
             stopTimeout.stop();
             activeCommand={};
@@ -393,6 +389,10 @@ public:
             });
             poll.start(16);
             connect(qApp,&QGuiApplication::applicationStateChanged,this,[this](Qt::ApplicationState state){
+                // Keep the library focused until the game actually takes over. A loader
+                // failure can exit before mapping any window, even on the first event loop.
+                if(state==Qt::ApplicationInactive && child.state()==QProcess::Running && !activeCommand.externalSdoj)
+                    hide();
                 if(state==Qt::ApplicationActive && isVisible() && child.state()==QProcess::NotRunning)
                     Refresh();
             });
@@ -453,6 +453,7 @@ private:
     QProcess child;
     QByteArray childErrors;
     std::string launchGame;
+    std::wstring bigLaunchError;
     fs::file_time_type launchTime;
     QFutureWatcher<std::vector<Row>> inspections;
     bool inspecting{},rescanRequested{};
@@ -584,6 +585,7 @@ private:
     void Select(size_t index){
         const bool wasArcade=ArcadeSelected();
         desktopFocus=0;
+        if(index!=selected)bigLaunchError.clear();
         selected=index;
         if(wasArcade!=ArcadeSelected())PopulateDisplay();
         RevealSelection();setFocus();update();
@@ -624,11 +626,17 @@ private:
                 reports::RecordLaunchFailure(options.root,id,details);
             }
         } catch (const std::exception& e) { std::fprintf(stderr,"Cannot record launch failure: %s\n",e.what()); }
-        QMessageBox prompt(QMessageBox::Warning,windowTitle(),big?reason:reason+"\n\n"+T(L"现在上传日志？"),
-                           big?QMessageBox::StandardButtons(QMessageBox::Ok):QMessageBox::Yes|QMessageBox::No,this);
+        if(big) {
+            bigLaunchError=reason.simplified().toStdWString();
+            update();
+            return;
+        }
+        QMessageBox prompt(QMessageBox::Warning,windowTitle(),reason+"\n\n"+T(L"现在上传日志？"),
+                           QMessageBox::Yes|QMessageBox::No,this);
         prompt.setTextFormat(Qt::PlainText);
-        if (!big) prompt.setDefaultButton(QMessageBox::No);
-        if (prompt.exec()==QMessageBox::Yes) Guard([&]{reports::ShowUpload(this,options.root,language,id,false);});
+        prompt.setDefaultButton(QMessageBox::No);
+        if (RunPrompt(prompt,prompt.button(QMessageBox::No))==prompt.button(QMessageBox::Yes))
+            Guard([&]{reports::ShowUpload(this,options.root,language,id,false);});
     }
     QAbstractButton* RunPrompt(QMessageBox& prompt,QAbstractButton* cancel) {
         // The normal library poll pauses while a modal dialog owns the input.
@@ -726,6 +734,7 @@ private:
             ShowRecompSetup();return;
         }
         launchGame=game.id;
+        bigLaunchError.clear();
         childErrors.clear();
         launchTime=fs::file_time_type::clock::now();
         if(!CanPlay(rows[selected].inspection) && !(game.id=="sdoj" && eandis)) {
@@ -933,7 +942,9 @@ private:
     }
     void paintEvent(QPaintEvent*) override {
         QPainter canvas(this);
-        if(big)renderer.DrawBigPicture(canvas,View(),rows,library,{},false,menu,menuItem,eandis);
+        if(big)renderer.DrawBigPicture(canvas,View(),rows,library,
+            GameAtSelection().id==launchGame?std::wstring_view(bigLaunchError):std::wstring_view{},
+            false,menu,menuItem,eandis);
         else {
             const auto hint=library.visible.empty()?std::wstring_view{}:GameSettingsHint(GameAtSelection(),preferences);
             const std::wstring_view translated=hint.empty()?L"":Translate(language,hint);

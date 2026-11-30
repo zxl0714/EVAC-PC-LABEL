@@ -262,6 +262,24 @@ class LibraryTest(unittest.TestCase):
         self.expect("game.sdoj", "eandis", "true")
         self.assertFalse((self.config.parents[1] / "logs").exists())
 
+    def test_big_picture_can_navigate_immediately_after_launch_failure(self):
+        self.open("donpachi", install_arcade=True)
+        root = self.config.parents[1]
+        player = root / "external/DonPachi-Recomp/donpachi"
+        player.write_text("#!/bin/sh\necho 'donpachi: error while loading shared libraries: "
+                          "libevac-test.so: cannot open shared object file' >&2\nexit 127\n")
+        x11("key", "F11", "Return")
+        for _ in range(100):
+            reports = list((root / "logs/donpachi").glob("startup-error-*/startup-error.txt"))
+            if reports and "libevac-test.so" in reports[0].read_text():
+                break
+            time.sleep(.04)
+        else:
+            self.fail("The launcher did not record the missing library")
+        x11("key", "Right", "F11")
+        self.expect("collection", "launcher_big_picture", "false")
+        self.expect("collection", "selected_game", "dodonpachi")
+
     def test_choose_arcade_zip_from_big_picture_setup(self):
         self.open("dodonpachi")
         root = self.config.parents[1]
