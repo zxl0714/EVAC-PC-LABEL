@@ -11,6 +11,8 @@
 #include <cpuid.h>
 #include <x86intrin.h>
 #include <ctime>
+#include <fstream>
+#include <string>
 #endif
 
 #include <cstdio>
@@ -73,21 +75,33 @@ std::uint64_t ScaleCounter(std::uint64_t value, std::uint64_t numerator, std::ui
     if (result > UINT64_MAX) { UnsupportedApi("native_counter_scale_overflow", 0, __builtin_return_address(0)); }
     return static_cast<std::uint64_t>(result);
 }
+const char* HostTscDomain() {
+#ifdef _WIN32
+    int registers[4]{};
+    __cpuid(registers, static_cast<int>(0x80000000u));
+    if (static_cast<unsigned>(registers[0]) >= 0x80000007u) {
+        __cpuid(registers, static_cast<int>(0x80000007u));
+        if (registers[3] & (1u << 8)) return "host_invariant_tsc";
+    }
+#else
+    unsigned eax{}, ebx{}, ecx{}, edx{};
+    if (__get_cpuid(0x80000007u, &eax, &ebx, &ecx, &edx) && (edx & (1u << 8)))
+        return "host_invariant_tsc";
+    // A hypervisor can mask the invariant flag while Linux still offers the raw TSC.
+    // The guest also executes RDTSC directly, so a different counter cannot substitute.
+    if (__get_cpuid(1, &eax, &ebx, &ecx, &edx) && (ecx & (1u << 31))) {
+        std::ifstream clocks("/sys/devices/system/clocksource/clocksource0/available_clocksource");
+        for (std::string clock; clocks >> clock;)
+            if (clock == "tsc") return "linux_clocksource_tsc";
+    }
+#endif
+    return nullptr;
+}
 struct TscClock {
     std::uint64_t frequency{}, spread_ppm{};
     TscClock() {
-#ifdef _WIN32
-        int registers[4]{};
-        __cpuid(registers, static_cast<int>(0x80000000u));
-        if (static_cast<unsigned>(registers[0]) >= 0x80000007u)
-            __cpuid(registers, static_cast<int>(0x80000007u));
-        else registers[3] = 0;
-        const bool invariant = (registers[3] & (1u << 8)) != 0;
-#else
-        unsigned eax{}, ebx{}, ecx{}, edx{};
-        const bool invariant = __get_cpuid(0x80000007u, &eax, &ebx, &ecx, &edx) && (edx & (1u << 8));
-#endif
-        if (!invariant) UnsupportedApi("native_invariant_tsc_unavailable", 0, nullptr);
+        const char* domain = HostTscDomain();
+        if (!domain) UnsupportedApi("native_invariant_tsc_unavailable", 0, nullptr);
         const auto qpc_frequency = ProcessClock().frequency;
         std::array<std::uint64_t, 3> samples{};
         unsigned accepted = 0;
@@ -105,10 +119,10 @@ struct TscClock {
         std::sort(samples.begin(), samples.end()); frequency = samples[1];
         spread_ppm = ScaleCounter(samples[2] - samples[0], 1000000, frequency);
         if (spread_ppm > 10000) { UnsupportedApi("native_tsc_calibration_unstable", spread_ppm, nullptr); }
-        std::printf("{\"event\":\"native_counter_clock\",\"domain\":\"host_invariant_tsc\","
+        std::printf("{\"event\":\"native_counter_clock\",\"domain\":\"%s\","
                     "\"frequency_hz\":%" PRIu64 ",\"qpc_frequency_hz\":%" PRIu64 ",\"sample_spread_ppm\":%" PRIu64 ","
                     "\"frequency_method\":\"qpc_calibrated_median3\",\"frequency_is_estimate\":true}\n",
-                    frequency, qpc_frequency, spread_ppm);
+                    domain, frequency, qpc_frequency, spread_ppm);
     }
 };
 const TscClock& ProcessTscClock() { static TscClock clock; return clock; }

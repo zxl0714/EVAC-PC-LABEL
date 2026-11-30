@@ -13,6 +13,7 @@
 #include "native_resident_gpu.h"
 #include "native_user.h"
 #include "native_storage.h"
+#include "native_time.h"
 #include "video/sdl_window.h"
 #include <array>
 #include <cstdio>
@@ -87,6 +88,8 @@ int main(int argc, char **argv) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--user-self-test")
             return UserSelfTest() ? 0 : 1;
+        if (argc == 2 && std::string_view(argv[1]) == "--time-self-test")
+            return TimeSelfTest() ? 0 : 1;
         const auto [game, paths] = ParseRequest(argc, argv);
         GameSession session(paths.root);
         fs::create_directories(paths.profile);

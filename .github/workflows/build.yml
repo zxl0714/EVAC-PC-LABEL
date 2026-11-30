@@ -133,6 +133,7 @@ jobs:
           tar -xzf out/linux-collection/collection/*-partial.tar.gz -C "$install_dir"
           python3 tests/player_package_layout.py "$install_dir" --platform linux --source-commit "$GITHUB_SHA"
           "$install_dir/runtime/ps4/evac-ps4" --user-self-test
+          "$install_dir/runtime/ps4/evac-ps4" --time-self-test
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: matrix.image == 'ubuntu:24.04'
         with:
@@ -172,6 +173,7 @@ jobs:
           mkdir -p "$install_dir"
           tar -xzf ./*-partial.tar.gz -C "$install_dir"
           "$install_dir/runtime/ps4/evac-ps4" --user-self-test
+          "$install_dir/runtime/ps4/evac-ps4" --time-self-test
           test -z "$(command -v mono || true)"
           helper="$install_dir/runtime/ps4-pkg"
           framework="$helper/lib/mono/4.5"
