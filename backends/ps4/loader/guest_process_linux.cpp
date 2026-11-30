@@ -5,6 +5,7 @@
 #include "native_services.h"
 #include "../guest_heap.h"
 #include "../native_async_log.h"
+#include "../native_community_rounds.h"
 #include "../native_host_timing.h"
 #include <algorithm>
 #include <atomic>
@@ -413,8 +414,10 @@ int RunGuestProcess(const PreparedGame &prepared) {
         im->contract = im->header.capabilities & 4 ? im->reader.Value<std::array<uint8_t, 32>>()
                                                    : im->header.source_sha256;
         im->reader.End();
-        if (im == images.front())
+        if (im == images.front()) {
+            InstallNativeCommunityRounds(im->memory.address, im->header.image_size, im->contract);
             DaioujouDeathLabel::InstallBinding({im->memory.address, size_t(im->header.image_size)}, im->contract);
+        }
         ProtectImageSegments(im->memory.address, im->segments);
     }
 

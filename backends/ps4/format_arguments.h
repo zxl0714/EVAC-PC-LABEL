@@ -130,6 +130,10 @@ template<typename Character> ConvertedData<Character> ConvertTyped(std::basic_st
 }
 inline Converted Convert(std::string_view format, const SysvArguments* input) { return ConvertTyped<char>(format, input); }
 
+struct ScanFormat { Converted converted; std::vector<std::size_t> sizes; };
+ScanFormat ConvertScan(std::string_view format, const SysvArguments* input);
+int Scan(const char* source, const char* format, const SysvArguments* input, const void* caller);
+
 int SecureFormat(char* destination, std::size_t size, const char* format, const SysvArguments* arguments, const void* caller);
 int Format(char* destination, std::size_t size, const char* format, const SysvArguments* input,
            const void* caller, const char* api = "vsnprintf");

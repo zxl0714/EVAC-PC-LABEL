@@ -36,6 +36,15 @@ int Snprintf(char* dest, std::size_t size, const char* fmt, ...) {
     return Format(dest, size, fmt, &args, __builtin_return_address(0), "snprintf");
 }
 
+int Sscanf(const char* source, const char* fmt, ...) {
+    std::va_list native;
+    va_start(native, fmt);
+    auto args = Arguments(native);
+    const int result = kt::format::Scan(source, fmt, &args, __builtin_return_address(0));
+    va_end(native);
+    return result;
+}
+
 // PS4 wide characters are UTF-16 code units. Preserve each unit, including
 // surrogate pairs, when adapting strings to Linux's 32-bit wchar_t.
 std::wstring WideString(const char16_t* source, std::size_t limit) {
@@ -161,6 +170,7 @@ int Printf(const char* fmt, ...) {
 std::uint64_t ResolveFormatImport(std::string_view id) {
     id = id.substr(0, id.find('#'));
     if (id == "Q2V+iqvjgC0") return reinterpret_cast<std::uint64_t>(&Vsnprintf);
+    if (id == "1Pk0qZQGeWo") return reinterpret_cast<std::uint64_t>(&Sscanf);
     if (id == "eLdDw6l0-bU") return reinterpret_cast<std::uint64_t>(&Snprintf);
     if (id == "nJz16JE1txM") return reinterpret_cast<std::uint64_t>(&Swprintf);
     if (id == "u0XOsuOmOzc") return reinterpret_cast<std::uint64_t>(&Vswprintf);

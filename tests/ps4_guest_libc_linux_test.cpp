@@ -41,6 +41,16 @@ bool CheckFormat() {
            format(out, 4, "%.1f %.1f", 1.5, 2.5) == 7 && std::strcmp(out, "1.5") == 0;
 }
 
+bool CheckRankingScan() {
+    using Sscanf = int (*)(const char*, const char*, ...);
+    const auto scan = reinterpret_cast<Sscanf>(ResolveFormatImport("1Pk0qZQGeWo#c#c"));
+    if (!scan) return false;
+    int field = -1, score = -1;
+    if (scan("U3=8787", "U%d=%d", &field, &score) != 2 || field != 3 || score != 8787)
+        return false;
+    return scan("U2=bad", "U%d=%d", &field, &score) == 1 && field == 2 && score == 8787;
+}
+
 bool CheckWideFormat() {
     using Swprintf = int(*)(char16_t*, std::size_t, const char16_t*, ...);
     const auto format = reinterpret_cast<Swprintf>(ResolveFormatImport("nJz16JE1txM"));
@@ -56,5 +66,5 @@ bool CheckWideFormat() {
 }
 
 int main() {
-    return EqueueSelfTest() && DisplayClockSelfTest() && LibcMemorySelfTest() && TimeSelfTest() && CheckFormat() && CheckWideFormat() && GuestHeapSelfTest() && CxxGuardSelfTest() && MathSelfTest() && TextSelfTest() && MutexSelfTest() && ConditionSelfTest() ? 0 : 1;
+    return EqueueSelfTest() && DisplayClockSelfTest() && LibcMemorySelfTest() && TimeSelfTest() && CheckFormat() && CheckRankingScan() && CheckWideFormat() && GuestHeapSelfTest() && CxxGuardSelfTest() && MathSelfTest() && TextSelfTest() && MutexSelfTest() && ConditionSelfTest() ? 0 : 1;
 }
