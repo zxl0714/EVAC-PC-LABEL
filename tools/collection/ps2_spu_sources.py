@@ -198,11 +198,12 @@ def prepare(dependencies, output, inventory=None, static_channel_optimization=Tr
         if '..' in Path(entry['source']).parts or '..' in Path(entry['target']).parts:
             raise ValueError('SPU inventory paths must stay within their roots')
         reject_link(source)
-        data = source.read_bytes()
+        # The inventory pins text with LF endings across Git checkout modes.
+        data = source.read_bytes().replace(b'\r\n', b'\n')
         if hashlib.sha256(data).hexdigest() != entry['sha256']:
             raise ValueError(f'Pinned SPU input differs: {source}')
         if source.suffix in ('.cpp', '.h'):
-            data = adapt(source.name, data.decode('utf-8').replace('\r\n', '\n')).encode('utf-8')
+            data = adapt(source.name, data.decode('utf-8')).encode('utf-8')
         staged.append((target, data))
     if static_channel_optimization:
         by_name={target.name:(target,data) for target,data in staged}
