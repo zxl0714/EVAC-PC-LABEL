@@ -77,7 +77,8 @@ class LibraryTest(unittest.TestCase):
     def test_tab_skips_disabled_actions_and_enters_big_picture(self):
         self.open("futari")
         # Neither Save nor Launch is available for an unchanged profile without data.
-        x11("key", "Home", *(["Tab"] * 7), "Return")
+        # Pressing Left at the first card must keep focus on the Big Picture button.
+        x11("key", "Home", *(["Tab"] * 7), "Left", "Return")
         self.expect("collection", "launcher_big_picture", "true")
         x11("key", "F11", "End", "Return")
         self.wait_for_dialog("Set up DoDonPachi", True)
@@ -100,6 +101,43 @@ class LibraryTest(unittest.TestCase):
         x11("key", "End", "shift+F10", "Down", "Down", "Return")
         self.expect("collection", "hidden_games", "dodonpachi")
         self.expect("collection", "game_order", order)
+
+    def test_dragging_eandis_switch_does_not_reorder_card(self):
+        self.open("futari")
+        switch = ("mousemove", "--window", self.window, "668", "435")
+        x11(*switch, "click", "1")
+        self.wait_for_dialog("Set up SDOJ-Recomp", True)
+        x11("key", "Escape")
+        self.wait_for_dialog("Set up SDOJ-Recomp", False)
+        x11(*switch, "sleep", ".6", "mousedown", "1", "mousemove", "--window", self.window,
+            "95", "205", "sleep", ".1", "mouseup", "1")
+        x11("key", "F11")
+        self.expect("collection", "launcher_big_picture", "true")
+        config = configparser.ConfigParser()
+        config.read(self.config)
+        self.assertFalse(config.has_option("collection", "game_order"))
+
+    def test_big_picture_menu_blocks_double_click_on_game(self):
+        self.open("donpachi", install_arcade=True)
+        x11("key", "F11")
+        self.expect("collection", "launcher_big_picture", "true")
+        geometry = x11("getwindowgeometry", "--shell", self.window).stdout
+        fields = dict(line.split("=", 1) for line in geometry.splitlines() if "=" in line)
+        width, height = int(fields["WIDTH"]), int(fields["HEIGHT"])
+        columns = 4 if width / height >= 1.48 else 3
+        # DonPachi is the second card on its page in both horizontal layouts.
+        target = ("mousemove", "--window", self.window, str(width * 3 // (columns * 2)), str(height // 3))
+        launched = self.config.parents[1] / "launched.ini"
+        x11("key", "Escape", *target, "click", "--repeat", "2", "--delay", "60", "1", "key", "Escape")
+        x11("key", "F11")
+        self.expect("collection", "launcher_big_picture", "false")
+        self.assertFalse(launched.exists())
+        x11("key", "F11", *target, "click", "1")
+        for _ in range(100):
+            if launched.exists():
+                return
+            time.sleep(.03)
+        self.fail("The same click did not launch the selected game with the menu closed")
 
     def display_choice(self, *keys):
         geometry = x11("getwindowgeometry", "--shell", self.window).stdout

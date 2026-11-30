@@ -458,9 +458,9 @@ private:
     QFutureWatcher<std::vector<Row>> inspections;
     bool inspecting{},rescanRequested{};
     int hover=-1,buttonHover=-1,desktopFocus{};
-    ExternalHit externalHover{};
+    ExternalHit externalHover{},pressedExternal{};
     std::optional<size_t> press;
-    QPointF origin;
+    std::optional<QPointF> origin;
     std::optional<CardDrag> drag;
     QString T(std::wstring_view text) const {return Label(Translate(language,text));}
     const Game& GameAtSelection() const {return LauncherCatalogue()[selected];}
@@ -600,7 +600,7 @@ private:
         return bounds.isValid()?WindowSize{bounds.width(),bounds.height()}:desktop;
     }
     void SetBig(bool next) {
-        press.reset();drag.reset();
+        CancelPress();
         desktopFocus=0;
         if(!big){desktop=DesktopSize();desktopMaximized=isMaximized();}
         big=next;menu=false;SaveSelection(options.root,selected,desktop,big);
@@ -760,16 +760,9 @@ private:
         if(big && key==MenuKey::Back){menu=true;menuItem=0;update();return;}
         if(library.visible.empty())return;
         if(key==MenuKey::Confirm){Launch();return;}
-        auto pos=Position();
-        if(big)pos=View().Move(key);
-        else {
-            const auto cols=layout.columns(),count=library.visible.size();
-            if(key==MenuKey::Left && pos)--pos;
-            if(key==MenuKey::Right && pos+1<count)++pos;
-            if(key==MenuKey::Up && pos>=cols)pos-=cols;
-            if(key==MenuKey::Down)pos=std::min(pos+cols,count-1);
-        }
-        Select(library.visible[pos]);
+        const auto current=Position();
+        const auto next=big?View().Move(key):MoveDesktopCard(layout,current,key);
+        if(next!=current)Select(library.visible[next]);
     }
     void ImportPackages(const Game& game,const QString& initial) {
         const auto files=QFileDialog::getOpenFileNames(this,T(L"选择游戏本体 PKG，可同时选择更新包"),initial,"PS4 PKG (*.pkg *.PKG)");
@@ -868,6 +861,7 @@ private:
 
     std::optional<size_t> At(const QPointF& point) const {
         if(big) {
+            if(menu)return {};
             const auto v=View();
             for(auto i=v.First();i<v.Last();++i)if(Inside(v.Card(i),point.x(),point.y()))return library.visible[i];
         } else if(point.y()>=layout.header() && point.y()<layout.footer()){
@@ -956,22 +950,13 @@ private:
     bool DesktopActionEnabled(int slot) const {
         const bool hasGame=!library.visible.empty();
         switch(slot) {
-        case 6:return hasGame && !GameAtSelection().coming_soon;
-        case 7:return hasGame;
-        case 8:{
-            if(!hasGame)return false;
-            const auto& inspection=rows[selected].inspection;
-            return CanPlay(inspection) || ArcadeNeedsSetup(inspection) ||
-                (GameAtSelection().id=="sdoj" && eandis && inspection.state!="not_built");
-        }
-        case 13:return hasGame && !ArcadeSelected();
         case 15:return updater && updater->Visible();
         case kProjectLinkFocus:return hasGame && !RecompProject(GameAtSelection(),eandis).empty();
-        default:return true;
+        default:return FooterActions(hasGame?&GameAtSelection():nullptr,rows[selected].inspection,eandis,false).AllowsFocus(slot);
         }
     }
     bool focusNextPrevChild(bool next) override {
-        if(big || press)return true;
+        if(big || origin)return true;
         int slot=desktopFocus;
         if(display.hasFocus())slot=1;
         else if(nickname.hasFocus())slot=2;
@@ -1002,8 +987,8 @@ private:
         e->accept();
     }
     void keyPressEvent(QKeyEvent* e) override {
-        if(press) {
-            if(e->key()==Qt::Key_Escape){press.reset();drag.reset();update();}
+        if(origin) {
+            if(e->key()==Qt::Key_Escape){CancelPress();update();}
             return;
         }
         if(big) {
@@ -1062,14 +1047,24 @@ private:
         } else if(!big)scroll.setValue(scroll.value()-(pixels?pixels:qRound(angle*.75)));
         e->accept();
     }
+    void CancelPress() {
+        origin.reset();press.reset();drag.reset();pressedExternal={};
+    }
     void mousePressEvent(QMouseEvent* e) override {
         if(e->button()!=Qt::LeftButton)return;
         origin=e->position();
-        press=At(origin);
+        pressedExternal=LinkAt(*origin);
+        press=pressedExternal.control==ExternalControl::None?At(*origin):std::nullopt;
         drag.reset();
     }
     void mouseDoubleClickEvent(QMouseEvent* e) override {
-        if(e->button()==Qt::LeftButton && At(e->position()))Guard([&]{Select(*At(e->position()));Launch();});
+        if(e->button()!=Qt::LeftButton)return;
+        mousePressEvent(e);
+        if(!big && press) {
+            const auto game=*press;
+            CancelPress();
+            Guard([&]{Select(game);Launch();});
+        }
     }
     void mouseMoveEvent(QMouseEvent* e) override {
         const auto p=e->position();
@@ -1077,10 +1072,10 @@ private:
         hover=next?int(*next):-1;
         buttonHover=layout.footer_button_at(p.x(),p.y());
         externalHover=LinkAt(p);
-        if(!big && press && (e->buttons()&Qt::LeftButton) && (p-origin).manhattanLength()>=QApplication::startDragDistance()){
+        if(!big && press && (e->buttons()&Qt::LeftButton) && (p-*origin).manhattanLength()>=QApplication::startDragDistance()){
             const auto i=std::ranges::find(library.visible,*press)-library.visible.begin();
             const auto r=layout.card(i);
-            const auto dx=float(p.x()-origin.x()),dy=float(p.y()-origin.y());
+            const auto dx=float(p.x()-origin->x()),dy=float(p.y()-origin->y());
             drag=CardDrag{*press,{r.left+dx,r.top+dy,r.right+dx,r.bottom+dy},{}};
             if(const auto j=layout.drop_position(p.x(),p.y());j && library.visible.at(*j)!=*press){
                 const auto dest=layout.card(*j);
@@ -1092,19 +1087,25 @@ private:
     }
     void leaveEvent(QEvent*) override {hover=-1;buttonHover=-1;externalHover={};update();}
     void mouseReleaseEvent(QMouseEvent* e) override {
-        if(e->button()!=Qt::LeftButton)return;
+        if(e->button()!=Qt::LeftButton || !origin)return;
+        const auto p=e->position();
+        const bool click=!drag && pressedExternal==LinkAt(p) &&
+            (pressedExternal.control!=ExternalControl::None || press==At(p)) &&
+            (*origin-p).manhattanLength()<QApplication::startDragDistance();
+        const auto dragged=drag;
+        CancelPress();
         Guard([&]{
-            if(drag){
-                const auto to=layout.drop_position(e->position().x(),e->position().y());
-                if(to && library.visible.at(*to)!=drag->game){
+            if(dragged){
+                const auto to=layout.drop_position(p.x(),p.y());
+                if(to && library.visible.at(*to)!=dragged->game){
                     auto reordered=library;
-                    reordered.Move(drag->game,library.visible[*to]);
+                    reordered.Move(dragged->game,library.visible[*to]);
                     Write("game_order",GameLibrary::Encode(reordered.order));
                     library=std::move(reordered);
                 }
-            }else if(press==At(e->position()) && (origin-e->position()).manhattanLength()<QApplication::startDragDistance())Click(e->position());
+            }else if(click)Click(p);
         });
-        press.reset();drag.reset();update();
+        update();
     }
     void contextMenuEvent(QContextMenuEvent* e) override {
         if(big)return;

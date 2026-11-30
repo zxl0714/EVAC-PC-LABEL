@@ -774,16 +774,7 @@ class App : public RunningGame {
   void MoveDesktopSelection(MenuKey key,bool refresh_data=true) {
     const auto position=VisiblePosition();
     if(!position)return;
-    const auto columns=layout.columns();
-    const auto last=library.visible.size()-1;
-    auto next=*position;
-    switch(key) {
-      case MenuKey::Up: if(next>=columns)next-=columns;break;
-      case MenuKey::Down: next=std::min(next+columns,last);break;
-      case MenuKey::Left: if(next>0)--next;break;
-      case MenuKey::Right: if(next<last)++next;break;
-      default: return;
-    }
+    const auto next=MoveDesktopCard(layout,*position,key);
     if(next==*position)return;
     if(!refresh_data && !busy)message.clear();
     Select(library.visible[next],refresh_data);
@@ -1008,18 +999,15 @@ class App : public RunningGame {
       if(card_press || external_pressed.control!=ExternalControl::None) {if(input.wParam==VK_ESCAPE)CancelPointerPress();return true;}
       if(input.wParam==VK_TAB) {
         const auto current=GetFocus();
+        const auto actions=FooterActions(library.visible.empty()?nullptr:&LauncherCatalogue()[selected],
+                                         rows[selected].inspection,sdoj_external,busy||child);
         int slot=current==fullscreen_control?1:(current==nickname_control?2:(current==save_control?3:focus));
         constexpr int slots=kProjectLinkFocus+1;
         for(int step=0;step<slots;++step) {
           slot=(slot+((GetKeyState(VK_SHIFT)&0x8000)?slots-1:1))%slots;
           const auto control=slot==1?fullscreen_control:(slot==2?nickname_control:(slot==3?save_control:hwnd));
           if(!IsWindowEnabled(control))continue;
-          if((slot==6 || slot==8 || slot==13) && library.visible.empty())continue;
-          if(slot==6 && (busy||child||LauncherCatalogue()[selected].coming_soon))continue;
-          if(slot==7 && (busy||child))continue;
-          if(slot==8 && (busy||child||(!CanPlay(rows[selected].inspection)&&!ArcadeNeedsSetup(rows[selected].inspection))))continue;
-          if(slot==13 && SelectedArcade())continue;
-          if(slot==9 && (busy||child))continue;
+          if(!actions.AllowsFocus(slot))continue;
           if(slot>=10 && (busy||child||!preferences_available))continue;
           if(slot==15 && !UpdateVisible())continue;
           if(slot==kProjectLinkFocus && SelectedProjectUrl().empty())continue;

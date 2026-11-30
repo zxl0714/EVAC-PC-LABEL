@@ -242,6 +242,41 @@ std::wstring GameDataDetails(const fs::path& root,const Game& game,const Row& ro
 bool ArcadeNeedsSetup(const Inspection& inspection) {
   return inspection.state=="arcade_program_missing" || inspection.state=="arcade_rom_missing";
 }
+size_t MoveDesktopCard(const Layout& layout,size_t current,MenuKey key) {
+  if(current>=layout.game_count)return current;
+  const auto columns=layout.columns(), last=layout.game_count-1;
+  switch(key) {
+  case MenuKey::Up:return current>=columns?current-columns:current;
+  case MenuKey::Down:return std::min(current+columns,last);
+  case MenuKey::Left:return current?current-1:current;
+  case MenuKey::Right:return std::min(current+1,last);
+  default:return current;
+  }
+}
+DesktopFooterActions FooterActions(const Game* game,const Inspection& inspection,bool sdoj_external,
+                                  bool occupied,LauncherFeatures features) {
+  const bool selected=game && !occupied;
+  const bool external=selected && game->id=="sdoj" && sdoj_external && inspection.state!="not_built";
+  return {
+    .data=selected && !game->coming_soon,
+    .upload_file=selected && features.uploads,
+    .controls=selected && features.controls && !FindArcadeRecomp(game->id),
+    .upload_logs=!occupied && features.uploads,
+    .big_picture=!occupied,
+    .launch=selected && (external || CanPlay(inspection) || ArcadeNeedsSetup(inspection))
+  };
+}
+bool DesktopFooterActions::AllowsFocus(int slot) const {
+  switch(slot) {
+  case 5:return upload_logs;
+  case 6:return data;
+  case 7:return upload_file;
+  case 8:return launch;
+  case 9:return big_picture;
+  case 13:return controls;
+  default:return true;
+  }
+}
 void LibraryRenderer::Card(QPainter& canvas,const std::vector<Row>& rows,
             size_t index,ViewRect rectangle,size_t selected,int hover,bool hidden,
             bool sdoj_external,ExternalHit external_hover) {
@@ -444,6 +479,8 @@ void LibraryRenderer::Draw(QPainter& canvas,const Layout& layout,const std::vect
     canvas.restore();
     const bool has_games=layout.game_count!=0;
     const auto& inspection=rows[selected].inspection;
+    const auto actions=FooterActions(has_games?&LauncherCatalogue()[selected]:nullptr,
+                                     inspection,sdoj_external,busy||running,features);
     const bool external=has_games && LauncherCatalogue()[selected].id=="sdoj" && sdoj_external && inspection.state!="not_built";
     const bool setup=has_games && ArcadeNeedsSetup(inspection);
     const auto project=has_games && !busy && !running?
@@ -463,15 +500,14 @@ void LibraryRenderer::Draw(QPainter& canvas,const Layout& layout,const std::vect
       Text(canvas,project,project_link,11,external_hover.control==ExternalControl::ProjectLink?0x254b35:0x37644c,
           Qt::AlignLeft,false,true);
     Button(canvas,layout.play(),running?T(L"游戏运行中"):setup?T(FindArcadeRecomp(inspection.game)->setup_title):T(L"启动游戏"),true,
-        busy||running||!has_games||(!external&&!setup&&!CanPlay(inspection)),button_hover==8);
+        !actions.launch,button_hover==8);
     Button(canvas,layout.data(),T(L"游戏数据…"),false,
-        busy||running||!has_games||LauncherCatalogue()[selected].coming_soon,button_hover==6);
-    Button(canvas,layout.file_upload(),T(L"上传文件"),false,!features.uploads||busy||running||!has_games,button_hover==7);
-    Button(canvas,layout.controls(),T(L"输入设置"),false,
-        !features.controls||busy||running||!has_games||FindArcadeRecomp(LauncherCatalogue()[selected].id),button_hover==13);
+        !actions.data,button_hover==6);
+    Button(canvas,layout.file_upload(),T(L"上传文件"),false,!actions.upload_file,button_hover==7);
+    Button(canvas,layout.controls(),T(L"输入设置"),false,!actions.controls,button_hover==13);
     Button(canvas,layout.config(),T(L"配置文件"),false,false,button_hover==4);
-    Button(canvas,layout.logs(),T(L"上传日志"),false,!features.uploads||busy||running,button_hover==5);
-    Button(canvas,layout.big_picture_button(),T(L"大屏模式"),false,busy||running,button_hover==9);
+    Button(canvas,layout.logs(),T(L"上传日志"),false,!actions.upload_logs,button_hover==5);
+    Button(canvas,layout.big_picture_button(),T(L"大屏模式"),false,!actions.big_picture,button_hover==9);
     if ((focus>=4 && focus<10) || focus==13 || focus==14 || (focus==15 && update_ready) ||
         (focus==kProjectLinkFocus && show_project)) {
       const auto rectangle=focus==kProjectLinkFocus?project_link:layout.focus_button(focus);

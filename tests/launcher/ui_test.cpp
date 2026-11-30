@@ -577,6 +577,10 @@ void GameLibraryChecks() {
     app.SaveLibrary(std::move(next),false);
     Require(app.library.visible.empty() && app.layout.game_count==0 && app.layout.content_height()==0,
             "Hiding all games left cards or scrolling in the empty library");
+    MSG tab{};
+    tab.hwnd=app.hwnd;tab.message=WM_KEYDOWN;tab.wParam=VK_TAB;
+    app.focus=5;SetFocus(app.hwnd);
+    Require(app.Input(tab) && app.focus==9,"Tab should skip game-specific actions in an empty library");
     App::Window(app.hwnd,WM_KEYDOWN,VK_DOWN,0);
     frame.Click(app.layout.hidden_games());
     Require(app.library.show_hidden && app.layout.game_count==LauncherCatalogue().size(),"The eye button could not restore an empty library view");
@@ -651,6 +655,11 @@ void ExternalLauncherControlsChecks() {
     click_link(icon,{ExternalControl::ProjectIcon,sdoj_project});
     app.Select(*game,false);
     Require(app.SelectedProjectUrl()==sdoj_project,"The active eandis game did not expose its own footer link");
+    app.rows[*game].inspection.state="missing_runtime";
+    app.focus=7;SetFocus(app.hwnd);
+    MSG tab{};
+    tab.hwnd=app.hwnd;tab.message=WM_KEYDOWN;tab.wParam=VK_TAB;
+    Require(app.Input(tab) && app.focus==8,"Tab skipped the enabled eandis launch button");
     click_link(app.layout.project_link(sdoj_project),{ExternalControl::ProjectLink,sdoj_project});
     keyboard_link(sdoj_project);
 

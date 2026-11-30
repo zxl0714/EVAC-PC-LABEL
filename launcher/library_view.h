@@ -22,11 +22,19 @@ std::wstring GameDataDetails(const fs::path& root,const Game& game,const Row& ro
 std::wstring NicknameDisplayDetails(const Ini& ini,std::string_view nickname,const fs::path& root,Language language);
 bool ArcadeNeedsSetup(const Inspection& inspection);
 std::wstring LauncherCaption();
+size_t MoveDesktopCard(const Layout& layout,size_t current,MenuKey key);
 
 struct LauncherFeatures {
   bool controls=true;
   bool uploads=true;
 };
+
+struct DesktopFooterActions {
+  bool data, upload_file, controls, upload_logs, big_picture, launch;
+  bool AllowsFocus(int slot) const;
+};
+DesktopFooterActions FooterActions(const Game* game,const Inspection& inspection,bool sdoj_external,
+                                  bool occupied,LauncherFeatures features={});
 
 class LibraryRenderer {
  public:
