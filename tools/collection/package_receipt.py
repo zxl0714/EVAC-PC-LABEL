@@ -67,8 +67,10 @@ def relevant(backend, name, files):
 class PackageInputs:
     def __init__(self, root):
         self.root = Path(root).resolve()
-        if self.git('status', '--porcelain', '--untracked-files=normal'):
-            raise ValueError('Commit source changes before release packaging')
+        status = self.git('status', '--porcelain', '--untracked-files=normal')
+        if status:
+            raise ValueError('Commit source changes before release packaging:\n' +
+                             status.decode('utf-8', errors='replace').rstrip())
         self.commit = self.git('rev-parse', 'HEAD').decode().strip()
         self.hashes = {}
         self.changes = {}
