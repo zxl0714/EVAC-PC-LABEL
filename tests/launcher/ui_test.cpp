@@ -688,11 +688,24 @@ void ExternalLauncherControlsChecks() {
     Require(Ini::Load(ddp_launch.configuration).Get("game", "version")->text == "japan",
             "An installation containing only the Japanese DAT must select Japan");
     const auto archives = fixture.root / "ROM sets";
+    const auto don_zip = archives / "DonPachi.ZIP";
+    Write(don_zip,"fixture ROM");
+    const auto& don = *FindArcadeRecomp("donpachi");
+    SetDataDirectory(fixture.root,don.game,don_zip);
+    const auto saved_data=Ini::Load(ConfigPath(fixture.root));
+    const auto selected_zip=PrepareArcadeRecomp(don,fixture.root,saved_data,"practice");
+    Require(selected_zip.arguments.at(2)==don_zip.native() &&
+            selected_zip.configuration==fixture.root/"user-data/donpachi/practice/donpachi.ini",
+            "DonPachi must keep the selected ROM and save profile");
+    const auto direct_zip=PrepareArcadeRecomp(don,fixture.root,arcade_ini,"player-2",don_zip.lexically_relative(fixture.root));
+    Require(direct_zip.arguments.at(2)==don_zip.native() &&
+            direct_zip.paths.profile==fixture.root/"user-data/donpachi/player-2",
+            "A root-relative ROM override must work independently of the saved data path");
     const auto world = archives / "ddonpach.zip";
     const auto japan = archives / "ddonpachj.zip";
     const auto seven_zip = archives / "ddonpachj.7z";
     Write(world, "World"); Write(japan, "Japan"); Write(seven_zip, "Unsupported");
-    Require(cave::launcher::FindDoDonPachiZip(archives) == world, "Prefer the parent ZIP when given a directory");
+    Require(cave::launcher::FindArcadeZip(ddp.game.id,archives) == world, "Prefer the parent ZIP when given a directory");
     Require(InspectArcadeRecomp(ddp, fixture.root, seven_zip).state == "arcade_rom_missing",
             "A selected 7z cannot be imported even with a cached DAT");
     const auto imported = PrepareArcadeRecomp(ddp, fixture.root, arcade_ini, "zip", japan);

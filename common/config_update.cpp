@@ -133,14 +133,17 @@ void UpdateIniFile(const fs::path& config, std::optional<std::string_view> befor
 void UpdateConfig(const fs::path& root, std::string_view before, std::span<const IniEdit> changes) {
   UpdateIniFile(EnsureConfig(root),before,changes);
 }
+bool IsArcadeRomFile(std::string_view game,const fs::path& file) {
+  const bool named=game=="donpachi" ? Lower(Utf8(file.filename()))=="donpachi.zip"
+                                    : game=="dodonpachi" && Lower(Utf8(file.extension()))==".zip";
+  return named && fs::is_regular_file(file);
+}
 void SetDataDirectory(const fs::path& root,const Game& game,const fs::path& requested) {
   const auto data=fs::canonical(requested);
   const auto extension=Lower(Utf8(data.extension()));
-  const bool arcade_archive=game.id=="dodonpachi" && fs::is_regular_file(data) &&
-      (extension==".zip" || extension==".7z");
   const bool ps2_disc=game.backend=="ps2" && fs::is_regular_file(data) &&
       (extension==".iso" || extension==".chd");
-  if (!fs::is_directory(data) && !arcade_archive && !ps2_disc) throw std::runtime_error("Select a game-data directory or a supported game image");
+  if (!fs::is_directory(data) && !ps2_disc && !IsArcadeRomFile(game.id,data)) throw std::runtime_error("Select a game-data directory or a supported game image");
   ValidateOutputs(Paths(root,game.id,data));
   const auto config=EnsureConfig(root);
   const auto before=Ini::ReadText(config);

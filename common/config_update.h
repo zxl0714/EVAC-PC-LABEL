@@ -4,6 +4,7 @@
 
 namespace cave {
 struct IniEdit { std::string section, key, value; bool erase{}; };
+bool IsArcadeRomFile(std::string_view game,const fs::path& file);
 #ifdef __linux__
 void PublishIniFile(const fs::path& path,std::optional<std::string_view> before,std::string_view text);
 #endif

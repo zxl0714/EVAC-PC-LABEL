@@ -87,6 +87,7 @@ struct Command {
     std::string controllerConfig{};
     bool externalSdoj=false;
     std::unique_ptr<launcher::ExternalGameExit> externalExit{};
+    std::unique_ptr<GameSession> externalSession{};
     std::vector<char*> Argv() {
         std::vector<char*> argv;
         for (auto& argument : arguments) argv.push_back(argument.data());
@@ -102,25 +103,24 @@ std::string ControllerEnvironment(const Ini& ini,std::string_view game) {
 }
 
 Command LaunchCommand(const fs::path& root,const Game& game,std::string_view profile,const fs::path& data={},unsigned dpi=96) {
-    if(!launcher::FindArcadeRecomp(game.id) && !PackageIncludesGame(root,game.id))
+    const auto* arcade=launcher::FindArcadeRecomp(game.id);
+    if(!arcade && !PackageIncludesGame(root,game.id))
         throw std::runtime_error("This build does not include this game");
     const auto config=Ini::Load(EnsureConfig(root));
-    if(game.id=="sdoj" && launcher::ReadSdojRecomp(config)){
-        const auto spec=launcher::PrepareSdojRecomp(root,config,data,dpi);
-        Command command{spec.executable.parent_path(),{spec.executable.string()},ControllerEnvironment(config,game.id),true};
+    const bool eandis=game.id=="sdoj" && launcher::ReadSdojRecomp(config);
+    if(arcade || eandis) {
+        Command command;
+        // Built-in runtimes acquire this lock themselves. External programs do not.
+        command.externalSession=std::make_unique<GameSession>(root);
+        const auto spec=eandis ? launcher::PrepareSdojRecomp(root,config,data,dpi)
+                               : launcher::PrepareArcadeRecomp(*arcade,root,config,profile,data);
+        if(arcade)launcher::SetArcadeFullscreen(spec,ResolveSharedSettings(config).fullscreen);
+        else command.controllerConfig=ControllerEnvironment(config,game.id);
+        command.externalSdoj=eandis;
+        command.directory=spec.executable.parent_path();
+        command.arguments.push_back(spec.executable.string());
         command.externalExit=launcher::ExternalGameExit::Create(config,game.id);
         command.arguments.insert(command.arguments.end(),spec.arguments.begin(),spec.arguments.end());
-        return command;
-    }
-    if (const auto* arcade=launcher::FindArcadeRecomp(game.id)) {
-        auto source=data.empty()?config.DataDirectory(game):data;
-        if(game.id=="donpachi" && fs::is_regular_file(Resolve(root,source)) && source.filename()==arcade->rom)
-            source=Resolve(root,source).parent_path();
-        const auto launch=launcher::PrepareArcadeRecomp(*arcade,root,config,profile,source);
-        launcher::SetArcadeFullscreen(launch,ResolveSharedSettings(config).fullscreen);
-        Command command{launch.executable.parent_path(),{launch.executable.string()}};
-        command.externalExit=launcher::ExternalGameExit::Create(config,game.id);
-        command.arguments.insert(command.arguments.end(),launch.arguments.begin(),launch.arguments.end());
         return command;
     }
     if(!game.integrated || game.coming_soon)throw std::runtime_error("Game runtime is unavailable");
@@ -142,28 +142,30 @@ void StartProcess(QProcess& child,const Command& command) {
     if(command.externalExit && !command.externalSdoj && env.contains("WAYLAND_DISPLAY") && !env.contains("SDL_VIDEODRIVER"))
         env.insert("SDL_VIDEODRIVER","x11");
     child.setProcessEnvironment(env);
+    if(command.externalSession) {
+        const auto parent=getpid();
+        child.setChildProcessModifier([parent] {
+            prctl(PR_SET_PDEATHSIG,SIGTERM);
+            if(getppid()!=parent)_exit(1);
+        });
+    } else child.setChildProcessModifier({});
     child.start(QString::fromStdString(command.arguments.front()),args);
 }
 
 int RunExternal(Command& command) {
     std::unique_ptr<launcher::MenuController> controller;
-    if(command.externalExit->UsesController()) {
+    if(command.externalExit && command.externalExit->UsesController()) {
         try { controller=std::make_unique<launcher::MenuController>(); }
         catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());}
     }
     QProcess child;
     child.setProcessChannelMode(QProcess::ForwardedChannels);
     child.setInputChannelMode(QProcess::ForwardedInputChannel);
-    const auto parent=getpid();
-    child.setChildProcessModifier([parent] {
-        prctl(PR_SET_PDEATHSIG,SIGTERM);
-        if(getppid()!=parent)_exit(1);
-    });
     StartProcess(child,command);
     if(!child.waitForStarted(-1))throw std::runtime_error(child.errorString().toStdString());
     while(child.state()==QProcess::Running) {
-        command.externalExit->Poll(child.processId(),controller.get());
-        child.waitForFinished(16);
+        if(command.externalExit)command.externalExit->Poll(child.processId(),controller.get());
+        child.waitForFinished(command.externalExit?16:-1);
     }
     return child.exitStatus()==QProcess::NormalExit?child.exitCode():128+child.exitCode();
 }
@@ -332,18 +334,17 @@ public:
             childErrors=(childErrors+child.readAllStandardError()).right(32*1024);
         });
         connect(&child,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){
-            if(error==QProcess::FailedToStart){externalSdoj=false;externalExit.reset();Return();LaunchFailed(child.errorString());}
+            if(error==QProcess::FailedToStart){activeCommand={};Return();LaunchFailed(child.errorString());}
         });
         stopTimeout.setSingleShot(true);
         connect(&stopTimeout,&QTimer::timeout,&child,&QProcess::kill);
         connect(&child,&QProcess::started,this,[this]{
             // The external Linux player can outlive its last window during shutdown.
-            if(!externalSdoj)hide();
+            if(!activeCommand.externalSdoj)hide();
         });
         connect(&child,&QProcess::finished,this,[this](int code,QProcess::ExitStatus status){
             stopTimeout.stop();
-            externalSdoj=false;
-            externalExit.reset();
+            activeCommand={};
             const auto next=afterStop;
             afterStop=AfterStop::None;
             setEnabled(true);
@@ -370,7 +371,7 @@ public:
                 controller=std::make_unique<MenuController>();
             } catch(const std::exception& ex) {qWarning("%s",ex.what());}
             connect(&poll,&QTimer::timeout,this,[this]{
-                if(externalExit && child.state()==QProcess::Running)externalExit->Poll(child.processId(),controller.get());
+                if(activeCommand.externalExit && child.state()==QProcess::Running)activeCommand.externalExit->Poll(child.processId(),controller.get());
                 if(controller && isActiveWindow() && !QApplication::activeModalWidget() && !QApplication::activePopupWidget())
                     Guard([this]{Navigate(controller->Poll());});
             });
@@ -427,10 +428,9 @@ private:
     QTimer poll;
     enum class AfterStop { None, Launch, Close };
     AfterStop afterStop=AfterStop::None;
-    bool externalSdoj=false;
+    Command activeCommand;
     QTimer stopTimeout;
     QProcess child;
-    std::unique_ptr<ExternalGameExit> externalExit;
     QByteArray childErrors;
     std::string launchGame;
     fs::file_time_type launchTime;
@@ -607,7 +607,7 @@ private:
     void Launch(){
         if(library.visible.empty())return;
         if(child.state()!=QProcess::NotRunning) {
-            if(externalSdoj)StopExternalFor(AfterStop::Launch);
+            if(activeCommand.externalSdoj)StopExternalFor(AfterStop::Launch);
             return;
         }
         const auto& game=GameAtSelection();
@@ -633,12 +633,9 @@ private:
             return;
         }
         SaveSelection(options.root,selected,desktop,big);
-        Command command;
-        try { command=LaunchCommand(options.root,game,options.profile,{},qRound(96*devicePixelRatioF())); }
+        try { activeCommand=LaunchCommand(options.root,game,options.profile,{},qRound(96*devicePixelRatioF())); }
         catch (const std::exception& e) { LaunchFailed(QString::fromUtf8(e.what())); return; }
-        externalSdoj=command.externalSdoj;
-        StartProcess(child,command);
-        externalExit=std::move(command.externalExit);
+        StartProcess(child,activeCommand);
     }
     void Navigate(MenuKey key) {
         if(key==MenuKey::None)return;
@@ -738,10 +735,8 @@ private:
                          game.id=="guwange"?QString{}:"Xbox 360 ISO (*.iso *.ISO)");
         if(path.isEmpty())return;
         auto data=fs::path(path.toStdString());
-        if(game.id=="donpachi" && choice==file){
-            if(data.filename()!="donpachi.zip")throw std::runtime_error(T(L"请放置 donpachi.zip（美版）").toStdString());
-            data=data.parent_path();
-        }
+        if(const auto* arcade=FindArcadeRecomp(game.id);arcade && choice==file && !IsArcadeRomFile(game.id,data))
+            throw std::runtime_error(T(arcade->rom_hint).toStdString());
         if(choice==copy || choice==container) {
             const auto target=DataChild(options.root,game.data_dir);
             const auto prompt=T(L"将完整复制并校验游戏数据。\n\n来源：")+path+T(L"\n目标：")+QString::fromStdString(target.string())+
@@ -848,7 +843,7 @@ private:
     }
     void resizeEvent(QResizeEvent*) override {Reflow();}
     void closeEvent(QCloseEvent* e) override {
-        if(externalSdoj && child.state()!=QProcess::NotRunning) {
+        if(activeCommand.externalSdoj && child.state()!=QProcess::NotRunning) {
             e->ignore();
             StopExternalFor(AfterStop::Close);
             return;
@@ -985,7 +980,7 @@ int main(int argc,char** argv) {
         if(!options.game.empty()) {
             try {
                 auto command=LaunchCommand(options.root,FindLauncherGame(options.game),options.profile,options.data);
-                if(command.externalExit){QCoreApplication app(argc,argv);return RunExternal(command);}
+                if(command.externalSession){QCoreApplication app(argc,argv);return RunExternal(command);}
                 auto arguments=command.Argv();
                 std::filesystem::current_path(command.directory);
                 if(!command.controllerConfig.empty() && setenv("SDL_GAMECONTROLLERCONFIG",command.controllerConfig.c_str(),1)!=0)

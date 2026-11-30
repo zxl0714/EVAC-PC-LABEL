@@ -63,15 +63,10 @@ inline Inspection InspectArcadeRecomp(const ArcadeRecomp& arcade,const fs::path&
   result.game=arcade.game.id;
   result.data_dir=Resolve(root,data);
   const auto program=ArcadeExecutable(arcade,root);
-  bool ready;
-  if (arcade.game.id=="dodonpachi") {
-    ready=!FindDoDonPachiZip(result.data_dir).empty() ||
-          (!fs::is_regular_file(result.data_dir) &&
-           (fs::is_regular_file(program.parent_path()/"ddonpach.dat") ||
-            fs::is_regular_file(program.parent_path()/"ddonpach_jpn.dat")));
-  } else {
-    ready=fs::is_regular_file(DataChild(result.data_dir,arcade.rom));
-  }
+  const bool ready=!FindArcadeZip(arcade.game.id,result.data_dir).empty() ||
+      (arcade.game.id=="dodonpachi" && !fs::is_regular_file(result.data_dir) &&
+       (fs::is_regular_file(program.parent_path()/"ddonpach.dat") ||
+        fs::is_regular_file(program.parent_path()/"ddonpach_jpn.dat")));
   result.data_state=ready?DataState::Unverified:DataState::Missing;
   if(!fs::is_regular_file(program))result.state="arcade_program_missing";
   else if(result.data_state==DataState::Missing)result.state="arcade_rom_missing";
@@ -99,7 +94,8 @@ inline LaunchSpec PrepareArcadeRecomp(const ArcadeRecomp& arcade,const fs::path&
   if (arcade.game.id=="dodonpachi") {
     ConfigureDoDonPachi(launch);
   } else {
-    const auto rom=DataChild(launch.paths.data,arcade.rom);
+    const auto rom=FindArcadeZip(arcade.game.id,launch.paths.data);
+    if(rom.empty())throw std::runtime_error("Missing "+std::string(arcade.rom));
     launch.arguments={fs::path("--usa").native(),fs::path("--rom").native(),rom.native()};
   }
   launch.arguments.insert(launch.arguments.end(),{fs::path("--settings").native(),launch.configuration.native(),

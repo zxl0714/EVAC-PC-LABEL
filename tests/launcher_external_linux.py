@@ -1,5 +1,6 @@
 """Exercise the Linux launcher against the directory layouts shipped by external projects."""
 from pathlib import Path
+import select
 import subprocess
 import sys
 import tempfile
@@ -22,9 +23,9 @@ class ExternalLaunchTest(unittest.TestCase):
         self.root = Path(temp.name) / "Install"
         self.root.mkdir()
 
-    def launch(self, game, success=True):
-        result = subprocess.run([LAUNCHER, "--root", self.root, "--game", game],
-                                capture_output=True, text=True, timeout=15)
+    def launch(self, game, *args, success=True):
+        result = subprocess.run([LAUNCHER, "--root", self.root, "--game", game, *args],
+                                cwd=self.root.parent, capture_output=True, text=True, timeout=15)
         if success:
             self.assertEqual(result.returncode, 0, result.stderr)
             return result.stdout.splitlines()
@@ -55,6 +56,49 @@ class ExternalLaunchTest(unittest.TestCase):
         install_stub(other)
         wrapped.symlink_to(other)
         self.assertEqual(self.launch("donpachi")[0], str(folder / "another-version"))
+
+    def test_arcade_file_and_profiles(self):
+        install_stub(self.root / "external/DonPachi-Recomp/donpachi")
+        folder = self.root / "街机 ROM"
+        folder.mkdir()
+        rom = folder / "DonPachi.ZIP"
+        rom.touch()
+        for profile, source in (("practice", rom), ("player-2", folder)):
+            args = self.launch("donpachi", "--profile", profile, "--data-dir", source.relative_to(self.root))
+            self.assertEqual(Path(args[args.index("--rom") + 1]), rom)
+            save = self.root / "user-data/donpachi" / profile
+            self.assertEqual(Path(args[args.index("--settings") + 1]), save / "donpachi.ini")
+            self.assertEqual(Path(args[args.index("--eeprom") + 1]), save / "donpachi.eeprom")
+        self.assertFalse((self.root / "user-data/donpachi/default").exists())
+        self.assertEqual(list(folder.iterdir()), [rom])
+
+    def test_external_game_holds_collection_until_exit(self):
+        game = self.root / "external/DonPachi-Recomp/donpachi"
+        install_stub(game)
+        rom = self.root / "game-data/donpachi/donpachi.zip"
+        rom.parent.mkdir(parents=True)
+        rom.touch()
+        game.write_text('#!/bin/sh\necho ready\nread -r done\nexit 17\n')
+        other = self.root / "external/SDOJ-Recomp/DoDonPachi SaiDaiOuJou"
+        install_stub(other)
+        config = self.root / "user-data/config.ini"
+        config.parent.mkdir()
+        config.write_text("[game.sdoj]\neandis=true\n")
+        with subprocess.Popen([LAUNCHER, "--root", self.root, "--game", "donpachi"],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as first:
+            try:
+                self.assertTrue(select.select([first.stdout], [], [], 5)[0])
+                self.assertEqual(first.stdout.readline().strip(), "ready")
+                self.assertIn("already running", self.launch("sdoj", success=False))
+            finally:
+                try:
+                    first.communicate("done\n", timeout=5)
+                except subprocess.TimeoutExpired:
+                    first.kill()
+                    first.wait(timeout=5)
+                    raise
+        self.assertEqual(first.returncode, 17)
+        self.assertEqual(self.launch("sdoj")[0], str(other.parent))
 
     def test_sdoj_setup_without_tu(self):
         directory = self.root / "external/SDOJ-Recomp/sdoj-recomp-linux-amd64"

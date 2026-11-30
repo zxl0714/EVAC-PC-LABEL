@@ -8,22 +8,29 @@ bool EqualAscii(std::string_view left, std::string_view right) {
     auto lower=[](char c) { return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c; };
     return std::ranges::equal(left, right, {}, lower, lower);
 }
+fs::path FindNamedZip(const fs::path& directory, std::string_view filename) {
+    const auto exact = DataChild(directory, filename);
+    if (fs::is_regular_file(exact)) return exact;
+    fs::path found;
+    for (const auto& entry : fs::directory_iterator(directory)) {
+        if (EqualAscii(Utf8(entry.path().filename()), filename) && entry.is_regular_file() &&
+            (found.empty() || entry.path() < found)) {
+            found = entry.path();
+        }
+    }
+    return found.empty() ? fs::path{} : DataChild(directory, Utf8(found.filename()));
 }
-fs::path FindDoDonPachiZip(const fs::path& data) {
-    if (!fs::is_directory(data)) {
-        if (EqualAscii(Utf8(data.extension()), ".zip") && fs::is_regular_file(data))
-            return data;
-        return {};
-    }
-    for (const auto name : {"ddonpach.zip", "ddonpachj.zip"}) {
-        const auto zip = DataChild(data, name);
-        if (fs::is_regular_file(zip)) return zip;
-    }
-    return {};
+}
+fs::path FindArcadeZip(std::string_view game, const fs::path& data) {
+    if (!fs::is_directory(data)) return IsArcadeRomFile(game, data) ? data : fs::path{};
+    if (game == "donpachi") return FindNamedZip(data, "donpachi.zip");
+    if (game != "dodonpachi") return {};
+    const auto world = FindNamedZip(data, "ddonpach.zip");
+    return world.empty() ? FindNamedZip(data, "ddonpachj.zip") : world;
 }
 
 void ConfigureDoDonPachi(LaunchSpec& launch) {
-    const auto zip = FindDoDonPachiZip(launch.paths.data);
+    const auto zip = FindArcadeZip(launch.game,launch.paths.data);
     const auto program = launch.executable.parent_path();
     std::optional<std::string> before;
     if (fs::exists(launch.configuration)) before = Ini::ReadText(launch.configuration);

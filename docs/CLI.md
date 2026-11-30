@@ -10,7 +10,13 @@
 & '.\EVAC PC LABEL.exe' --game futari
 ```
 
-换个游戏 ID 就能启动其他游戏，数据和存档与启动器共用。通过 `--game` 启动时也可以使用「输入设置」里绑定的「退出游戏」快捷键。退出后，批处理会继续执行。
+Linux 下在合集目录运行以下命令。
+
+```sh
+'./EVAC PC LABEL' --game futari
+```
+
+换个游戏 ID 就能启动其他游戏，数据和存档与启动器共用。通过 `--game` 启动时也可以使用「输入设置」里绑定的「退出游戏」快捷键。退出后，调用脚本会继续执行。
 
 命令提示符（CMD）的写法如下。
 
@@ -33,6 +39,8 @@
 ```powershell
 & '.\EVAC PC LABEL.exe' --big-picture
 ```
+
+Linux 下使用 `'./EVAC PC LABEL' --big-picture`。
 
 ## 游戏 ID
 
@@ -58,14 +66,18 @@
 
 | 参数 | 何时使用 |
 | --- | --- |
-| `--data-dir <目录>` | 临时改用其他数据目录。平时使用启动器选好的目录，或默认的 `game-data/<id>/`。相对路径从合集目录计算。 |
-| `--profile <名称>` | 使用独立存档，路径为 `user-data/<id>/<名称>/`，默认名称为 `default`。名称可用英文字母、数字、下划线和连字符，最长 64 个字符。 |
-| `--root <目录>` | 使用另一个合集安装目录。默认使用 EXE 所在目录。 |
+| `--data-dir <路径>` | 临时指定数据目录，也可直接指定 PS2 的 ISO／CHD 或街机的 ZIP。相对路径以合集目录为起点。平时使用启动器选好的路径，或默认的 `game-data/<id>/`。 |
+| `--profile <名称>` | 内置游戏和两款街机游戏可使用独立存档，路径为 `user-data/<id>/<名称>/`，默认名称为 `default`。名称可用英文字母、数字、下划线和连字符，最长 64 个字符。eandis 版《最大往生》自行管理存档。 |
+| `--root <目录>` | 使用另一个合集安装目录。默认使用启动器程序所在目录。 |
 
-按需把这些参数加到 `--game <id>` 后面，带空格的路径加引号。PS2 的数据目录是放有 ISO 的文件夹。[各平台目录示例](GAME_DATA.md)
+带空格的路径请加引号。支持的镜像和文件名见[游戏数据放置说明](GAME_DATA.md)。
 
 ```powershell
 & '.\EVAC PC LABEL.exe' --game ketsui --data-dir 'D:\Game Data\Ketsui' --profile practice
 ```
 
-从脚本或前端调用时，EXE 会等待游戏退出并返回游戏进程的退出码。启动器报错时会弹窗并返回 `2`。
+```sh
+'./EVAC PC LABEL' --game daioujou-ps2 --data-dir 'Game Data/DaiOuJou.chd' --profile practice
+```
+
+启动器会等待游戏结束，并将游戏的退出码返回给调用脚本。启动器自身报错时返回 `2`，Windows 弹窗提示，Linux 将原因写到标准错误输出。

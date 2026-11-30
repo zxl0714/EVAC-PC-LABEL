@@ -1205,13 +1205,10 @@ class App : public RunningGame {
     PWSTR value{};Check(item->GetDisplayName(SIGDN_FILESYSPATH,&value),"Read selected directory path");
     fs::path path(value);CoTaskMemFree(value);
     if(arcade) {
-      const bool dodonpachi=arcade->game.id=="dodonpachi";
-      if(dodonpachi?cave::launcher::FindDoDonPachiZip(path).empty():
-                    _wcsicmp(path.filename().c_str(),Wide(arcade->rom).c_str())!=0) {
+      if(!IsArcadeRomFile(arcade->game.id,path)) {
         MessageBoxW(hwnd,T(arcade->rom_hint),kWindowTitle,MB_OK|MB_ICONWARNING);
         return;
       }
-      if(!dodonpachi)path=path.parent_path();
     }
     if(copy) {
       const auto& game=LauncherCatalogue()[selected];

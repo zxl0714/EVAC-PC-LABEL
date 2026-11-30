@@ -10,6 +10,12 @@ Once your game data is ready, run the following in PowerShell from the collectio
 & '.\EVAC PC LABEL.exe' --game futari
 ```
 
+On Linux, run this from the collection folder.
+
+```sh
+'./EVAC PC LABEL' --game futari
+```
+
 Change the game ID to launch another title. Games use the same data and saves as when launched from the app. The **Exit game** shortcut set in Controls also works with `--game`. Closing the game returns control to the calling script.
 
 In Command Prompt (CMD), use this form.
@@ -33,6 +39,8 @@ On a cabinet, use the following command to open Big Picture directly.
 ```powershell
 & '.\EVAC PC LABEL.exe' --big-picture
 ```
+
+On Linux, use `'./EVAC PC LABEL' --big-picture`.
 
 ## Game IDs
 
@@ -58,14 +66,18 @@ On a cabinet, use the following command to open Big Picture directly.
 
 | Option | When to use it |
 | --- | --- |
-| `--data-dir <folder>` | Use a different data folder for this launch. The usual location is the folder set in the launcher, or `game-data/<id>/` by default. Relative paths start at the collection folder. |
-| `--profile <name>` | Use a separate save profile under `user-data/<id>/<name>/`. The default name is `default`. Use up to 64 characters from A–Z (either case), digits, underscores, or hyphens. |
-| `--root <folder>` | Use a different collection installation. Defaults to the folder containing the EXE. |
+| `--data-dir <path>` | Use another data folder for this launch, or pass a PS2 ISO/CHD or an arcade ROM ZIP directly. Relative paths start at the collection folder. The default is the location selected in the launcher or `game-data/<id>/`. |
+| `--profile <name>` | Use separate saves under `user-data/<id>/<name>/` for built-in games and the two arcade games. The default is `default`. Use up to 64 letters (A–Z, either case), digits, underscores, or hyphens. The eandis version of SaiDaiOuJou manages its own saves. |
+| `--root <folder>` | Use a different collection installation. Defaults to the folder containing the launcher executable. |
 
-Add these options after `--game <id>` as needed and quote paths containing spaces. For PS2, pass the folder containing the ISO. [Data folder examples](GAME_DATA.en.md)
+Quote paths containing spaces. For supported images and filenames, see the [game data guide](GAME_DATA.en.md).
 
 ```powershell
 & '.\EVAC PC LABEL.exe' --game ketsui --data-dir 'D:\Game Data\Ketsui' --profile practice
 ```
 
-When called from a script or frontend, the EXE waits for the game to quit and returns the game process's exit code. Launcher errors appear in a dialog and return `2`.
+```sh
+'./EVAC PC LABEL' --game daioujou-ps2 --data-dir 'Game Data/DaiOuJou.chd' --profile practice
+```
+
+The launcher waits for the game and returns its exit code to the calling script. A launcher error returns `2` and appears in a dialog on Windows or on standard error on Linux.
