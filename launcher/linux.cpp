@@ -31,6 +31,7 @@
 #include <QLabel>
 #include <QProgressBar>
 #include <QPromise>
+#include <QRegularExpression>
 #include <QVBoxLayout>
 #include <atomic>
 #include <QFutureWatcher>
@@ -358,7 +359,16 @@ public:
             Return();
             if(next==AfterStop::Launch){Guard([this]{Launch();});return;}
             if(code || status==QProcess::CrashExit){
-                const auto reason=status==QProcess::CrashExit?child.errorString():tr("Game exited with code %1.").arg(code);
+                auto reason=status==QProcess::CrashExit?child.errorString():tr("Game exited with code %1.").arg(code);
+                // The ELF loader can exit before the game has opened a window or log.
+                childErrors=(childErrors+child.readAllStandardError()).right(32*1024);
+                static const QRegularExpression missingDependency(QStringLiteral(
+                    R"(: (?:error while loading shared libraries: ([^:\r\n]+): cannot open shared object file|version [`']([^'\r\n]+)' not found))"));
+                const auto missing=missingDependency.match(QString::fromLocal8Bit(childErrors));
+                if(missing.hasMatch()) {
+                    const auto name=missing.captured(missing.capturedStart(1)>=0?1:2);
+                    reason=T(L"启动游戏缺少运行库：%1").arg(name);
+                }
                 LaunchFailed(reason);
             }
         });
@@ -614,11 +624,10 @@ private:
                 reports::RecordLaunchFailure(options.root,id,details);
             }
         } catch (const std::exception& e) { std::fprintf(stderr,"Cannot record launch failure: %s\n",e.what()); }
-        if (big) { QMessageBox::warning(this,windowTitle(),reason); return; }
-        QMessageBox prompt(QMessageBox::Warning,windowTitle(),reason+"\n\n"+T(L"现在上传日志？"),
-                           QMessageBox::Yes|QMessageBox::No,this);
+        QMessageBox prompt(QMessageBox::Warning,windowTitle(),big?reason:reason+"\n\n"+T(L"现在上传日志？"),
+                           big?QMessageBox::StandardButtons(QMessageBox::Ok):QMessageBox::Yes|QMessageBox::No,this);
         prompt.setTextFormat(Qt::PlainText);
-        prompt.setDefaultButton(QMessageBox::No);
+        if (!big) prompt.setDefaultButton(QMessageBox::No);
         if (prompt.exec()==QMessageBox::Yes) Guard([&]{reports::ShowUpload(this,options.root,language,id,false);});
     }
     QAbstractButton* RunPrompt(QMessageBox& prompt,QAbstractButton* cancel) {

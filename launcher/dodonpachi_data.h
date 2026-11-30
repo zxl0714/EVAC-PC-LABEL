@@ -3,5 +3,5 @@
 
 namespace cave::launcher {
 fs::path FindArcadeZip(std::string_view game,const fs::path& data);
-void ConfigureDoDonPachi(LaunchSpec& launch);
+void ConfigureArcadeFiles(LaunchSpec& launch, const fs::path& eeprom);
 }

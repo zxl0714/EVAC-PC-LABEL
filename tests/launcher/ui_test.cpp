@@ -694,13 +694,29 @@ void ExternalLauncherControlsChecks() {
     SetDataDirectory(fixture.root,don.game,don_zip);
     const auto saved_data=Ini::Load(ConfigPath(fixture.root));
     const auto selected_zip=PrepareArcadeRecomp(don,fixture.root,saved_data,"practice");
-    Require(selected_zip.arguments.at(2)==don_zip.native() &&
+    Require(Resolve(selected_zip.executable.parent_path(),selected_zip.arguments.at(2))==don_zip &&
             selected_zip.configuration==fixture.root/"user-data/donpachi/practice/donpachi.ini",
             "DonPachi must keep the selected ROM and save profile");
     const auto direct_zip=PrepareArcadeRecomp(don,fixture.root,arcade_ini,"player-2",don_zip.lexically_relative(fixture.root));
-    Require(direct_zip.arguments.at(2)==don_zip.native() &&
+    Require(Resolve(direct_zip.executable.parent_path(),direct_zip.arguments.at(2))==don_zip &&
             direct_zip.paths.profile==fixture.root/"user-data/donpachi/player-2",
             "A root-relative ROM override must work independently of the saved data path");
+    const auto arcade_working_dir=selected_zip.executable.parent_path();
+    Require(Resolve(arcade_working_dir,selected_zip.arguments.at(4))==selected_zip.configuration &&
+            Resolve(arcade_working_dir,selected_zip.arguments.at(6))==selected_zip.paths.profile/"donpachi.eeprom",
+            "DonPachi saves must stay in the selected profile");
+    const auto unicode_zip=fixture.directory/FromUtf8("外部 游戏")/"donpachi.zip";
+    Write(unicode_zip,"outside");
+    const auto external_zip=PrepareArcadeRecomp(don,fixture.root,arcade_ini,"practice",unicode_zip);
+    for(const auto& arg:external_zip.arguments)
+      Require(std::ranges::all_of(arg,[](wchar_t c){return c<128;}),"DonPachi cannot open non-ASCII arguments");
+    const auto prepared=Resolve(arcade_working_dir,external_zip.arguments.at(2));
+    Require(Within(prepared,external_zip.paths.prepared) && Ini::ReadText(prepared)=="outside",
+            "DonPachi must receive the selected external ROM");
+    Write(unicode_zip,"updated");
+    const auto updated_zip=PrepareArcadeRecomp(don,fixture.root,arcade_ini,"practice",unicode_zip);
+    Require(Ini::ReadText(Resolve(arcade_working_dir,updated_zip.arguments.at(2)))=="updated" && Ini::ReadText(unicode_zip)=="updated",
+            "Replaced DonPachi ROM must refresh the prepared copy");
     const auto world = archives / "ddonpach.zip";
     const auto japan = archives / "ddonpachj.zip";
     const auto seven_zip = archives / "ddonpachj.7z";
@@ -709,16 +725,27 @@ void ExternalLauncherControlsChecks() {
     Require(InspectArcadeRecomp(ddp, fixture.root, seven_zip).state == "arcade_rom_missing",
             "A selected 7z cannot be imported even with a cached DAT");
     const auto imported = PrepareArcadeRecomp(ddp, fixture.root, arcade_ini, "zip", japan);
-    Require(imported.arguments.at(0) == L"--rom" && imported.arguments.at(1) == japan.native() &&
+    Require(imported.arguments.at(0) == L"--rom" && Resolve(imported.executable.parent_path(),imported.arguments.at(1)) == japan &&
             Ini::Load(imported.configuration).Get("game", "version")->text == "japan",
             "Pass the selected Japanese ZIP directly to upstream");
     const auto merged = PrepareArcadeRecomp(ddp, fixture.root, arcade_ini, "zip", world);
-    Require(merged.arguments.at(1) == world.native(), "Changing ZIP requests a fresh upstream import");
+    Require(Resolve(merged.executable.parent_path(),merged.arguments.at(1)) == world, "Changing ZIP requests a fresh upstream import");
     Write(merged.configuration, "[files]\nrom = " + Utf8(world) + "\n[game]\nversion = japan\n");
     const auto repeat = PrepareArcadeRecomp(ddp, fixture.root, arcade_ini, "zip", world);
     Require(repeat.arguments.front() == L"--settings" &&
             Ini::Load(repeat.configuration).Get("game", "version")->text == "japan",
             "Keep the game's selected region and reuse its DAT on the next launch");
+    const auto external_japan=unicode_zip.parent_path()/"ddonpachj.zip";
+    Write(external_japan,"Japanese ROM");
+    const auto prepared_japan=PrepareArcadeRecomp(ddp,fixture.root,arcade_ini,"zip",external_japan);
+    const auto argument=prepared_japan.arguments.at(1);
+    Require(prepared_japan.arguments.front()==L"--rom" && Ini::ReadText(Resolve(prepared_japan.executable.parent_path(),argument))=="Japanese ROM" &&
+            Ini::Load(prepared_japan.configuration).Get("files","rom")->text==Utf8(fs::path(argument)),
+            "DoDonPachi must read the selected external ZIP on the first and subsequent launches");
+    const auto cached_japan=PrepareArcadeRecomp(ddp,fixture.root,arcade_ini,"zip",external_japan);
+    Require(cached_japan.arguments.front()==L"--settings" &&
+            Ini::Load(cached_japan.configuration).Get("game","version")->text=="japan",
+            "Reusing a Japanese ZIP from an external directory must preserve its region");
     app.Select(*game,false);
     Require(app.display_choices.size()>2,"Returning to an integrated game lost its window presets");
   }

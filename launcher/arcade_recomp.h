@@ -91,15 +91,7 @@ inline LaunchSpec PrepareArcadeRecomp(const ArcadeRecomp& arcade,const fs::path&
   fs::create_directories(launch.paths.profile);
   launch.executable=program;
   launch.configuration=DataChild(launch.paths.profile,arcade.settings);
-  if (arcade.game.id=="dodonpachi") {
-    ConfigureDoDonPachi(launch);
-  } else {
-    const auto rom=FindArcadeZip(arcade.game.id,launch.paths.data);
-    if(rom.empty())throw std::runtime_error("Missing "+std::string(arcade.rom));
-    launch.arguments={fs::path("--usa").native(),fs::path("--rom").native(),rom.native()};
-  }
-  launch.arguments.insert(launch.arguments.end(),{fs::path("--settings").native(),launch.configuration.native(),
-                           fs::path("--eeprom").native(),DataChild(launch.paths.profile,arcade.eeprom).native()});
+  ConfigureArcadeFiles(launch,DataChild(launch.paths.profile,arcade.eeprom));
   return launch;
 }
 inline void SetArcadeFullscreen(const LaunchSpec& launch,bool fullscreen) {

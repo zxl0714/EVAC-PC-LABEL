@@ -69,6 +69,7 @@ inline constexpr std::array kTranslations{
   Translation{L"已上传，编号：",L"送信完了、番号：",L"Uploaded. Report ID: "},
   Translation{L"上传失败，可重试",L"送信失敗。再試行できます",L"Upload failed. You can retry."},
   Translation{L"还没有游玩日志",L"プレイログがありません",L"No play sessions yet"},
+  Translation{L"启动游戏缺少运行库：%1",L"起動に必要なライブラリが見つかりません：%1",L"Missing runtime dependency: %1"},
   Translation{L"现在上传日志？",L"ログを送信しますか？",L"Upload logs now?"},
   Translation{L"发现新版本 ",L"新バージョン ",L"New version "},
   Translation{L"发布页提供更新说明和下载。",L"リリースページで更新内容とダウンロードを確認できます。",L"See the release page for notes and downloads."},
