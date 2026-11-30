@@ -16,11 +16,12 @@ import tempfile
 from product import REPOSITORY_URL
 
 
-# These ABIs belong to the base OS or must match the player's graphics driver.
+# Keep the host's driver and GL dispatch. Qt also needs libOpenGL.so.0, a
+# separate vendor-neutral entry library that a working Mesa desktop may omit.
 SYSTEM = frozenset("""
 ld-linux-x86-64.so.2 libc.so.6 libdl.so.2 libm.so.6 libmvec.so.1 libpthread.so.0
 librt.so.1 libutil.so.1 libresolv.so.2 libanl.so.1 libgcc_s.so.1 libstdc++.so.6
-libGL.so.1 libGLX.so.0 libOpenGL.so.0 libGLdispatch.so.0 libEGL.so.1
+libGL.so.1 libGLX.so.0 libGLdispatch.so.0 libEGL.so.1
 libGLESv1_CM.so.1 libGLESv2.so.2 libvulkan.so.1 libdrm.so.2 libgbm.so.1 libudev.so.1
 libX11.so.6 libX11-xcb.so.1 libxcb.so.1 libwayland-client.so.0 libwayland-egl.so.1
 """.split())

@@ -165,8 +165,9 @@ jobs:
           QT_QPA_PLATFORM: xcb
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends xvfb xauth libglx0 libopengl0 libegl1 libx11-xcb1 libwayland-client0 libwayland-egl1 libgbm1 libudev1 xkb-data fontconfig-config
+          apt-get install -y --no-install-recommends xvfb xauth libglx0 libegl1 libx11-xcb1 libwayland-client0 libwayland-egl1 libgbm1 libudev1 xkb-data fontconfig-config
           test -z "$(find /usr/lib -name 'libQt6Core.so*' -print -quit)"
+          test -z "$(find /usr/lib -name 'libOpenGL.so.0' -print -quit)"
           install_dir="$RUNNER_TEMP/EVAC clean install"
           mkdir -p "$install_dir"
           tar -xzf ./*-partial.tar.gz -C "$install_dir"
