@@ -284,14 +284,29 @@ void WindowSizeChecks() {
     {
       Frame frame(fixture.root);auto& app=frame.app;
       Require(!app.saved_window_size,"Legacy banner dimensions overrode the grid default");
-      SetWindowPos(app.hwnd,nullptr,0,0,1250,850,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
-      expected=*app.normal_window_size;
+      MONITORINFO monitor{sizeof(MONITORINFO)};
+      Require(GetMonitorInfoW(MonitorFromWindow(app.hwnd,MONITOR_DEFAULTTONEAREST),&monitor),"Read resize work area");
+      const auto work=monitor.rcWork;
+      const auto dpi=GetDpiForWindow(app.hwnd);
+      const auto target=cave::launcher::RestoreWindowSize({804,568},work.right-work.left,work.bottom-work.top,dpi);
+      Require(SetWindowPos(app.hwnd,nullptr,work.left,work.top,target.width,target.height,SWP_NOZORDER|SWP_NOACTIVATE),
+              "Resize the launcher within the monitor work area");
+      frame.Settle();
+      RECT bounds{};
+      Require(GetWindowRect(app.hwnd,&bounds) && dpi,"Measure resized launcher");
+      expected={MulDiv(bounds.right-bounds.left,96,dpi),MulDiv(bounds.bottom-bounds.top,96,dpi)};
+      Require(app.normal_window_size && app.normal_window_size->width==expected.width &&
+              app.normal_window_size->height==expected.height,"Resize did not record the actual window bounds");
       App::Window(app.hwnd,WM_SIZE,SIZE_MAXIMIZED,MAKELPARAM(1800,1000));
       App::Window(app.hwnd,WM_SIZE,SIZE_MINIMIZED,0);
       Require(app.normal_window_size->width==expected.width && app.normal_window_size->height==expected.height,
               "Maximize/minimize replaced the remembered normal size");
+      SendMessageW(app.hwnd,WM_CLOSE,0,0);
+      Require(!IsWindow(app.hwnd),"Normal close did not destroy the resized launcher");
     }
     const auto saved=cave::launcher::ReadWindowSize(Ini::Load(ConfigPath(fixture.root)));
+    std::cout<<"Normal window size: measured "<<expected.width<<"x"<<expected.height
+             <<", saved "<<(saved?saved->width:0)<<"x"<<(saved?saved->height:0)<<"\n";
     Require(saved && saved->width==expected.width && saved->height==expected.height,"Normal close did not save window size");
     {
       Frame frame(fixture.root);auto& app=frame.app;

@@ -31,7 +31,7 @@ jobs:
           python -m pip install aqtinstall==3.3.0
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 --archives qtbase --outputdir "$env:RUNNER_TEMP/Qt"
-      - name: Build launcher and Xbox 360, PS2 and PS4 runtimes without game data
+      - name: Build the launcher and its tests
         shell: pwsh
         run: |
           cmake -P cmake/Bootstrap.cmake
@@ -40,15 +40,18 @@ jobs:
           $cmake = (Resolve-Path tools/apps/cmake/bin/cmake.exe).Path
           & $cmake --preset windows -DEVAC_JOBS=4 -DEVAC_STAGE_LAUNCHER=OFF "-DEVAC_PACKAGE_OUTPUT=$pwd/releases/ci"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & $cmake --build --preset windows --target launcher launcher-checks xbox360-checks ps2-checks ps4
+          & $cmake --build --preset windows --target launcher launcher-checks
       - name: Test launcher and common code
         run: ctest --test-dir out/common --output-on-failure --no-tests=error -R '^(common|launch|ps2_data|arrange_import|verification_cache|launcher_preview|launcher_input|update_check)$'
+      - name: Test launcher windows, controls and controllers
+        run: ctest --test-dir out/launcher-checks --output-on-failure --no-tests=error
+      - name: Build Xbox 360, PS2 and PS4 runtimes without game data
+        run: tools/apps/cmake/bin/cmake.exe --build --preset windows --target xbox360-checks ps2-checks ps4
       - name: Exercise runtime contracts
         shell: pwsh
         run: |
           $suites = [ordered]@{
             'out/collection' = @('ps4_cache_checks')
-            'out/launcher-checks' = 'launcher_ui', 'launcher_controller_ui', 'launcher_controls'
             'out/xbox360-native' = 'procedure_thunks', 'community_sync', 'content_source', 'content_prepare'
             'out/ps2-native-check' = 'ps2_sdk_contract', 'ps2_state_slots_contract', 'ps2_kernel_contract'
             'out/ps4-native' = 'ps4_compatibility', 'ps4_image_memory', 'ps4_cpu_compatibility', 'ps4_guest_scan', 'ps4_guest_format'
