@@ -36,7 +36,7 @@ For game files outside the checkout, set each path once before running the workf
 
 ## Linux x86-64 (including WSL 2)
 
-The Linux build requires CMake 3.25+, Python 3.12+ and Clang 18+ with a C++23 standard library. On Ubuntu 24.04, install the following packages.
+The Linux build requires CMake 3.25+, Python 3.12+ and Clang with C++23 `std::expected` support. On Ubuntu 24.04, use Clang 20 with the distribution's standard C++ library.
 
 ```sh
 sudo apt update

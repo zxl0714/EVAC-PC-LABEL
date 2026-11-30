@@ -97,7 +97,7 @@ jobs:
         include:
           - distribution: Ubuntu 24.04
             image: ubuntu:24.04
-            clang: 18
+            clang: 20
           - distribution: Debian 13
             image: debian:13
             clang: 19
@@ -134,6 +134,7 @@ jobs:
           python3 tests/player_package_layout.py "$install_dir" --platform linux --source-commit "$GITHUB_SHA"
           "$install_dir/runtime/ps4/evac-ps4" --user-self-test
           "$install_dir/runtime/ps4/evac-ps4" --time-self-test
+          cp tests/launcher_library_linux.py out/linux-collection/collection/Testing/
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: matrix.image == 'ubuntu:24.04'
         with:
@@ -141,6 +142,7 @@ jobs:
           path: |
             out/linux-collection/collection/*-partial.tar.gz
             out/linux-collection/collection/Testing/ps4-import-base.pkg
+            out/linux-collection/collection/Testing/launcher_library_linux.py
           if-no-files-found: error
           retention-days: 1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -166,7 +168,7 @@ jobs:
           QT_QPA_PLATFORM: xcb
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends xvfb xauth libglx0 libegl1 libx11-xcb1 libwayland-client0 libwayland-egl1 libgbm1 libudev1 xkb-data fontconfig-config
+          apt-get install -y --no-install-recommends xvfb xauth xdotool python3 libglx0 libegl1 libx11-xcb1 libwayland-client0 libwayland-egl1 libgbm1 libudev1 xkb-data fontconfig-config
           test -z "$(find /usr/lib -name 'libQt6Core.so*' -print -quit)"
           test -z "$(find /usr/lib -name 'libOpenGL.so.0' -print -quit)"
           install_dir="$RUNNER_TEMP/EVAC clean install"
@@ -183,8 +185,10 @@ jobs:
           test "$(sort "$install_dir/runtime/included-games.txt" | xargs)" = "daioujou esprade feveron garegga ketsui"
           if "$install_dir/EVAC PC LABEL" --game ibara > /tmp/launch.log 2>&1; then exit 1; fi
           grep -F 'This build does not include this game' /tmp/launch.log
+          window_tests="$PWD/Testing/launcher_library_linux.py"
           cd /tmp
           XDG_RUNTIME_DIR=$(mktemp -d)
           export XDG_RUNTIME_DIR
           xvfb-run -a "$install_dir/EVAC PC LABEL" --language ja --big-picture --render-preview "$RUNNER_TEMP/portable.png"
           test -s "$RUNNER_TEMP/portable.png"
+          SDL_AUDIO_DRIVER=dummy SDL_AUDIODRIVER=dummy xvfb-run -a python3 "$window_tests" "$install_dir/EVAC PC LABEL"
