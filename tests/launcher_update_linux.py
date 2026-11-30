@@ -14,7 +14,7 @@ import tempfile
 import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/collection'))
-from linux_runtime import release_manifest
+from linux_runtime import release_manifest, source_fields
 
 
 def write(root, name, data, executable=False):
@@ -24,7 +24,7 @@ def write(root, name, data, executable=False):
     target.chmod(0o755 if executable else 0o644)
 
 
-def game_package(root, version):
+def game_package(root, version, source=None):
     root.mkdir()
     write(root, 'EVAC PC LABEL', ('#!/bin/sh\necho ' + version + '\n').encode(), True)
     (root / 'evac-pc-label').symlink_to('EVAC PC LABEL')
@@ -33,7 +33,7 @@ def game_package(root, version):
     (root / 'runtime/shared').symlink_to('bin-' + version)
     write(root, 'game-data/ibara/README.txt', version.encode())
     write(root, 'external/SDOJ-Recomp/EVAC-Setup.txt', version.encode())
-    write(root, 'release.json', json.dumps(release_manifest(root, version, 'full')).encode())
+    write(root, 'release.json', json.dumps(release_manifest(root, version, 'full', source)).encode())
 
 
 def local_release_server(work, archive, record):
@@ -80,7 +80,7 @@ def local_release_server(work, archive, record):
 def check(exe, work):
     old, new = work / 'old', work / 'new'
     game_package(old, '1.0')
-    game_package(new, '1.1')
+    game_package(new, '1.1', source_fields('a' * 40, False))
     protected = {'game-data/ibara/custom.chd': b'player disc', 'logs/ibara/user.log': b'logs',
                  'user-data/ibara/state-99': b'saved game', 'user-data/config.ini': b'[collection]\ncheck_for_updates=false\n',
                  'external/SDOJ-Recomp/player-program': b'external', 'runtime/additional-file': b'local'}

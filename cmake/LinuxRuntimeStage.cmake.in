@@ -1,4 +1,5 @@
 execute_process(COMMAND "@Python3_EXECUTABLE@" "@runtime_tool@" bundle
   "${CPACK_TEMPORARY_DIRECTORY}" --qt-plugins "@qt_plugins@" --font "@EVAC_CJK_FONT@"
   --patchelf "@EVAC_PATCHELF@" --readelf "@EVAC_READELF@" --version "@PROJECT_VERSION@" --edition "@edition@"
+  --source-revision "@package_revision@"
   COMMAND_ERROR_IS_FATAL ANY)

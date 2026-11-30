@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from product import REPOSITORY_URL
 
 
 # These ABIs belong to the base OS or must match the player's graphics driver.
@@ -262,8 +263,32 @@ def release_files(root):
             yield dict(path=name, bytes=path.stat().st_size, sha256=digest, executable=bool(path.stat().st_mode & 0o111))
 
 
-def release_manifest(root, version, edition):
-    return dict(schema=1, platform='linux-x64', version=version, edition=edition, files=list(release_files(root)))
+def source_fields(commit, dirty):
+    if commit is None and dirty is None:
+        return dict(sourceCommit=None, sourceDirty=None, sourceUrl=REPOSITORY_URL)
+    if not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', commit) or not isinstance(dirty, bool):
+        raise ValueError('Invalid Linux package source revision')
+    return dict(sourceCommit=commit, sourceDirty=dirty, sourceUrl=f'{REPOSITORY_URL}/tree/{commit}')
+
+
+def checkout_source(checkout, configured_commit):
+    if not (checkout / '.git').exists():
+        if configured_commit not in (None, 'unknown'):
+            raise ValueError('The configured Git checkout is missing')
+        return source_fields(None, None)
+    def git(*args):
+        return subprocess.check_output(['git', '--no-optional-locks', *args], cwd=checkout).strip()
+
+    commit = git('rev-parse', '--verify', 'HEAD').decode('ascii')
+    if configured_commit is not None and commit != configured_commit:
+        raise ValueError('Source revision changed since configure. Rebuild with the linux-public workflow.')
+    dirty = bool(git('status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'))
+    return source_fields(commit, dirty)
+
+
+def release_manifest(root, version, edition, source=None):
+    return dict(schema=1, platform='linux-x64', version=version, edition=edition,
+                **(source or {}), files=list(release_files(root)))
 
 
 def main():
@@ -274,10 +299,12 @@ def main():
     parser.add_argument('--font', type=Path)
     parser.add_argument('--version')
     parser.add_argument('--edition', choices=['full', 'partial'])
+    parser.add_argument('--source-revision', help='Git revision recorded by CMake at configure time')
     parser.add_argument('--readelf', default='readelf')
     parser.add_argument('--patchelf', default='patchelf')
     args = parser.parse_args()
     root = args.root.resolve(strict=True)
+    checkout = Path(__file__).resolve().parents[2]
     if args.operation == 'verify-archive':
         with tempfile.TemporaryDirectory(prefix='EVAC package check ') as temporary:
             with tarfile.open(root, 'r:gz') as archive:
@@ -285,7 +312,12 @@ def main():
             extracted = Path(temporary)
             verify(extracted, args.readelf)
             manifest = json.loads((extracted / 'release.json').read_text())
-            if manifest != release_manifest(extracted, args.version, args.edition):
+            source = None
+            if args.source_revision is not None:
+                source = checkout_source(checkout, args.source_revision)
+            elif 'sourceCommit' in manifest:
+                source = source_fields(manifest['sourceCommit'], manifest.get('sourceDirty'))
+            if manifest != release_manifest(extracted, args.version, args.edition, source):
                 raise ValueError('Linux release manifest does not match the packaged files')
         return
     if args.operation == 'bundle':
@@ -298,7 +330,8 @@ def main():
         notices(root, origins)
         if not args.version or not args.edition:
             parser.error('bundle requires --version and --edition')
-        (root / 'release.json').write_text(json.dumps(release_manifest(root, args.version, args.edition),
+        source = checkout_source(checkout, args.source_revision)
+        (root / 'release.json').write_text(json.dumps(release_manifest(root, args.version, args.edition, source),
                                                        ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     else:
         verify(root, args.readelf)

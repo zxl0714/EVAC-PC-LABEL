@@ -713,7 +713,11 @@ def stage_program_files(directory, flavor, version, package_format, selection, g
         source_location + '若没有仓库访问权限，请联系提供本包的人获取\n' +
         '对应版本的维护源码、依赖版本与构建说明。原始游戏数据不在源码 Git 中。\n' +
         '各组件保留原许可证，完整声明见 licenses/。\n')
-    if package_format in (2, 3):
+    if package_format in (2, 3) and tuple(map(int, version.split('-')[0].split('.'))) >= (0, 11):
+        source_text = (f'{NAME}\n\nSource / 对应源码\n{REPOSITORY_URL}/tree/{commit}\n\n'
+                       f'Build instructions / 构建说明\n{REPOSITORY_URL}/blob/{commit}/docs/BUILDING.md\n\n'
+                       'Component licenses / 组件许可证\nlicenses/\n')
+    elif package_format in (2, 3):
         source_text = (NAME + '\n\nSource / 对应源码：\n' + REPOSITORY_URL + '/tree/' + commit +
             '\n\nBuild instructions / 构建说明：\n' + REPOSITORY_URL + '/blob/' + commit + '/FOR_AGENT.md\n'
             '\nCheckout / 获取本版本源码：\n'

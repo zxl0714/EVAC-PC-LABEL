@@ -44,4 +44,4 @@ To keep WSL build files on the Linux filesystem, configure with `-DEVAC_LINUX_WO
 
 When sharing a Windows Git checkout with WSL, Windows may have checked out text files with CRLF endings. If dependency verification reports those files as modified, run the build with the Windows checkout’s text conversion setting. For a checkout created with Git for Windows' default conversion, prefix the build command with `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=input`. Source changes still fail verification.
 
-Source and credits are available in the [EVAC-PC-LABEL repository](https://github.com/zxl0714/EVAC-PC-LABEL). Third-party licenses are included under `licenses/`.
+Open `sourceUrl` in the package’s `release.json` for the source. Git builds record the commit and whether the checkout had local changes. Third-party licenses are included under `licenses/`.

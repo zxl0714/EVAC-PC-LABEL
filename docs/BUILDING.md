@@ -66,4 +66,4 @@ Pull requests and pushes to `main` compile the launcher and runtime code on Wind
 
 To run the Linux CI runtime tests locally, install Weston in addition to the build dependencies above and run `cmake --build out/linux-collection --target runtime-checks`. The PS4 tests open real Vulkan windows on private X11 and Wayland displays.
 
-The Linux archive includes a file manifest generated after bundling its runtime libraries. Packaging checks the manifest against the extracted archive. Full release packages use the supported Xbox 360 and PS2 build inputs. Gameplay, DLC, audio, controllers and Steam Deck acceptance use real game data and devices. [Release test baseline](RELEASE_TEST_BASELINE.md)
+Both packages record the Git commit and its source link in `release.json` when built from a checkout. Linux also records whether the checkout had local changes when packaged. Packaging verifies the bundled files against the manifest after extraction. Full release packages use the supported Xbox 360 and PS2 build inputs. Gameplay, DLC, audio, controllers and Steam Deck acceptance use real game data and devices. [Release test baseline](RELEASE_TEST_BASELINE.md)

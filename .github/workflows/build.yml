@@ -75,7 +75,7 @@ jobs:
           $archive = Get-Item 'releases/ci/*-partial.zip' -ErrorAction Stop
           $install = "$env:RUNNER_TEMP/EVAC clean install"
           Expand-Archive -LiteralPath $archive.FullName -DestinationPath $install
-          python tests/player_package_layout.py "$install" --platform windows
+          python tests/player_package_layout.py "$install" --platform windows --source-commit "$env:GITHUB_SHA"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "$install/runtime/ps4/daioujou.exe" --user-self-test
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -131,7 +131,7 @@ jobs:
           cmake --build out/linux-collection/collection --target package
           install_dir=$(mktemp -d)
           tar -xzf out/linux-collection/collection/*-partial.tar.gz -C "$install_dir"
-          python3 tests/player_package_layout.py "$install_dir" --platform linux
+          python3 tests/player_package_layout.py "$install_dir" --platform linux --source-commit "$GITHUB_SHA"
           "$install_dir/runtime/ps4/evac-ps4" --user-self-test
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: matrix.image == 'ubuntu:24.04'

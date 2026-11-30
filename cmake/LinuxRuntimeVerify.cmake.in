@@ -1,4 +1,5 @@
 foreach(archive IN LISTS CPACK_PACKAGE_FILES)
   execute_process(COMMAND "@Python3_EXECUTABLE@" "@runtime_tool@" verify-archive "${archive}"
-    --readelf "@EVAC_READELF@" --version "@PROJECT_VERSION@" --edition "@edition@" COMMAND_ERROR_IS_FATAL ANY)
+    --readelf "@EVAC_READELF@" --version "@PROJECT_VERSION@" --edition "@edition@"
+    --source-revision "@package_revision@" COMMAND_ERROR_IS_FATAL ANY)
 endforeach()

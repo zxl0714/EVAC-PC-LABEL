@@ -489,7 +489,11 @@ class ReleaseTests(unittest.TestCase):
             with zipfile.ZipFile(result['archive']) as archive:
                 archive.extractall(output)
             record = release.verify_tree(output, games)
-            player_package_layout.verify(output, platform='windows', included=selected)
+            player_package_layout.verify(output, platform='windows', included=selected, source_commit=commit)
+            self.assertIn(f'{release.REPOSITORY_URL}/blob/{commit}/docs/BUILDING.md',
+                          (output/'SOURCE.txt').read_text(encoding='utf-8'))
+            with self.assertRaisesRegex(ValueError, 'Package source differs'):
+                player_package_layout.verify(output, platform='windows', included=selected, source_commit='0' * 40)
             self.assertEqual(set(record['games']), set(selected))
             self.assertEqual((output/release.INCLUDED_GAMES).read_text().splitlines(), record['games'])
             self.assertTrue((output/'runtime/ps2/ibara.exe').is_file())

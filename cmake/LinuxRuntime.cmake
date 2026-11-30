@@ -11,6 +11,11 @@ if(game_count LESS 13)
   set(edition partial)
 endif()
 set(runtime_tool "${PROJECT_SOURCE_DIR}/tools/collection/linux_runtime.py")
+set(package_revision unknown)
+if(EXISTS "${PROJECT_SOURCE_DIR}/.git")
+  execute_process(COMMAND git rev-parse --verify HEAD WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    OUTPUT_VARIABLE package_revision OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+endif()
 configure_file("${CMAKE_CURRENT_LIST_DIR}/LinuxRuntimeStage.cmake.in"
   "${CMAKE_CURRENT_BINARY_DIR}/LinuxRuntimeStage.cmake" @ONLY)
 list(APPEND CPACK_PRE_BUILD_SCRIPTS "${CMAKE_CURRENT_BINARY_DIR}/LinuxRuntimeStage.cmake")
