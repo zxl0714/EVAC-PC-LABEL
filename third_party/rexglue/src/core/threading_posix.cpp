@@ -829,7 +829,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
     --suspend_count_;
     if (suspend_count_ == 0 && state_ == State::kSuspended) {
       state_ = State::kRunning;
-      // Async-signal-safe wakeup for WaitSuspended() from signal handler path.
+      // The startup gate and the suspend signal handler both wait on this semaphore.
       sem_post(&suspend_sem_);
     }
     state_signal_.notify_all();
@@ -847,8 +847,10 @@ class PosixCondition<Thread> : public PosixConditionBase {
       if (out_previous_suspend_count) {
         *out_previous_suspend_count = suspend_count_;
       }
+      if (suspend_count_++ != 0) {
+        return true;
+      }
       state_ = State::kSuspended;
-      ++suspend_count_;
     }
 
     if (is_current_thread) {
@@ -1311,15 +1313,14 @@ void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
   current_thread_condition_ = &thread->handle_;
   {
     std::unique_lock<std::mutex> lock(thread->handle_.state_mutex_);
+    // Publish the initial suspend count before the creator can resume the thread.
+    thread->handle_.suspend_count_ = create_suspended ? 1 : 0;
     thread->handle_.state_ = create_suspended ? State::kSuspended : State::kRunning;
     thread->handle_.state_signal_.notify_all();
   }
 
   if (create_suspended) {
-    std::unique_lock<std::mutex> lock(thread->handle_.state_mutex_);
-    thread->handle_.suspend_count_ = 1;
-    thread->handle_.state_signal_.wait(lock,
-                                       [thread] { return thread->handle_.suspend_count_ == 0; });
+    thread->handle_.WaitSuspended();
   }
 
   start_routine();

@@ -23,7 +23,7 @@ Game Data 兼容性是当前最高优先级。五款 PS4 游戏的已适配地�
 | 外部 Recomp 与跨游戏启动 | 两款街机游戏有作者链接和安装引导；《最大往生》可切换 eandis 版；PS4《大往生》可从菜单进入 Death Label。 | 两款街机上游 Linux 程序已实测，包内有对应的两份安装说明。启动器没有 eandis 切换，PS4 菜单进入 Death Label 的交接尚未接通。 |
 | 校验、联网和反馈 | 会复用未变化文件的验证结果；游戏启动失败也能查看详情、上传日志或文件。 | 有游戏日志、PS4 准备缓存和社区 HTTP 客户端。通用文件校验缓存尚未持久化，Xbox 360 启动还会逐项重新计算哈希。启动器没有 Upload logs、Upload file 或更新入口。 |
 
-提交 `9fe7c6a` 已生成 Windows 和 Linux 完整候选包。Windows 从 v0.10.8 正式版升级成功，Linux 通过 47 项合集测试和 5 项 PS2 测试。此前已在 Windows 和 WSL Ubuntu 分别逐款验证 15 款游戏的启动和退出，四款 PS2 在 WSL Debian 均已进入一面并录到声音。独立 Debian 桌面发现 Qt 启动器缺少 OpenGL 入口库，随包补齐后须复验实际归档。原生显卡、Steam Deck 游戏模式和实体输入仍待实测。[当前候选包及验收记录](TEST_MATRIX.md#当前候选包)
+提交 `b494d29` 已生成 Windows 和 Linux 完整候选包。Linux 整包在缺少系统 OpenGL 入口库的 Debian 13 桌面通过 11 项启动器测试，并用两个虚拟输入设备验证了双人导航和重连。此前已在 Windows 和 WSL Ubuntu 分别逐款验证 15 款游戏的启动和退出，四款 PS2 在 WSL Debian 均已进入一面并录到声音。独立 Debian 桌面另复现了 Xbox 360《狱门山》偶发启动黑屏，已增加线程回归测试。原生显卡、Steam Deck 游戏模式和实体输入仍待实测。[当前候选包及验收记录](TEST_MATRIX.md#当前候选包)
 
 ### 实施顺序与验收
 
