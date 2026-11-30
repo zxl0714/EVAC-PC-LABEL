@@ -72,6 +72,8 @@ Linux 下使用 `'./EVAC PC LABEL' --big-picture`。
 
 带空格的路径请加引号。支持的镜像和文件名见[游戏数据放置说明](GAME_DATA.md)。
 
+Windows 版 DonPachi Recomp 0.10.0 在中文目录下可能提示无法写入设置，或再次要求选择 ROM。遇到此情况时，将合集和 ROM 放在英文路径即可，路径可以带空格。
+
 ```powershell
 & '.\EVAC PC LABEL.exe' --game ketsui --data-dir 'D:\Game Data\Ketsui' --profile practice
 ```

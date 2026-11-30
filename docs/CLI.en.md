@@ -72,6 +72,8 @@ On Linux, use `'./EVAC PC LABEL' --big-picture`.
 
 Quote paths containing spaces. For supported images and filenames, see the [game data guide](GAME_DATA.en.md).
 
+On Windows, DonPachi Recomp 0.10.0 can fail to open its settings or ROM under a Chinese folder name. If this happens, use English folder names for both the collection and the ROM. Spaces are supported.
+
 ```powershell
 & '.\EVAC PC LABEL.exe' --game ketsui --data-dir 'D:\Game Data\Ketsui' --profile practice
 ```

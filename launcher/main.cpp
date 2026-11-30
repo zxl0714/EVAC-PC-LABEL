@@ -1079,6 +1079,11 @@ class App : public RunningGame {
     work->copying=!copy_source.empty();
     work->external=launch&&(ExternalSelected()||SelectedArcade());
     work->selected=selected;
+    if (work->external) {
+      // Acquire on the UI thread, which also releases the Windows mutex after the game exits.
+      try { external_session.emplace(options.root); }
+      catch (const std::exception& error) { work->error=error.what();Complete();return; }
+    }
     const auto task=work;const auto root=options.root;const auto id=std::string(LauncherCatalogue()[selected].id);const auto profile=options.profile;
     const auto window=hwnd;const auto data=options.data;
     worker=std::thread([task,root,id,profile,window,data,copy_source] {
@@ -1120,7 +1125,6 @@ class App : public RunningGame {
     try {
       if(!work->error.empty())throw std::runtime_error(work->error);
       if(work->launch) {
-        if(work->external)external_session.emplace(options.root);
         if(work->arcade_fullscreen)cave::launcher::SetArcadeFullscreen(*work->launch,*work->arcade_fullscreen);
         child.emplace(StartGame(*work->launch,work->external?work->launch->executable.parent_path():fs::path{}));
         StartExitMonitor(std::move(work->game_exit_shortcuts));
@@ -1834,13 +1838,13 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
       const auto ini=Ini::Load(ConfigPath(options.root));
       const auto* arcade=FindArcadeRecomp(options.game);
       const bool eandis=options.game=="sdoj" && cave::launcher::ReadSdojRecomp(ini);
+      RunningGame running(options.root);
+      if(arcade || eandis)running.external_session.emplace(options.root);
       LaunchSpec spec;
       if(arcade)spec=cave::launcher::PrepareArcadeRecomp(*arcade,options.root,ini,options.profile,options.data);
       else if(eandis)spec=cave::launcher::PrepareSdojRecomp(options.root,ini,options.data,GetDpiForSystem());
       else spec=PrepareLaunch(FindGame(options.game),options.root,ini,options.profile,options.data);
-      RunningGame running(options.root);
       running.active_game=spec.game;
-      if(arcade || eandis)running.external_session.emplace(options.root);
       if(arcade)cave::launcher::SetArcadeFullscreen(spec,ResolveSharedSettings(ini).fullscreen);
       auto shortcuts=ReadGameExitShortcuts(ini,options.root,spec.game);
       running.child.emplace(StartGame(spec,running.external_session?spec.executable.parent_path():fs::path{}));
