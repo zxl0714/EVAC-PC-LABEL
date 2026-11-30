@@ -45,8 +45,9 @@ std::string Merge(const fs::path& file,const Digests& pending) {
   return text;
 }
 }  // namespace verification
-VerificationCache::VerificationCache(const fs::path& root) {
+VerificationCache::VerificationCache(const fs::path& requested_root) {
   try {
+    const auto root=fs::weakly_canonical(fs::absolute(requested_root));
     directory_=DataChild(root,"user-data/cache");
     path_=DataChild(root,"user-data/cache/verification-v1.txt");
     if(path_!=directory_/"verification-v1.txt")throw std::runtime_error("Verification cache file redirects elsewhere");

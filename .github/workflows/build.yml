@@ -38,7 +38,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:CMAKE_PREFIX_PATH = "$env:RUNNER_TEMP/Qt/6.8.3/msvc2022_64"
           $cmake = (Resolve-Path tools/apps/cmake/bin/cmake.exe).Path
-          & $cmake --preset windows -DEVAC_STAGE_LAUNCHER=OFF "-DEVAC_PACKAGE_OUTPUT=$pwd/releases/ci"
+          & $cmake --preset windows -DEVAC_JOBS=4 -DEVAC_STAGE_LAUNCHER=OFF "-DEVAC_PACKAGE_OUTPUT=$pwd/releases/ci"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $cmake --build --preset windows --target launcher launcher-checks xbox360-checks ps2-checks ps4
       - name: Test launcher and common code
@@ -121,7 +121,7 @@ jobs:
           git submodule update --init --recursive --depth 1
       - name: Compile launcher and runtimes from the public checkout
         run: |
-          cmake --preset linux-collection -DEVAC_JOBS=2
+          cmake --preset linux-collection -DEVAC_JOBS=4
           cmake --build out/linux-collection --target runtime-checks
       - name: Run launcher, import and community tests
         run: ctest --test-dir out/linux-collection/collection --no-tests=error --output-on-failure

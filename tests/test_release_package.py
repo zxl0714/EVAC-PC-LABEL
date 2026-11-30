@@ -27,7 +27,7 @@ class ReleaseTests(unittest.TestCase):
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix='cave-authored-package-')
-        self.root = Path(self.temporary.name)
+        self.root = Path(self.temporary.name).resolve()
         self.games = {key: dict(runtimeFiles=['runtime/fake.dll']) for key in release.V03_GAMES}
 
     def tearDown(self):

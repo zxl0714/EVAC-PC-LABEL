@@ -110,10 +110,13 @@ struct Fixture {
     std::array<unsigned char,16> nonce{};
     Require(BCryptGenRandom(nullptr,nonce.data(),ULONG(nonce.size()),BCRYPT_USE_SYSTEM_PREFERRED_RNG)>=0,"Fixture nonce");
     std::wstring name=L"cave-launcher-check-";
-    for(const auto byte:nonce)name+=std::to_wstring(byte)+L"-";
+    constexpr wchar_t hex[]=L"0123456789abcdef";
+    for(const auto byte:nonce){name+=hex[byte>>4];name+=hex[byte&15];}
     directory=fs::temp_directory_path()/name;
     Require(fs::create_directory(directory),"Fixture directory collision");
-    root=directory/FromUtf8("合集 空格");fs::create_directory(root);
+    const auto install=directory/FromUtf8("合集 空格");
+    fs::create_directory(install);
+    root=fs::canonical(install);
   }
   ~Fixture() {
     if(directory.parent_path()==fs::temp_directory_path() && directory.filename().native().starts_with(L"cave-launcher-check-")) {

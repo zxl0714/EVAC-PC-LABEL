@@ -39,7 +39,7 @@ void Checks(const fs::path& root) {
     Require(cache.Digest(file)==original && cache.hits==1,"In-process cache failed");
   }
   {
-    VerificationCache cache(root);
+    VerificationCache cache(root/".");
     Require(Inspect(game,root,data,CheckLevel::Full,&cache).state=="ready","Persisted verification failed");
     Require(cache.hits==2 && cache.reads==0,"Persistent digests not reused");
     // The licence sidecar is absent from runtime-required manifests.

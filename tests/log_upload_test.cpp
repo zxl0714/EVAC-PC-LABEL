@@ -83,7 +83,7 @@ int wmain(int argc,wchar_t** argv) {
         [](uint64_t sent,uint64_t total){std::cerr<<sent<<'/'<<total<<'\n';});
       std::cout<<id<<'\n';return 0;
     }
-    const auto root=fs::temp_directory_path()/(L"evac-report-测试-"+std::to_wstring(GetCurrentProcessId()));
+    const auto root=fs::canonical(fs::temp_directory_path())/(L"evac-report-测试-"+std::to_wstring(GetCurrentProcessId()));
     fs::create_directories(root/L"user-data");
     std::ofstream(root/L"user-data/config.ini")<<"[community]\nnickname=Player\n";
     const bool fast_fail=argc==2 && std::wstring_view(argv[1])==L"--fixture-fault";
