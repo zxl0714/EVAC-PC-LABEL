@@ -9,6 +9,7 @@
 #include <rex/ui/d3d12/adapter_info.h>
 #else
 #include "input/game_exit_linux.h"
+#include <clocale>
 #endif
 #include <chrono>
 #include <rex/cvar.h>
@@ -92,6 +93,10 @@ private:
 CollectionApp::CollectionApp(rex::ui::WindowedAppContext& context,std::string_view game,
                              rex::PPCImageInfo image,BuildIdentity build)
     :ReXApp(context,game,image),game_(game),build_(build) {
+#ifndef _WIN32
+    // Xlib uses the process character locale when SDL publishes the Japanese window title.
+    std::setlocale(LC_CTYPE, "C.UTF-8");
+#endif
     if (build_.game!=game_) throw std::runtime_error("Compiled metadata belongs to another game");
 }
 CollectionApp::~CollectionApp()=default;

@@ -32,6 +32,8 @@ The launcher runs on X11 or Wayland. The package includes Qt, its display and im
 
 Use an x86-64 Linux desktop with a working graphics driver, Vulkan and PulseAudio-compatible audio. Keep XWayland available for games that open an X11 window. The Ubuntu 24.04 build requires glibc 2.38 or later and libstdc++ with `GLIBCXX_3.4.32`. WSL 2 can use WSLg. Game logs are under `logs/<game-id>/`.
 
+On a minimal Debian or Ubuntu install, a game may report that `libwayland-client.so.0` or `libwayland-egl.so.1` is missing even in an X11 session. Install those desktop libraries with `sudo apt install libwayland-client0 libwayland-egl1`, then start the game again.
+
 Select **Upload logs** to choose a recent play session or startup error. To send a file for the selected game, choose **Upload file**. You can add a note before sending and copy the report ID afterwards.
 
 ## Build in Linux or WSL
