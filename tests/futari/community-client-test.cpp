@@ -10,6 +10,8 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
+#include <memory>
 #include <iostream>
 #include <set>
 #include <stdexcept>
@@ -18,6 +20,13 @@ using namespace std::chrono_literals;
 extern "C" void __imp__XamShowGamerCardUIForXUID(PPCContext&,uint8_t*);
 namespace {
 void Check(bool ok, const char* message) { if (!ok) throw std::runtime_error(message); }
+// A timed-out check can unwind while its request is still completing.
+template<class T>
+auto ReplyTo(std::future<T>& result) {
+  auto reply=std::make_shared<std::promise<T>>();
+  result=reply->get_future();
+  return [reply](T value){reply->set_value(std::move(value));};
+}
 std::string Read(const std::filesystem::path& path) {
   std::ifstream file(path, std::ios::binary);
   return std::string(std::istreambuf_iterator<char>(file), {});
@@ -172,15 +181,15 @@ void ProviderTest(const std::string& endpoint,const std::filesystem::path& direc
   const auto profile=directory/"provider";
   FutariCommunity provider(endpoint,"NativeTest","test-build",profile);
   {
-    std::promise<CommunityRankResult> ranks;auto future=ranks.get_future();
-    provider.Estimate({{7001,2500}},[&](auto result){ranks.set_value(std::move(result));});
+    std::future<CommunityRankResult> future;
+    provider.Estimate({{7001,2500}},ReplyTo(future));
     Check(future.wait_for(5s)==std::future_status::ready,"native rank estimate timed out");
     auto result=future.get();Check(!result.error && result.ranks==std::vector<uint32_t>{1},"empty board estimated rank was not first");
   }
   {
-    std::promise<CommunityResult> empty;auto future=empty.get_future();
+    std::future<CommunityResult> future;
     provider.Read({1,1,1,{0xB13EBABEBABEBABEull},{{7001,{1,2,9,0x8011}}}},
-        [&](auto result){empty.set_value(std::move(result));});
+        ReplyTo(future));
     Check(future.wait_for(5s)==std::future_status::ready,"unranked user stats timed out");
     auto result=future.get();
     Check(!result.error && result.views.size()==1 && !result.views[0].total && result.views[0].rows.size()==1,
@@ -188,14 +197,14 @@ void ProviderTest(const std::string& endpoint,const std::filesystem::path& direc
     const auto& row=result.views[0].rows[0];
     Check(!row.rank && !row.rating && row.columns[0].type==2 && !row.columns[0].integer,
         "unranked player did not have zero/default native stats");
-    std::promise<CommunityResult> board;auto board_future=board.get_future();
-    provider.Read({1,1,1,{},{{7001,{1,9}}}},[&](auto result){board.set_value(std::move(result));});
+    std::future<CommunityResult> board_future;
+    provider.Read({1,1,1,{},{{7001,{1,9}}}},ReplyTo(board_future));
     Check(board_future.wait_for(5s)==std::future_status::ready && board_future.get().views[0].rows.empty(),
         "unranked default leaked into the server leaderboard");
   }
   {
-    std::promise<uint32_t> rejected;auto result=rejected.get_future();
-    provider.Write({{7002,{{0x20008000,2,2500,0}}}},[&](auto error){rejected.set_value(error);});
+    std::future<uint32_t> result;
+    provider.Write({{7002,{{0x20008000,2,2500,0}}}},ReplyTo(result));
     Check(result.wait_for(5s)==std::future_status::ready && result.get()!=0,
         "unknown title score schema was submitted");
     Check(!std::filesystem::exists(profile/"community/outbox"),"invalid score created a journal");
@@ -218,12 +227,13 @@ void ProviderTest(const std::string& endpoint,const std::filesystem::path& direc
       writes.push_back({view,{{0x20000001,2,int64_t(view)*100,0}}});
       read.specs.push_back({view,{1,8}});
     }
-    std::promise<uint32_t> submitted;auto write_future=submitted.get_future();
-    provider.Write(std::move(writes),[&](auto error){submitted.set_value(error);});
-    Check(write_future.wait_for(5s)==std::future_status::ready && !write_future.get(),"native view batch submission failed");
-    std::promise<CommunityResult> received;auto read_future=received.get_future();
-    provider.Read(read,[&](auto result){received.set_value(std::move(result));});
-    Check(read_future.wait_for(5s)==std::future_status::ready,"native view batch lookup timed out");
+    std::future<uint32_t> write_future;
+    provider.Write(std::move(writes),ReplyTo(write_future));
+    // One request covers up to 16 boards and the provider has a 10-second deadline.
+    Check(write_future.wait_for(12s)==std::future_status::ready && !write_future.get(),"native view batch submission failed");
+    std::future<CommunityResult> read_future;
+    provider.Read(read,ReplyTo(read_future));
+    Check(read_future.wait_for(12s)==std::future_status::ready,"native view batch lookup timed out");
     const auto result=read_future.get();
     Check(!result.error && result.views.size()==read.specs.size(),"native view batch results missing");
     for(size_t i=0;i<result.views.size();++i) {
@@ -234,12 +244,12 @@ void ProviderTest(const std::string& endpoint,const std::filesystem::path& direc
   }
   CommunityWrite write{7001,{{0x20000001,2,2500,0},{0x10000009,1,7,0},
       {0x20000002,2,9007199254740993ll,0},{0x10008011,1,1634,0}}};
-  std::promise<uint32_t> submitted;auto submitted_result=submitted.get_future();
-  provider.Write({write},[&](auto error){submitted.set_value(error);});
+  std::future<uint32_t> submitted_result;
+  provider.Write({write},ReplyTo(submitted_result));
   Check(submitted_result.wait_for(5s)==std::future_status::ready && submitted_result.get()==0,"native provider score submission failed");
   CommunityRead request{0,0xB13EBABEBABEBABEull,10,{},{{7001,{9,2}}}};
-  std::promise<CommunityResult> read;auto read_result=read.get_future();
-  provider.Read(request,[&](auto result){read.set_value(std::move(result));});
+  std::future<CommunityResult> read_result;
+  provider.Read(request,ReplyTo(read_result));
   Check(read_result.wait_for(5s)==std::future_status::ready,"native provider read timed out");
   auto result=read_result.get();
   Check(result.error==0 && result.views.size()==1 && result.views[0].rows.size()==1,"native provider results wrong");
@@ -273,8 +283,8 @@ void ProviderTest(const std::string& endpoint,const std::filesystem::path& direc
   Check(!SerializeCommunityStats(localized,request.specs,0x40001000,{bytes.data(),capacity}),
       "native serializer accepted an overflowing legacy tag");
   auto transfer=[&](FutariCommunity& service,CommunityReplay request) {
-    std::promise<CommunityReplayResult> done;auto future=done.get_future();
-    service.Replay(std::move(request),[&](auto reply){done.set_value(std::move(reply));});
+    std::future<CommunityReplayResult> future;
+    service.Replay(std::move(request),ReplyTo(future));
     Check(future.wait_for(5s)==std::future_status::ready,"native replay transfer timed out");
     return future.get();
   };
@@ -286,8 +296,8 @@ void ProviderTest(const std::string& endpoint,const std::filesystem::path& direc
   Check(std::distance(std::filesystem::directory_iterator(profile/"community/pending-replays"),
       std::filesystem::directory_iterator{})==1,"native retry duplicated unbound staging files");
   auto staged_write=write;staged_write.view=7020;staged_write.columns.back().integer=record.size();
-  std::promise<uint32_t> staged_done;auto staged_future=staged_done.get_future();
-  provider.Write({staged_write},[&](auto error){staged_done.set_value(error);});
+  std::future<uint32_t> staged_future;
+  provider.Write({staged_write},ReplyTo(staged_future));
   Check(staged_future.wait_for(5s)==std::future_status::ready && !staged_future.get(),"staged native replay did not bind to score");
   Check(std::filesystem::is_empty(profile/"community/pending-replays"),"accepted staged replay retained pending payload");
   auto damaged=record;damaged[0]^=0xff;
@@ -299,8 +309,8 @@ void ProviderTest(const std::string& endpoint,const std::filesystem::path& direc
   Check(transfer(provider,{7001,0xB13EBABEBABEBABEull,true,uint32_t(record.size()),record}).error==0,
       "native replay duplicate rejected");
   auto fetch=[&](FutariCommunity& service,uint32_t view) {
-    std::promise<CommunityResult> done;auto future=done.get_future();
-    service.Read({1,1,10,{},{{view,{1,2,3,4,5,6,7,8}}}},[&](auto reply){done.set_value(std::move(reply));});
+    std::future<CommunityResult> future;
+    service.Read({1,1,10,{},{{view,{1,2,3,4,5,6,7,8}}}},ReplyTo(future));
     Check(future.wait_for(5s)==std::future_status::ready,"replay leaderboard read timed out");
     auto reply=future.get();Check(!reply.error && reply.views.size()==1 && !reply.views[0].rows.empty(),"replay leaderboard empty");
     return reply.views[0].rows[0];
@@ -309,8 +319,8 @@ void ProviderTest(const std::string& endpoint,const std::filesystem::path& direc
   // determines playback compatibility. Metadata must still match its score.
   FutariCommunity viewer(endpoint,"Ｖｉｅｗｅｒ","newer-host-build",directory/"viewer");
   {
-    std::promise<CommunityRankResult> ranks;auto future=ranks.get_future();
-    viewer.Estimate({{7001,2500},{7001,2501}},[&](auto result){ranks.set_value(std::move(result));});
+    std::future<CommunityRankResult> future;
+    viewer.Estimate({{7001,2500},{7001,2501}},ReplyTo(future));
     Check(future.wait_for(5s)==std::future_status::ready,"multi-view native rank estimate timed out");
     auto result=future.get();Check(!result.error && result.ranks==std::vector<uint32_t>{2,1},"native rank/tie estimation incorrect");
   }
@@ -381,8 +391,8 @@ void ProviderTest(const std::string& endpoint,const std::filesystem::path& direc
     // Deliberately change token allocation before fetching the original author.
     FutariCommunity another(endpoint,"AnotherAuthor","test-build",directory/"another-author");
     auto other_write=write;other_write.view=7099;
-    std::promise<uint32_t> done;auto future=done.get_future();
-    another.Write({other_write},[&](auto error){done.set_value(error);});
+    std::future<uint32_t> future;
+    another.Write({other_write},ReplyTo(future));
     Check(future.wait_for(5s)==std::future_status::ready && !future.get(),"independent author fixture failed");
     auto other=fetch(restarted,7099);(void)other;
     auto cold_row=fetch(restarted,7001);
@@ -404,8 +414,8 @@ void ProviderTest(const std::string& endpoint,const std::filesystem::path& direc
     Check(!ParseCommunityReplayPath(invalid,path_view,path_owner),"noncanonical native replay path accepted");
   for(uint32_t view=7009;view<=7013;++view) {
     auto bad_write=write;bad_write.view=view;
-    std::promise<uint32_t> done;auto future=done.get_future();
-    provider.Write({bad_write},[&](auto error){done.set_value(error);});
+    std::future<uint32_t> future;
+    provider.Write({bad_write},ReplyTo(future));
     Check(future.wait_for(5s)==std::future_status::ready && !future.get(),"corruption fixture score failed");
     Check(!transfer(provider,{view,0xB13EBABEBABEBABEull,true,uint32_t(record.size()),record}).error,
         "corruption fixture upload failed");
@@ -415,14 +425,14 @@ void ProviderTest(const std::string& endpoint,const std::filesystem::path& direc
   }
   viewer.Stop();
   // A new unaccepted score invalidates the old run association immediately.
-  std::promise<uint32_t> invalid_run;auto invalid_future=invalid_run.get_future();
-  provider.Write({{7001,{{0x20008000,2,42,0}}}},[&](auto error){invalid_run.set_value(error);});
+  std::future<uint32_t> invalid_future;
+  provider.Write({{7001,{{0x20008000,2,42,0}}}},ReplyTo(invalid_future));
   Check(invalid_future.wait_for(5s)==std::future_status::ready && invalid_future.get()!=0,"invalid new run accepted");
   Check(!transfer(provider,{7001,0xB13EBABEBABEBABEull,true,uint32_t(record.size()),record}).error,
       "new run could not stage its recording");
   auto retry_write=write;retry_write.view=7014;
-  std::promise<uint32_t> replay_score;auto replay_score_future=replay_score.get_future();
-  provider.Write({retry_write},[&](auto error){replay_score.set_value(error);});
+  std::future<uint32_t> replay_score_future;
+  provider.Write({retry_write},ReplyTo(replay_score_future));
   Check(replay_score_future.wait_for(5s)==std::future_status::ready && !replay_score_future.get(),"replay retry fixture score failed");
   Check(transfer(provider,{7014,0xB13EBABEBABEBABEull,true,uint32_t(record.size()),record}).error!=0,
       "temporary replay failure incorrectly reported success");
@@ -449,8 +459,8 @@ void ProviderTest(const std::string& endpoint,const std::filesystem::path& direc
     Check(!transfer(staged,{7021,0xB13EBABEBABEBABEull,true,uint32_t(record.size()),record}).error,
         "durable staged retry fixture failed");
     auto run=write;run.view=7021;run.columns.back().integer=record.size();
-    std::promise<uint32_t> done;auto future=done.get_future();
-    staged.Write({run},[&](auto error){done.set_value(error);});
+    std::future<uint32_t> future;
+    staged.Write({run},ReplyTo(future));
     Check(future.wait_for(5s)==std::future_status::ready && future.get()!=0,
         "staged replay server failure incorrectly reported success");
     staged.Stop();
@@ -518,8 +528,8 @@ void ProviderTest(const std::string& endpoint,const std::filesystem::path& direc
   {
     FutariCommunity offline(endpoint,"RetryTest","test-build",retry_profile);
     auto queued_write=write;queued_write.view=7030;
-    std::promise<uint32_t> failed;auto failed_result=failed.get_future();
-    offline.Write({queued_write},[&](auto error){failed.set_value(error);});
+    std::future<uint32_t> failed_result;
+    offline.Write({queued_write},ReplyTo(failed_result));
     Check(failed_result.wait_for(5s)==std::future_status::ready && failed_result.get()!=0,"offline submit incorrectly reported success");
     offline.Stop();
   }
@@ -556,8 +566,8 @@ void ProviderTest(const std::string& endpoint,const std::filesystem::path& direc
   {
     FutariCommunity guarded(endpoint,"ChangedName","different-build",guarded_profile);
     std::this_thread::sleep_for(500ms);
-    std::promise<CommunityResult> done;auto future=done.get_future();
-    guarded.Read({1,1,10,{},{{7030,{1}}}},[&](auto reply){done.set_value(std::move(reply));});
+    std::future<CommunityResult> future;
+    guarded.Read({1,1,10,{},{{7030,{1}}}},ReplyTo(future));
     Check(future.wait_for(5s)==std::future_status::ready,"origin guard worker did not answer");
     auto reply=future.get();
     Check(!reply.error && reply.views.size()==1 && reply.views[0].rows.empty(),
