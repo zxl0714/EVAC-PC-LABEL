@@ -41,7 +41,7 @@ The Linux build requires CMake 3.25+, Python 3.12+ and Clang 18+ with a C++23 st
 ```sh
 sudo apt update
 sudo apt install build-essential git cmake ninja-build pkg-config python3 clang-20 lld-20 \
-  qt6-base-dev qt6-wayland mono-devel fonts-noto-cjk libx11-xcb-dev libxss-dev libvulkan-dev mesa-vulkan-drivers libasound2-dev libpulse-dev \
+  qt6-base-dev qt6-wayland mono-devel fonts-noto-cjk libx11-xcb-dev libxss-dev xvfb xauth xdotool libvulkan-dev mesa-vulkan-drivers libasound2-dev libpulse-dev \
   libpipewire-0.3-dev libcurl4-openssl-dev libarchive-dev libgtk-3-dev libpng-dev libexpat1-dev zlib1g-dev nasm patchelf
 ```
 

@@ -5,6 +5,7 @@
 #include "launcher/reports_linux.h"
 #include "launcher/input_settings.h"
 #include "launcher/qt_binding_key.h"
+#include "launcher/external_game_exit_linux.h"
 #include "launcher/ps4_import.h"
 #include "common/paths.h"
 #include "common/title_update.h"
@@ -50,6 +51,8 @@
 #include <QUrl>
 #include <QWheelEvent>
 #include <unistd.h>
+#include <signal.h>
+#include <sys/prctl.h>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -83,6 +86,7 @@ struct Command {
     std::vector<std::string> arguments;
     std::string controllerConfig{};
     bool externalSdoj=false;
+    std::unique_ptr<launcher::ExternalGameExit> externalExit{};
     std::vector<char*> Argv() {
         std::vector<char*> argv;
         for (auto& argument : arguments) argv.push_back(argument.data());
@@ -104,6 +108,7 @@ Command LaunchCommand(const fs::path& root,const Game& game,std::string_view pro
     if(game.id=="sdoj" && launcher::ReadSdojRecomp(config)){
         const auto spec=launcher::PrepareSdojRecomp(root,config,data,dpi);
         Command command{spec.executable.parent_path(),{spec.executable.string()},ControllerEnvironment(config,game.id),true};
+        command.externalExit=launcher::ExternalGameExit::Create(config,game.id);
         command.arguments.insert(command.arguments.end(),spec.arguments.begin(),spec.arguments.end());
         return command;
     }
@@ -114,6 +119,7 @@ Command LaunchCommand(const fs::path& root,const Game& game,std::string_view pro
         const auto launch=launcher::PrepareArcadeRecomp(*arcade,root,config,profile,source);
         launcher::SetArcadeFullscreen(launch,ResolveSharedSettings(config).fullscreen);
         Command command{launch.executable.parent_path(),{launch.executable.string()}};
+        command.externalExit=launcher::ExternalGameExit::Create(config,game.id);
         command.arguments.insert(command.arguments.end(),launch.arguments.begin(),launch.arguments.end());
         return command;
     }
@@ -123,6 +129,43 @@ Command LaunchCommand(const fs::path& root,const Game& game,std::string_view pro
     return {root,{LaunchRuntime(root,game,paths).string(),"--collection_root="+root.string(),
         "--game_id="+std::string(game.id),"--launch_contract=1",
         "--game_data_root="+paths.data.string(),"--user_data_root="+paths.profile.string()},ControllerEnvironment(config,game.id)};
+}
+
+void StartProcess(QProcess& child,const Command& command) {
+    QStringList args;
+    for(size_t i=1;i<command.arguments.size();++i)args<<QString::fromStdString(command.arguments[i]);
+    child.setWorkingDirectory(QString::fromStdString(command.directory.string()));
+    auto env=QProcessEnvironment::systemEnvironment();
+    if(!command.controllerConfig.empty())
+        env.insert("SDL_GAMECONTROLLERCONFIG",QString::fromStdString(command.controllerConfig));
+    // The two SDL2 arcade ports can use XWayland for their window on a Wayland desktop.
+    if(command.externalExit && !command.externalSdoj && env.contains("WAYLAND_DISPLAY") && !env.contains("SDL_VIDEODRIVER"))
+        env.insert("SDL_VIDEODRIVER","x11");
+    child.setProcessEnvironment(env);
+    child.start(QString::fromStdString(command.arguments.front()),args);
+}
+
+int RunExternal(Command& command) {
+    std::unique_ptr<launcher::MenuController> controller;
+    if(command.externalExit->UsesController()) {
+        try { controller=std::make_unique<launcher::MenuController>(); }
+        catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());}
+    }
+    QProcess child;
+    child.setProcessChannelMode(QProcess::ForwardedChannels);
+    child.setInputChannelMode(QProcess::ForwardedInputChannel);
+    const auto parent=getpid();
+    child.setChildProcessModifier([parent] {
+        prctl(PR_SET_PDEATHSIG,SIGTERM);
+        if(getppid()!=parent)_exit(1);
+    });
+    StartProcess(child,command);
+    if(!child.waitForStarted(-1))throw std::runtime_error(child.errorString().toStdString());
+    while(child.state()==QProcess::Running) {
+        command.externalExit->Poll(child.processId(),controller.get());
+        child.waitForFinished(16);
+    }
+    return child.exitStatus()==QProcess::NormalExit?child.exitCode():128+child.exitCode();
 }
 
 using namespace cave::launcher;
@@ -293,7 +336,7 @@ public:
             childErrors=(childErrors+child.readAllStandardError()).right(32*1024);
         });
         connect(&child,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){
-            if(error==QProcess::FailedToStart){externalSdoj=false;Return();LaunchFailed(child.errorString());}
+            if(error==QProcess::FailedToStart){externalSdoj=false;externalExit.reset();Return();LaunchFailed(child.errorString());}
         });
         stopTimeout.setSingleShot(true);
         connect(&stopTimeout,&QTimer::timeout,&child,&QProcess::kill);
@@ -304,6 +347,7 @@ public:
         connect(&child,&QProcess::finished,this,[this](int code,QProcess::ExitStatus status){
             stopTimeout.stop();
             externalSdoj=false;
+            externalExit.reset();
             const auto next=afterStop;
             afterStop=AfterStop::None;
             setEnabled(true);
@@ -323,6 +367,7 @@ public:
                 controller->SetMappings(ControllerMappings(ini));
             } catch(const std::exception& ex) {qWarning("%s",ex.what());}
             connect(&poll,&QTimer::timeout,this,[this]{
+                if(externalExit && child.state()==QProcess::Running)externalExit->Poll(child.processId(),controller.get());
                 if(controller && isActiveWindow() && !QApplication::activeModalWidget() && !QApplication::activePopupWidget())
                     Guard([this]{Navigate(controller->Poll());});
             });
@@ -380,6 +425,7 @@ private:
     bool externalSdoj=false;
     QTimer stopTimeout;
     QProcess child;
+    std::unique_ptr<ExternalGameExit> externalExit;
     QByteArray childErrors;
     std::string launchGame;
     fs::file_time_type launchTime;
@@ -542,15 +588,9 @@ private:
         Command command;
         try { command=LaunchCommand(options.root,game,options.profile,{},qRound(96*devicePixelRatioF())); }
         catch (const std::exception& e) { LaunchFailed(QString::fromUtf8(e.what())); return; }
-        QStringList args;
-        for(size_t i=1;i<command.arguments.size();++i)args<<QString::fromStdString(command.arguments[i]);
-        child.setWorkingDirectory(QString::fromStdString(command.directory.string()));
-        auto environment=QProcessEnvironment::systemEnvironment();
-        if(!command.controllerConfig.empty())
-            environment.insert("SDL_GAMECONTROLLERCONFIG",QString::fromStdString(command.controllerConfig));
-        child.setProcessEnvironment(environment);
         externalSdoj=command.externalSdoj;
-        child.start(QString::fromStdString(command.arguments.front()),args);
+        StartProcess(child,command);
+        externalExit=std::move(command.externalExit);
     }
     void Navigate(MenuKey key) {
         if(key==MenuKey::None)return;
@@ -860,6 +900,7 @@ int main(int argc,char** argv) {
         if(!options.game.empty()) {
             try {
                 auto command=LaunchCommand(options.root,FindLauncherGame(options.game),options.profile,options.data);
+                if(command.externalExit){QCoreApplication app(argc,argv);return RunExternal(command);}
                 auto arguments=command.Argv();
                 std::filesystem::current_path(command.directory);
                 if(!command.controllerConfig.empty() && setenv("SDL_GAMECONTROLLERCONFIG",command.controllerConfig.c_str(),1)!=0)

@@ -22,7 +22,9 @@ For the eandis edition of SaiDaiOuJou, extract the Linux amd64 release into `ext
 
 For PS4 games, select the extracted directory containing `eboot.bin` and `sce_sys/`, or choose **Game data… → Import PS4 PKG…**. Select the base PKG and optionally its matching update. Leave each passcode blank for the default of 32 zeros. The launcher verifies the combined data before placing it in the collection. The runtime verifies the data and prepares a cache on first launch. PS4 uses Vulkan for graphics. PS4 movies and the R-Type Final opening use the FFmpeg libraries included in `runtime/media/lib/`. Ketsui X Arrange uses the packaged Xbox audio decoder. If your build includes PS2 DaiOuJou, set up its game disc in the launcher. Death Label will then appear in PS4 DaiOuJou’s Direct Menu. Choose Quit from the in-game pause menu to return.
 
-Use **Controls** on the desktop to set keyboard, controller and arcade-stick bindings for either player. Choose **All games** or **Current game**. Big Picture uses the global navigation bindings. For built-in games, **Exit game** starts unbound. You can assign a single key or button, or a two-input combination, to leave a game launched from the desktop, Big Picture or the command line. For the two external arcade games, configure controls in the game itself.
+Use **Controls** on the desktop to set keyboard, controller and arcade-stick bindings for either player. Choose **All games** or **Current game**. Big Picture uses the global navigation bindings.
+
+**Exit game** starts unbound. Assign a key, a button or a two-input combination to leave a game started from the desktop, Big Picture or the command line. For DonPachi Recomp, DoDonPachi Recomp and the eandis version of SaiDaiOuJou, this shortcut works while the game's X11 or XWayland window has focus. The two arcade games use their own menus for gameplay bindings.
 
 For the four PS2 games, select the ISO or CHD image, or its containing folder. Use the Japanese disc for Ibara, ESPGaluda and DoDonPachi DaiOuJou, or the US disc for R-Type Final.
 

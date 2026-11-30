@@ -66,6 +66,8 @@ Xbox 360 存档录像的 v0.9.5 测试副本、菜单步骤和结束证据集中
 `GetAsyncKeyState`。Start 没有默认键盘绑定，验游戏菜单时用逻辑 XInput 脉冲，
 跳过片头和进入主菜单各按一次 Start。等系统档和录像容量检查结束再导航。
 
+批量验上游 eandis Linux 版前先查 `df -h /dev/shm`。旧的 `xenia_memory_*` 可能占满空间并导致 SIGBUS。自动测试可在独立挂载命名空间挂载临时 tmpfs，再以普通用户启动游戏，测试结束即回收。
+
 - 当前 EXE／构建、游戏数据版本、独立测试目录和 PID。
 - **该进程实际读取的配置**：优先看 `config.snapshot.ini`、启动参数和按键绑定日志。
   主目录 INI、旧测试 INI、Xenia 和移植版的映射可能完全不同。

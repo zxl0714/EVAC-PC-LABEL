@@ -108,6 +108,7 @@ if(CAVE_BUILD_LAUNCHER)
       launcher/branding/evac-icon.png launcher/branding/evac.ico games/catalogue.json
       tools/collection/generate_artwork.py tools/collection/generate_catalogue.py tools/collection/product.py VERBATIM)
   find_package(PkgConfig REQUIRED)
+  pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb)
   pkg_check_modules(XISO_GLIB REQUIRED IMPORTED_TARGET glib-2.0)
   add_library(xbox360_extract_core STATIC tools/xbox360-extract/extract.cpp)
   target_include_directories(xbox360_extract_core PRIVATE "${PROJECT_SOURCE_DIR}")
@@ -127,9 +128,9 @@ if(CAVE_BUILD_LAUNCHER)
   target_include_directories(cave_player_reports PUBLIC "${PROJECT_SOURCE_DIR}/third_party/rexglue/thirdparty/inja/third_party/include"
     PRIVATE "${PROJECT_SOURCE_DIR}/third_party/ps2/libchdr/deps/miniz-3.1.1")
   target_compile_definitions(cave_player_reports PRIVATE EVAC_PACKAGE_VERSION="${PROJECT_VERSION}")
-  add_executable(evac_linux_launcher launcher/update_dialog_linux.cpp launcher/report_dialog_linux.cpp launcher/linux.cpp launcher/input_settings.cpp launcher/ps4_import.cpp launcher/library_view.cpp launcher/dodonpachi_data.cpp "${CMAKE_BINARY_DIR}/include/artwork.h")
+  add_executable(evac_linux_launcher launcher/external_game_exit_linux.cpp launcher/update_dialog_linux.cpp launcher/report_dialog_linux.cpp launcher/linux.cpp launcher/input_settings.cpp launcher/ps4_import.cpp launcher/library_view.cpp launcher/dodonpachi_data.cpp "${CMAKE_BINARY_DIR}/include/artwork.h")
   target_include_directories(evac_linux_launcher PRIVATE "${CMAKE_BINARY_DIR}/include")
-  target_link_libraries(evac_linux_launcher PRIVATE cave_linux_update cave_player_reports SDL3::SDL3-static cave_common cave_xbox_import Qt6::Widgets Qt6::Concurrent)
+  target_link_libraries(evac_linux_launcher PRIVATE cave_linux_update cave_player_reports PkgConfig::XCB SDL3::SDL3-static cave_common cave_xbox_import Qt6::Widgets Qt6::Concurrent)
   target_compile_definitions(evac_linux_launcher PRIVATE QT_NO_KEYWORDS EVAC_PACKAGE_VERSION="${PROJECT_VERSION}")
   set_target_properties(evac_linux_launcher PROPERTIES OUTPUT_NAME "EVAC PC LABEL")
   if(EVAC_PS4_GAMES)
@@ -179,6 +180,13 @@ if(CAVE_BUILD_LAUNCHER)
       "$<TARGET_FILE:cave_xbox_import_tests>")
     add_test(NAME launcher_external COMMAND "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tests/launcher_external_linux.py" "$<TARGET_FILE:evac_linux_launcher>")
+    find_program(EVAC_XVFB_RUN xvfb-run)
+    find_program(EVAC_XDOTOOL xdotool)
+    if(EVAC_XVFB_RUN AND EVAC_XDOTOOL)
+      add_test(NAME launcher_external_exit COMMAND "${EVAC_XVFB_RUN}" -a "${Python3_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/tests/launcher_external_exit_linux.py" "$<TARGET_FILE:evac_linux_launcher>")
+      set_tests_properties(launcher_external_exit PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=xcb" TIMEOUT 45)
+    endif()
     add_test(NAME launcher_preview COMMAND "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tests/launcher_preview_test.py" "$<TARGET_FILE:evac_linux_launcher>"
       --output-dir "${CMAKE_BINARY_DIR}/Testing/launcher-previews")
