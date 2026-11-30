@@ -450,9 +450,10 @@ class ReleaseTests(unittest.TestCase):
                 record['sourceCommit'] = origin
             for game in games.values():
                 file = root/game['runtimeFiles'][1]
-                file.write_text(file.read_text().replace(commit, origin))
+                receipt = file.read_text(encoding='utf-8')
+                file.write_text(receipt.replace(commit, origin), encoding='utf-8')
             result = release.build('Public', '0.4', root/'releases/reused')
-            record = json.loads((Path(result['directory'])/'release.json').read_text())
+            record = json.loads((Path(result['directory'])/'release.json').read_text(encoding='utf-8'))
             self.assertEqual(record['sourceCommit'], newer)
             self.assertTrue(all(value == origin for value in record['buildCommits'].values()))
             release.verify_tree(Path(result['directory']), games)
