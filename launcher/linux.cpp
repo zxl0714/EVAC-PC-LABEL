@@ -314,6 +314,7 @@ public:
         setMouseTracking(true);
         resize(desktop.width,desktop.height);
         move(area.center()-rect().center());
+        save.setAutoDefault(true);
         connect(&nickname,&QLineEdit::textChanged,this,[this]{save.setEnabled(nickname.text()!=savedName);});
         connect(&save,&QPushButton::clicked,this,[this]{Guard([this]{SaveNickname();});});
         connect(&nickname,&QLineEdit::returnPressed,this,[this]{
@@ -445,7 +446,7 @@ private:
     fs::file_time_type launchTime;
     QFutureWatcher<std::vector<Row>> inspections;
     bool inspecting{},rescanRequested{};
-    int hover=-1,buttonHover=-1;
+    int hover=-1,buttonHover=-1,desktopFocus{};
     ExternalHit externalHover{};
     std::optional<size_t> press;
     QPointF origin;
@@ -539,7 +540,8 @@ private:
         setStyleSheet("QLineEdit{background:white;color:#23312d;border:1px solid #d9dfd6;padding:0 6px;}"
                       "QPushButton{border:1px solid #d9dfd6;border-radius:3px;background:white;color:#495a50;}"
                       "QPushButton:disabled{color:#879089;background:#fafafa;}"
-                      "QComboBox{background:white;color:#23312d;}");
+                      "QComboBox{background:white;color:#23312d;}"
+                      "QLineEdit:focus,QPushButton:focus,QComboBox:focus{border:1px solid #37644c;}");
         save.setText(T(L"保存"));
         PopulateDisplay();
     }
@@ -571,6 +573,7 @@ private:
     }
     void Select(size_t index){
         const bool wasArcade=ArcadeSelected();
+        desktopFocus=0;
         selected=index;
         if(wasArcade!=ArcadeSelected())PopulateDisplay();
         RevealSelection();setFocus();update();
@@ -586,6 +589,7 @@ private:
     }
     void SetBig(bool next) {
         press.reset();drag.reset();
+        desktopFocus=0;
         if(!big){desktop=DesktopSize();desktopMaximized=isMaximized();}
         big=next;menu=false;SaveSelection(options.root,selected,desktop,big);
         if(big)showFullScreen();
@@ -869,6 +873,9 @@ private:
         return {};
     }
     void Click(const QPointF& p) {
+        desktopFocus=0;
+        setFocus();
+        update();
         const auto hit=[&](ViewRect r){return Inside(r,p.x(),p.y());};
         if(big){
             const auto v=View();
@@ -921,11 +928,50 @@ private:
         else {
             const auto hint=library.visible.empty()?std::wstring_view{}:GameSettingsHint(GameAtSelection(),preferences);
             const std::wstring_view translated=hint.empty()?L"":Translate(language,hint);
-            renderer.Draw(canvas,layout,rows,selected,hover,false,{}, {},false,0,translated,&library,updater && updater->Visible(),
+            renderer.Draw(canvas,layout,rows,selected,hover,false,{}, {},false,hasFocus()?desktopFocus:0,translated,&library,updater && updater->Visible(),
                           drag?&*drag:nullptr,buttonHover,eandis,externalHover);
         }
     }
     void resizeEvent(QResizeEvent*) override {Reflow();}
+    bool DesktopActionEnabled(int slot) const {
+        const bool hasGame=!library.visible.empty();
+        switch(slot) {
+        case 6:return hasGame && !GameAtSelection().coming_soon;
+        case 7:return hasGame;
+        case 8:{
+            if(!hasGame)return false;
+            const auto& inspection=rows[selected].inspection;
+            return CanPlay(inspection) || ArcadeNeedsSetup(inspection) ||
+                (GameAtSelection().id=="sdoj" && eandis && inspection.state!="not_built");
+        }
+        case 13:return hasGame && !ArcadeSelected();
+        case 15:return updater && updater->Visible();
+        case kProjectLinkFocus:return hasGame && !RecompProject(GameAtSelection(),eandis).empty();
+        default:return true;
+        }
+    }
+    bool focusNextPrevChild(bool next) override {
+        if(big || press)return true;
+        int slot=desktopFocus;
+        if(display.hasFocus())slot=1;
+        else if(nickname.hasFocus())slot=2;
+        else if(save.hasFocus())slot=3;
+        constexpr int count=kProjectLinkFocus+1;
+        do {
+            slot=(slot+(next?1:count-1))%count;
+            QWidget* target=this;
+            if(slot==1)target=&display;
+            if(slot==2)target=&nickname;
+            if(slot==3)target=&save;
+            if(target->isEnabled() && DesktopActionEnabled(slot)) {
+                desktopFocus=target==this?slot:0;
+                target->setFocus(next?Qt::TabFocusReason:Qt::BacktabFocusReason);
+                update();
+                break;
+            }
+        } while(slot!=0);
+        return true;
+    }
     void closeEvent(QCloseEvent* e) override {
         if(activeCommand.externalSdoj && child.state()!=QProcess::NotRunning) {
             e->ignore();
@@ -952,6 +998,15 @@ private:
                 return;
             }
             QWidget::keyPressEvent(e);
+            return;
+        }
+        if(desktopFocus && (e->key()==Qt::Key_Return || e->key()==Qt::Key_Enter || e->key()==Qt::Key_Space)) {
+            if(!e->isAutoRepeat() && DesktopActionEnabled(desktopFocus))Guard([this]{
+                auto button=layout.focus_button(desktopFocus);
+                if(desktopFocus>=10 && desktopFocus<=12)button=layout.language_choice(desktopFocus-10);
+                if(desktopFocus==kProjectLinkFocus)button=layout.project_link(RecompProject(GameAtSelection(),eandis));
+                Click({(button.left+button.right)/2,(button.top+button.bottom)/2});
+            });
             return;
         }
         MenuKey key;

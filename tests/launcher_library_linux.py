@@ -64,6 +64,29 @@ class LibraryTest(unittest.TestCase):
             time.sleep(.04)
         self.assertEqual(config.get(section, key, fallback=None), value)
 
+    def test_desktop_tab_reaches_drawn_actions(self):
+        self.open("futari")
+        x11("key", "Home", "shift+Tab", "shift+Tab", "shift+Tab", "space")
+        self.expect("collection", "language", "ja")
+        # From the game grid, tab past the display selector into the nickname field.
+        x11("key", "Home", "Tab", "Tab", "ctrl+a")
+        x11("type", "Tab Pilot")
+        x11("key", "Tab", "Return")
+        self.expect("community", "nickname", "Tab Pilot")
+
+    def test_tab_skips_disabled_actions_and_enters_big_picture(self):
+        self.open("futari")
+        # Neither Save nor Launch is available for an unchanged profile without data.
+        x11("key", "Home", *(["Tab"] * 7), "Return")
+        self.expect("collection", "launcher_big_picture", "true")
+        x11("key", "F11", "End", "Return")
+        self.wait_for_dialog("Set up DoDonPachi", True)
+        x11("key", "Escape")
+        self.wait_for_dialog("Set up DoDonPachi", False)
+        # The missing arcade program has an enabled setup action in the Launch position.
+        x11("key", "End", *(["Tab"] * 7), "space")
+        self.wait_for_dialog("Set up DoDonPachi", True)
+
     def test_reorder_and_hide(self):
         self.open("futari")
         first = ("mousemove", "--window", self.window, "95", "205")
