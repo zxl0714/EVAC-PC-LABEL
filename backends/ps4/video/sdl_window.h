@@ -32,6 +32,13 @@ private:
     std::condition_variable close_changed_;
 };
 }
-// Called by the process main thread. Guest callbacks run separately so blocking
-// video, gamepad or kernel calls do not stop SDL window events.
-int RunNativeVideoSession(std::function<int()> guest, const cave::Ini* config=nullptr, std::string_view game={});
+// The main thread selects the SDL display before Vulkan creates its instance.
+// The session outlives the GPU and its presentation surfaces.
+class NativeVideoSession {
+public:
+    NativeVideoSession();
+    ~NativeVideoSession();
+    NativeVideoSession(const NativeVideoSession&) = delete;
+    NativeVideoSession& operator=(const NativeVideoSession&) = delete;
+    int Run(std::function<int()> guest, const cave::Ini* config=nullptr, std::string_view game={});
+};

@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <map>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -104,11 +105,16 @@ struct NativeResidentGpu::Impl {
                 register_layout.max_index_size >= register_layout.bank_words || register_layout.draw_initiator >= register_layout.bank_words) {
                 throw std::runtime_error("Resident GPU draw register layout is invalid");
             }
+#ifndef _WIN32
+            const char* driver = SDL_GetCurrentVideoDriver();
+            if (!driver || (std::string_view(driver) != "wayland" && std::string_view(driver) != "x11"))
+                throw std::runtime_error("PS4 presentation requires an initialized Wayland or X11 display");
+#endif
             const HostSettings settings{.validation_core = validation, .validation_sync = validation,
                 .neo = GetNativeProfile().neo,
                 .log_directory = path.parent_path(), .presentation_support = true,
 #ifndef _WIN32
-                .wayland = SDL_GetCurrentVideoDriver() && std::string_view(SDL_GetCurrentVideoDriver()) == "wayland",
+                .wayland = std::string_view(driver) == "wayland",
                 .set_cache_fault_handler = kt::memory::WriteTracker::SetResidentFaultHandler,
 #endif
                 .vsync = GetNativeDisplaySettings().vsync,

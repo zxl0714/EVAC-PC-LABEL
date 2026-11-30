@@ -111,7 +111,11 @@ Windows x64、Ubuntu 24.04 和 Debian 13 均使用本地 HTTP 测试服务。Win
 
 ### Linux《大往生》Death Label
 
-2026-11-30 在 WSL Ubuntu 24.04 上，通过启动器运行 PS4 01.04 与 PS2 日版光盘。使用 X11 虚拟显示器和软件 Vulkan，在 DIRECT MENU 选择 Death Label，实测选机、进入一面 Boss 战、显示左右仪表盘，从暂停菜单选择 QUIT 返回 DIRECT MENU。再次进入可以重新选机，直接关闭窗口后运行时正常退出。全程为同一窗口，输出为 800×450，测试时已静音。旋转布局、原生 Wayland 和 Steam Deck 游戏模式留待实机对照。
+2026-11-30 在 WSL Ubuntu 24.04 上，通过启动器运行 PS4 01.04 与 PS2 日版光盘。使用 X11 虚拟显示器和软件 Vulkan，在 DIRECT MENU 选择 Death Label，实测选机、进入一面 Boss 战、显示左右仪表盘，从暂停菜单选择 QUIT 返回 DIRECT MENU。再次进入可以重新选机，直接关闭窗口后运行时正常退出。全程为同一窗口，输出为 800×450。
+
+在仅有 Wayland 的显示环境中，旧程序在标题画面前崩溃。用无 ROM 的窗口交接测试也能复现。修正后，日志显示两种显示环境分别启用对应的 Vulkan 扩展；Ubuntu 24.04 上的 X11 和 Wayland、Debian 13 上的 Wayland 均通过两次窗口交接。
+
+另用完整包分别在 X11 和 Wayland 以 960×540 全屏运行，游戏内设为左转 90°。两次均从 DIRECT MENU 进入选机和一面 Boss 战，Game Over 后回到同方向的 DIRECT MENU，再用退出快捷键正常关闭。Death Label 收起左右仪表盘，选机画面左右各留 144 像素，与 Windows 3840×2160 实测的左右约 576 像素等比。Steam Deck 游戏模式和实体显示器仍待验证。
 
 无 ROM 测试也覆盖两次窗口交接。在 Ubuntu 本地通过后，将 Ubuntu 部分包解压到 Debian 13，验证包内 SDL、大屏预览和缺少游戏的提示，并用同一窗口测试程序验证两次交接。部分包包含五款 PS4 入口，共 146 个 ELF 文件通过依赖校验。用该包在 Ubuntu 启动 PS4 01.00，即使安装目录留有上一版的 PS2 游戏库、配置里有正确的 PS2 光盘，仍可正常进入本篇的 DIRECT MENU，菜单也正确省略 Death Label。全量 Linux 包的 181 个 ELF 文件通过依赖校验。
 

@@ -124,9 +124,15 @@ void SdlWindow::Event(const SDL_Event& event) {
     }
 }
 }
-int RunNativeVideoSession(std::function<int()> guest, const cave::Ini* config, std::string_view game) {
+NativeVideoSession::NativeVideoSession() {
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) throw std::runtime_error(SDL_GetError());
-    struct VideoLifetime { ~VideoLifetime() { SDL_QuitSubSystem(SDL_INIT_VIDEO); } } lifetime;
+}
+
+NativeVideoSession::~NativeVideoSession() {
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
+}
+
+int NativeVideoSession::Run(std::function<int()> guest, const cave::Ini* config, std::string_view game) {
     PrepareNativePadHost();
     cave::SdlGameExit exit;
     if (config) exit.Configure(*config, game);

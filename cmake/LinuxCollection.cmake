@@ -118,6 +118,8 @@ if(ps4_games)
       --no-tests=error --output-on-failure -R "^ps4_guest_video$"
     COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${EVAC_LINUX_WORK_DIR}/ps4-collection"
       --no-tests=error --output-on-failure -R "^ps4_death_label_window$"
+    COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${EVAC_LINUX_WORK_DIR}/ps4-collection"
+      --no-tests=error --output-on-failure -R "^ps4_death_label_wayland$"
     DEPENDS collection USES_TERMINAL VERBATIM)
 endif()
 add_custom_target(package-linux

@@ -50,11 +50,12 @@ int main(int argc, char** argv) {
     settings.window_width = 640;
     settings.window_height = 360;
     ConfigureNativeDisplay(settings);
+    NativeVideoSession video;
     if (argc == 2) {
         NativeResidentGpu gpu(argv[1], false);
-        return RunNativeVideoSession(CheckDeathLabelWindow);
+        return video.Run(CheckDeathLabelWindow);
     }
-    return RunNativeVideoSession([] {
+    return video.Run([] {
         const auto open = Video<int(*)(int, int, int, const void*)>("Up36PTk687E");
         const auto close = Video<int(*)(int)>("uquVH4-Du78");
         const auto register_buffers = Video<int(*)(int, int, void* const*, int, const kt::gfx::DisplayAttribute*)>("w3BY+tAEiQY");

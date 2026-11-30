@@ -145,6 +145,14 @@ if(EVAC_XVFB_RUN)
     set_tests_properties(ps4_guest_video PROPERTIES TIMEOUT 30 ENVIRONMENT "SDL_VIDEO_DRIVER=x11")
 endif()
 
+find_program(EVAC_WESTON weston)
+if(EVAC_WESTON AND EVAC_PS4_RESIDENT_LIBRARY)
+    add_test(NAME ps4_death_label_wayland COMMAND "${Python3_EXECUTABLE}"
+        "${CAVE_PS4_ROOT}/tests/ps4_wayland_window.py" "${EVAC_WESTON}"
+        $<TARGET_FILE:Ps4VideoTests> "${EVAC_PS4_RESIDENT_LIBRARY}")
+    set_tests_properties(ps4_death_label_wayland PROPERTIES TIMEOUT 50)
+endif()
+
 add_executable(Ps4NativePlayer collection_player_linux.cpp collection_config.cpp daioujou_death_label.cpp loader/guest_process_linux.cpp)
 target_link_libraries(Ps4NativePlayer PRIVATE Ps4Gnm Ps4AvPlayer Ps4Network Ps4Ngs2 Ps4GuestStorage
     Ps4Dialogs Ps4ImageMemory Ps4GuestFormat KetsuiPreparedInputs)

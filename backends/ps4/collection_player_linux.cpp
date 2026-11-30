@@ -113,9 +113,10 @@ int main(int argc, char **argv) {
         InstallGuestFaultDiagnostics();
         if (!StartNativeAsyncLog() || !ConfigureNativeAllocationTiming(false))
             throw std::runtime_error("Could not start native diagnostics");
+        NativeVideoSession video;
         NativeResidentGpu gpu(paths.root / "runtime/ps4/libKetsuiGpuRuntime.so", false,
                               paths.cache / "pipelines");
-        const int result = RunNativeVideoSession([&] { return RunGuestProcess(prepared); }, &ini, game);
+        const int result = video.Run([&] { return RunGuestProcess(prepared); }, &ini, game);
         StopNativeAsyncLog();
         close(profile_lock);
         return result;
