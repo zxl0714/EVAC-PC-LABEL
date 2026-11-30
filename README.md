@@ -101,7 +101,7 @@ Choose fullscreen or a window resolution, edit your leaderboard nickname, and sw
 
 After closing the game, click **Upload logs**, select the affected session, and briefly describe the problem. Include the resulting report ID in a [GitHub issue](https://github.com/zxl0714/EVAC-PC-LABEL/issues), with screenshots for visual problems.
 
-Logs can also be uploaded when a game cannot start. **Details** shows missing data or runtime components and how to restore them. [Game data and version checks →](docs/GAME_DATA.en.md#troubleshooting)
+Logs can also be uploaded when a game cannot start. **Details** shows missing data or runtime components and how to restore them. [Game data and version checks](docs/GAME_DATA.en.md#troubleshooting) · [Vulkan startup errors on Windows](docs/SETTINGS.en.md#diagnose-vulkan-startup-on-windows)
 
 To share a file for troubleshooting, select the game and click **Upload file**. You can add a note and copy the report ID when the upload finishes.
 

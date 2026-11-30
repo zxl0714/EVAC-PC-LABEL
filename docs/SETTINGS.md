@@ -170,3 +170,14 @@ check_for_updates = false
 游戏无法启动时也可上传日志。若运行组件不可用，点击“详情”查看具体文件和处理方法。数据缺失或版本不支持时，查看[数据指南](GAME_DATA.md#无法识别时怎么检查)。
 
 PS4 作品提示 Vulkan 版本过低时，更新显卡驱动并重启 Windows。AMD 显卡可从[官方驱动支持页](https://www.amd.com/en/support/download/drivers.html)选择对应型号。
+
+### Windows 上排查 Vulkan 启动失败
+
+如果 PS2 或 PS4 游戏在第一帧前退出，日志出现 `Failed to create Vulkan instance` 或 `ErrorIncompatibleDriver`，可以让日志记下 Vulkan 尝试加载的显卡驱动。先关闭启动器，在 `EVAC PC LABEL.exe` 所在目录打开新的 PowerShell 窗口，依次运行两行命令。
+
+```powershell
+$env:VK_LOADER_DEBUG = 'error,warn,driver'
+& '.\EVAC PC LABEL.exe'
+```
+
+启动出问题的游戏一次，在“上传日志”中选择刚才的记录，把报告编号附在反馈里。关闭这次启动的启动器和 PowerShell 窗口后，临时设置就会失效。

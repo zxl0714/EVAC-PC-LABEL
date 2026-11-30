@@ -170,3 +170,14 @@ After closing the game, click **Upload logs**. It selects your latest session; y
 Logs can also be uploaded when a game cannot start. If the runtime is unavailable, click **Details** for the affected files and how to restore them. For missing data or unsupported versions, see the [data guide](GAME_DATA.en.md#troubleshooting).
 
 If a PS4 game reports an unsupported Vulkan version, update your graphics driver and restart Windows. AMD users can select their model on the [official driver support page](https://www.amd.com/en/support/download/drivers.html).
+
+### Diagnose Vulkan startup on Windows
+
+If a PS2 or PS4 game exits before the first frame and the log says `Failed to create Vulkan instance` or `ErrorIncompatibleDriver`, you can record which graphics driver Vulkan tried to load. Close the launcher, open a new PowerShell window in the folder containing `EVAC PC LABEL.exe`, and run both lines.
+
+```powershell
+$env:VK_LOADER_DEBUG = 'error,warn,driver'
+& '.\EVAC PC LABEL.exe'
+```
+
+Start the affected game once. In **Upload logs**, select that session and include the report ID in your issue. The temporary setting ends when you close this launcher and PowerShell window.
