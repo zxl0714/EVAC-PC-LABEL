@@ -1,6 +1,7 @@
 """Drive the native Qt library with a keyboard and mouse on a private X11 display."""
 from pathlib import Path
 import configparser
+import os
 import subprocess
 import sys
 import tempfile
@@ -16,7 +17,7 @@ def x11(*args, check=True):
 
 
 class LibraryTest(unittest.TestCase):
-    def open(self, selected, install_arcade=False):
+    def open(self, selected, install_arcade=False, extra_config=""):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
@@ -25,7 +26,7 @@ class LibraryTest(unittest.TestCase):
         self.config.write_text(
             f"[collection]\nselected_game={selected}\ncheck_for_updates=false\n"
             "launcher_covers_width=980\nlauncher_covers_height=750\n"
-            "[display]\nfullscreen=true\nwindow_width=1234\nwindow_height=696\n"
+            "[display]\nfullscreen=true\nwindow_width=1234\nwindow_height=696\n" + extra_config
         )
         if install_arcade:
             rom = root / "game-data/donpachi/donpachi.zip"
@@ -35,7 +36,8 @@ class LibraryTest(unittest.TestCase):
             player.parent.mkdir(parents=True)
             player.write_text('#!/bin/sh\ncp ../../user-data/config.ini ../../launched.ini\n')
             player.chmod(0o755)
-        self.launcher = subprocess.Popen([LAUNCHER, "--root", root, "--language", "en"])
+        self.launcher = subprocess.Popen([LAUNCHER, "--root", root, "--language", "en"],
+                                         env=dict(os.environ, XDG_CONFIG_HOME=str(root / "qt-settings")))
         self.addCleanup(self.stop)
         for _ in range(100):
             result = x11("search", "--onlyvisible", "--all", "--pid", str(self.launcher.pid),
@@ -198,6 +200,62 @@ class LibraryTest(unittest.TestCase):
         self.expect("community", "nickname", "Player Two")
         self.expect("collection", "launcher_big_picture", "true")
         self.assertFalse((self.config.parents[1] / "launched.ini").exists())
+
+    def install_rom_recorder(self, relative):
+        player = self.config.parents[1] / "external" / relative
+        player.parent.mkdir(parents=True)
+        player.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > launched.txt\n')
+        player.chmod(0o755)
+        return player.with_name("launched.txt")
+
+    def launch_with_rom(self, trace, rom):
+        x11("key", "Return")
+        for _ in range(80):
+            if trace.exists() and str(rom) in trace.read_text().splitlines():
+                return
+            time.sleep(.04)
+        self.fail(f"The game did not receive the selected ROM: {rom}")
+
+    def test_install_arcade_while_library_is_open(self):
+        self.open("donpachi")
+        x11("key", "Return")
+        self.wait_for_dialog("Set up DonPachi", True)
+        x11("key", "Escape")
+        self.wait_for_dialog("Set up DonPachi", False)
+
+        # Unpack the program and place the ROM after the launcher took its inventory.
+        trace = self.install_rom_recorder("DonPachi-Recomp/upstream-release/donpachi")
+        rom = self.config.parents[1] / "game-data/donpachi/donpachi.zip"
+        rom.parent.mkdir(parents=True, exist_ok=True)
+        rom.touch()
+        self.launch_with_rom(trace, rom)
+
+    def test_missing_eandis_shows_install_guide(self):
+        self.open("sdoj", extra_config="[game.sdoj]\neandis=true\n")
+        x11("key", "F11", "Return")
+        self.wait_for_dialog("Set up SDOJ-Recomp", True)
+        x11("key", "Escape")
+        self.wait_for_dialog("Set up SDOJ-Recomp", False)
+        self.expect("game.sdoj", "eandis", "true")
+        self.assertFalse((self.config.parents[1] / "logs").exists())
+
+    def test_choose_arcade_zip_from_big_picture_setup(self):
+        self.open("dodonpachi")
+        root = self.config.parents[1]
+        trace = self.install_rom_recorder("DoDonPachi-Recomp/ddonpach")
+        rom = root / "ROM library/ddonpachj.zip"
+        rom.parent.mkdir()
+        rom.touch()
+
+        x11("key", "F11", "Return")
+        self.wait_for_dialog("Set up DoDonPachi", True)
+        x11("key", "Tab", "space")
+        self.wait_for_dialog("Select ROM…", True)
+        x11("key", "ctrl+l", "ctrl+a", "type", str(rom))
+        x11("key", "Return")
+        self.wait_for_dialog("Select ROM…", False)
+        self.expect("game.dodonpachi", "data_dir", "ROM library/ddonpachj.zip")
+        self.launch_with_rom(trace, rom)
 
 
 if __name__ == "__main__":

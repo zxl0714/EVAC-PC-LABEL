@@ -328,12 +328,12 @@ public:
             setFocus();
         });});
         connect(&scroll,&QScrollBar::valueChanged,this,[this](int value){layout.scroll=float(value);update();});
-        connect(&inspections,&QFutureWatcher<std::vector<Row>>::finished,this,[this]{Guard([this]{
-            rows=inspections.result();
+        connect(&inspections,&QFutureWatcher<std::vector<Row>>::finished,this,[this]{
+            Guard([this]{rows=inspections.result();});
             inspecting=false;
             if(rescanRequested){rescanRequested=false;Refresh();}
             update();
-        });});
+        });
         child.setStandardOutputFile(QProcess::nullDevice());
         connect(&child,&QProcess::readyReadStandardError,this,[this]{
             childErrors=(childErrors+child.readAllStandardError()).right(32*1024);
@@ -381,6 +381,10 @@ public:
                     Guard([this]{Navigate(controller->Poll());});
             });
             poll.start(16);
+            connect(qApp,&QGuiApplication::applicationStateChanged,this,[this](Qt::ApplicationState state){
+                if(state==Qt::ApplicationActive && isVisible() && child.state()==QProcess::NotRunning)
+                    Refresh();
+            });
             Refresh();
             if(options.root==fs::canonical("/proc/self/exe").parent_path() && fs::is_regular_file(options.root/"release.json")) {
                 updater=std::make_unique<update::LinuxUpdater>(this,options.root,language,[this]{
@@ -475,7 +479,7 @@ private:
                 auto* accept=prompt.addButton(T(L"仍然保存"),QMessageBox::AcceptRole);
                 prompt.setDefaultButton(cancel);
                 prompt.setEscapeButton(cancel);
-                if(!ConfirmWithController(prompt,accept,cancel)) {
+                if(RunPrompt(prompt,cancel)!=accept) {
                     if(!big)nickname.setFocus();
                     return false;
                 }
@@ -613,7 +617,7 @@ private:
         prompt.setDefaultButton(QMessageBox::No);
         if (prompt.exec()==QMessageBox::Yes) Guard([&]{reports::ShowUpload(this,options.root,language,id,false);});
     }
-    bool ConfirmWithController(QMessageBox& prompt,QAbstractButton* accept,QAbstractButton* cancel) {
+    QAbstractButton* RunPrompt(QMessageBox& prompt,QAbstractButton* cancel) {
         // The normal library poll pauses while a modal dialog owns the input.
         QTimer input;
         if(controller) {
@@ -621,16 +625,20 @@ private:
             connect(&input,&QTimer::timeout,&prompt,[&]{
                 if(!prompt.isActiveWindow())return;
                 const auto key=controller->Poll();
-                if(key==MenuKey::Left || key==MenuKey::Right)
-                    (accept->hasFocus()?cancel:accept)->setFocus();
-                else if(key==MenuKey::Back)cancel->click();
-                else if(key==MenuKey::Confirm)(accept->hasFocus()?accept:cancel)->click();
+                auto* focus=prompt.focusWidget();
+                if(key==MenuKey::Left || key==MenuKey::Right) {
+                    QKeyEvent tab(QEvent::KeyPress,key==MenuKey::Left?Qt::Key_Backtab:Qt::Key_Tab,Qt::NoModifier);
+                    QApplication::sendEvent(focus?focus:&prompt,&tab);
+                } else if(key==MenuKey::Back)cancel->click();
+                else if(key==MenuKey::Confirm) {
+                    if(auto* button=qobject_cast<QAbstractButton*>(focus))button->click();
+                }
             });
             input.start(16);
         }
         prompt.exec();
         if(controller)controller->Reset();
-        return prompt.clickedButton()==accept;
+        return prompt.clickedButton();
     }
     void StopExternalFor(AfterStop next) {
         if(afterStop!=AfterStop::None)return;
@@ -639,7 +647,7 @@ private:
             QMessageBox::Yes|QMessageBox::Cancel,this);
         prompt.setDefaultButton(QMessageBox::Cancel);
         connect(&child,&QProcess::finished,&prompt,&QDialog::reject);
-        const bool accepted=ConfirmWithController(prompt,prompt.button(QMessageBox::Yes),prompt.button(QMessageBox::Cancel));
+        const bool accepted=RunPrompt(prompt,prompt.button(QMessageBox::Cancel))==prompt.button(QMessageBox::Yes);
         if(child.state()==QProcess::NotRunning) {
             if(next==AfterStop::Close)QTimer::singleShot(0,this,&QWidget::close);
             else Launch();
@@ -650,6 +658,44 @@ private:
             child.terminate();
         }
     }
+    void ChooseArcadeRom(const ArcadeRecomp& arcade,const fs::path& current) {
+        const auto initial=fs::is_regular_file(current)?current.parent_path():current;
+        const auto file=QFileDialog::getOpenFileName(this,T(L"选择 ROM…"),QString::fromStdString(initial.string()),"ZIP (*.zip *.ZIP)");
+        if(file.isEmpty())return;
+        const fs::path path=file.toStdString();
+        if(!IsArcadeRomFile(arcade.game.id,path))throw std::runtime_error(T(arcade.rom_hint).toStdString());
+        if(!SaveNickname())return;
+        SetDataDirectory(options.root,arcade.game,path);
+        Refresh();
+    }
+    void ShowRecompSetup(const ArcadeRecomp* arcade=nullptr) {
+        QMessageBox box(this);
+        box.setTextFormat(Qt::PlainText);
+        box.setWindowTitle(T(arcade?arcade->setup_title:L"安装 SDOJ-Recomp"));
+        const bool install=!arcade || rows[selected].inspection.state=="arcade_program_missing";
+        QStringList text;
+        if(install) {
+            const auto directory=arcade?DataChild(options.root,arcade->game.executable).parent_path():
+                options.root/kSdojRecompDirectory;
+            text<<T(L"将 Linux x64 发布包解压到此目录，只保留一个版本。")<<QString::fromStdString(directory.string());
+        }
+        fs::path data;
+        if(arcade) {
+            data=rows[selected].inspection.data_dir;
+            if(install)text<<QString{};
+            text<<T(arcade->rom_hint)<<QString::fromStdString(data.string());
+        }
+        box.setText(text.join('\n'));
+        auto* choose=arcade?box.addButton(T(L"选择 ROM…"),QMessageBox::ActionRole):nullptr;
+        auto* releases=install?box.addButton(T(L"打开官方发布页"),QMessageBox::ActionRole):nullptr;
+        auto* close=box.addButton(QMessageBox::Close);
+        box.setDefaultButton(close);
+        box.setEscapeButton(close);
+        const auto clicked=RunPrompt(box,close);
+        if(choose && clicked==choose)ChooseArcadeRom(*arcade,data);
+        if(releases && clicked==releases)QDesktopServices::openUrl(QUrl(
+            arcade?Label(arcade->project)+"/releases/latest":Label(kSdojRecompRelease)));
+    }
     void Launch(){
         if(library.visible.empty())return;
         if(child.state()!=QProcess::NotRunning) {
@@ -657,19 +703,15 @@ private:
             return;
         }
         const auto& game=GameAtSelection();
-        if(const auto* arcade=FindArcadeRecomp(game.id);arcade && ArcadeNeedsSetup(rows[selected].inspection)){
-            const auto& inspection=rows[selected].inspection;
-            const bool install=inspection.state=="arcade_program_missing";
-            const auto dir=install?ArcadeExecutable(*arcade,options.root).parent_path():inspection.data_dir;
-            QMessageBox box(this);box.setWindowTitle(T(arcade->setup_title));
-            box.setText((install?T(L"将 Linux x64 发布包解压到此目录，只保留一个版本。"):T(arcade->rom_hint))
-                        +"\n"+QString::fromStdString(dir.string()));
-            auto* open=install?box.addButton(T(L"打开官方发布页"),QMessageBox::ActionRole):nullptr;
-            box.addButton(QMessageBox::Close);box.exec();
-            if(open && box.clickedButton()==open)QDesktopServices::openUrl(QUrl(Label(arcade->project)+"/releases/latest"));
-            return;
-        }
         if(rows[selected].inspection.state=="not_built")return;
+        if(const auto* arcade=FindArcadeRecomp(game.id)) {
+            const auto data=Ini::Load(ConfigPath(options.root)).DataDirectory(game);
+            rows[selected].inspection=InspectArcadeRecomp(*arcade,options.root,data);
+            update();
+            if(ArcadeNeedsSetup(rows[selected].inspection)){ShowRecompSetup(arcade);return;}
+        } else if(game.id=="sdoj" && eandis && !fs::is_regular_file(SdojRecompExecutable(options.root))) {
+            ShowRecompSetup();return;
+        }
         launchGame=game.id;
         childErrors.clear();
         launchTime=fs::file_time_type::clock::now();
@@ -776,14 +818,14 @@ private:
         QString path;
         if(choice==directory || choice==copy)path=QFileDialog::getExistingDirectory(this,
             choice==copy?T(L"选择要复制到合集的游戏原始数据目录"):directory->text(),initial);
-        else if(choice==file)path=QFileDialog::getOpenFileName(this,file->text(),initial,
-                         game.backend=="ps2"?"ISO / CHD (*.iso *.chd *.ISO *.CHD)":"ZIP (*.zip *.ZIP)");
+        else if(choice==file) {
+            if(const auto* arcade=FindArcadeRecomp(game.id)){ChooseArcadeRom(*arcade,folder);return;}
+            path=QFileDialog::getOpenFileName(this,file->text(),initial,"ISO / CHD (*.iso *.chd *.ISO *.CHD)");
+        }
         else if(choice==container)path=QFileDialog::getOpenFileName(this,container->text(),initial,
                          game.id=="guwange"?QString{}:"Xbox 360 ISO (*.iso *.ISO)");
         if(path.isEmpty())return;
         auto data=fs::path(path.toStdString());
-        if(const auto* arcade=FindArcadeRecomp(game.id);arcade && choice==file && !IsArcadeRomFile(game.id,data))
-            throw std::runtime_error(T(arcade->rom_hint).toStdString());
         if(choice==copy || choice==container) {
             const auto target=DataChild(options.root,game.data_dir);
             const auto prompt=T(L"将完整复制并校验游戏数据。\n\n来源：")+path+T(L"\n目标：")+QString::fromStdString(target.string())+
@@ -842,15 +884,7 @@ private:
             const auto link=LinkAt(p);
             if(link.control==ExternalControl::SdojToggle){
                 const auto program=SdojRecompExecutable(options.root);
-                if(!eandis && !fs::is_regular_file(program)){
-                    QMessageBox box(this);
-                    box.setWindowTitle(T(L"安装 SDOJ-Recomp"));
-                    box.setText(T(L"将 Linux x64 发布包解压到此目录，只保留一个版本。")+"\n"+QString::fromStdString(program.parent_path().string()));
-                    auto* open=box.addButton(T(L"打开官方发布页"),QMessageBox::ActionRole);
-                    box.addButton(QMessageBox::Close);box.exec();
-                    if(box.clickedButton()==open)QDesktopServices::openUrl(QUrl(Label(kSdojRecompRelease)));
-                    return;
-                }
+                if(!eandis && !fs::is_regular_file(program)){ShowRecompSetup();return;}
                 const IniEdit change{"game.sdoj","eandis",eandis?"false":"true"};
                 UpdateConfig(options.root,Ini::ReadText(EnsureConfig(options.root)),{&change,1});
                 eandis=!eandis;update();return;
