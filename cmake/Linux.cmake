@@ -187,7 +187,8 @@ if(CAVE_BUILD_LAUNCHER)
     find_program(EVAC_XVFB_RUN xvfb-run)
     find_program(EVAC_XDOTOOL xdotool)
     if(EVAC_XVFB_RUN AND EVAC_XDOTOOL)
-      add_test(NAME launcher_library_navigation COMMAND "${EVAC_XVFB_RUN}" -a "${Python3_EXECUTABLE}"
+      # Keep the display alive between the short-lived launcher and xdotool clients.
+      add_test(NAME launcher_library_navigation COMMAND "${EVAC_XVFB_RUN}" -a -s "-screen 0 1280x1024x24 -noreset" "${Python3_EXECUTABLE}"
         "${PROJECT_SOURCE_DIR}/tests/launcher_library_linux.py" "$<TARGET_FILE:evac_linux_launcher>")
       set_tests_properties(launcher_library_navigation PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=xcb" TIMEOUT 45)
       add_test(NAME launcher_external_exit COMMAND "${EVAC_XVFB_RUN}" -a "${Python3_EXECUTABLE}"
@@ -249,6 +250,7 @@ if(CAVE_BUILD_LAUNCHER AND CAVE_BUILD_GAME)
       "${CMAKE_BINARY_DIR};${PROJECT_NAME};ALL;/;${EVAC_PS2_BUILD};EVACPS2Tools;LinuxGames;/")
   endif()
   set(CPACK_GENERATOR TGZ)
+  set(CPACK_PACKAGE_CHECKSUM SHA256)
   set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY OFF)
   set(CPACK_PACKAGE_FILE_NAME "EVAC-PC-LABEL-v${PROJECT_VERSION}-linux-x64")
   list(LENGTH included game_count)

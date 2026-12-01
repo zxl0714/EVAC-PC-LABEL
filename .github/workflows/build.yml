@@ -145,6 +145,7 @@ jobs:
           name: linux-runtime-test-package
           path: |
             out/linux-collection/collection/*-partial.tar.gz
+            out/linux-collection/collection/*-partial.tar.gz.sha256
             out/linux-collection/collection/Testing/ps4-import-base.pkg
             out/linux-collection/collection/Testing/launcher_library_linux.py
           if-no-files-found: error
@@ -177,6 +178,7 @@ jobs:
           test -z "$(find /usr/lib -name 'libOpenGL.so.0' -print -quit)"
           install_dir="$RUNNER_TEMP/EVAC clean install"
           mkdir -p "$install_dir"
+          sha256sum --check --strict ./*-partial.tar.gz.sha256
           tar -xzf ./*-partial.tar.gz -C "$install_dir"
           "$install_dir/runtime/ps4/evac-ps4" --user-self-test
           "$install_dir/runtime/ps4/evac-ps4" --time-self-test
@@ -195,4 +197,4 @@ jobs:
           export XDG_RUNTIME_DIR
           xvfb-run -a "$install_dir/EVAC PC LABEL" --language ja --big-picture --render-preview "$RUNNER_TEMP/portable.png"
           test -s "$RUNNER_TEMP/portable.png"
-          SDL_AUDIO_DRIVER=dummy SDL_AUDIODRIVER=dummy xvfb-run -a python3 "$window_tests" "$install_dir/EVAC PC LABEL"
+          SDL_AUDIO_DRIVER=dummy SDL_AUDIODRIVER=dummy xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' python3 "$window_tests" "$install_dir/EVAC PC LABEL"
