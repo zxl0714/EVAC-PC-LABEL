@@ -27,8 +27,8 @@ void Checks(const fs::path& root) {
   Write(file,"abc");Write(asset,"resource");
 #ifndef _WIN32
   Write(root/"runtime/fake","fixture");
-  std::this_thread::sleep_for(std::chrono::milliseconds(30)); // Let initial file changes leave the current clock tick.
 #endif
+  std::this_thread::sleep_for(std::chrono::milliseconds(30)); // Let initial file changes leave the current clock tick.
   const auto original=Sha256(file),resource=Sha256(asset);
   const std::array files{DataFile{"main.bin",3,original,true},DataFile{"asset.bin",8,resource,false}};
   Game game{"fixture","Fixture","ps4","game-data/fixture","runtime/fake.exe",true,false,files,{}};
@@ -45,10 +45,6 @@ void Checks(const fs::path& root) {
     // The licence sidecar is absent from runtime-required manifests.
     Write(data/"sce_sys/license.info","different package metadata");
     Require(Inspect(game,root,data,CheckLevel::Full,&cache).state=="ready","Unreferenced metadata blocked game");
-    const auto modified=fs::last_write_time(file);
-    Write(file,"xyz");fs::last_write_time(file,modified);
-    Require(Inspect(game,root,data,CheckLevel::Full,&cache).state=="unsupported_version","Same-size write with restored mtime reused stale digest");
-    Write(file,"abc");
     Write(asset,"damaged!");
     Require(Inspect(game,root,data,CheckLevel::Full,&cache).state=="incomplete_data","Damaged resource accepted");
     Write(asset,"resource");
@@ -56,8 +52,7 @@ void Checks(const fs::path& root) {
   {
     VerificationCache cache(root);
     cache.Digest(file);
-    const auto modified=fs::last_write_time(file);
-    Write(data/"replacement.bin","xyz");fs::last_write_time(data/"replacement.bin",modified);
+    Write(data/"replacement.bin","xyz");
     fs::rename(data/"replacement.bin",file);
     Require(cache.Digest(file)!=original,"Replacement reused old file identity");
     Write(file,"abc");

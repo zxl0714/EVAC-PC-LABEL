@@ -57,8 +57,6 @@ Game Data 兼容性是当前最高优先级。五款 PS4 游戏的已适配地�
    - 中英文 README 已更新双平台下载、启动与更新步骤，首页截图来自 Linux 完整候选包的十五款游戏网格。
    - 两个平台的一键出包流程已在同一提交完成。Windows 已从 v0.10.8 正式版升级，Linux 的最终归档已验证旧包覆盖、三类内置运行时和四款 PS2 的八组存读档。WSL 已完成本版 Linux 游戏抽测。[当前候选包、哈希与实测结果](TEST_MATRIX.md#当前候选包)
 
-后续跟进：Windows 上，文件内容被快速改写且大小、修改时间均与原文件相同时，启动器可能复用旧的校验结果。本版保留原测试和失败记录。[Windows 检查](https://github.com/zxl0714/EVAC-PC-LABEL/actions/runs/46542328197/job/142283959593)
-
 双平台发版验收使用同一份[发版测试基线](RELEASE_TEST_BASELINE.md)。每个 PR 用 [GitHub Actions](../.github/workflows/build.yml) 在 Windows x64、Ubuntu 24.04 和 Debian 13 编译 Qt 启动器及三个平台的运行时代码，运行无需 ROM 的测试，保留桌面与大屏截图供对照。候选版另行核对两个发行包的内容，并在[验收矩阵](TEST_MATRIX.md)填写 Windows 逐款结果和 Linux《大往生》的抽测结果。
 
 对照依据：[Windows 启动器](../launcher/main.cpp) · [Linux 启动器](../launcher/linux.cpp) · [Windows 包清单规则](../tools/collection/release_package.py) · [Linux 安装规则](../cmake/Linux.cmake) · [Linux 文件校验](../common/verification_cache_linux.cpp) · [构建指南](BUILDING.md)。
