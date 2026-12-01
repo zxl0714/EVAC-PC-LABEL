@@ -1,6 +1,6 @@
 # Windows 与 Linux 发版测试基线
 
-从 v0.11.0 起，用同一组玩家操作验收准备发布的 Windows x64 ZIP 和原生 Linux x86-64 tar.gz。每项单独记录两个平台的结果。日常开发可以抽测。v0.11.0 的 Windows 候选包覆盖全部 15 款，Linux 游戏实战抽测 PS4《大往生 临回转生》。Steam Deck 游戏模式不列入本版验收。
+从 v0.11.0 起，用同一组玩家操作验收准备发布的 Windows x64 ZIP 和原生 Linux x86-64 tar.gz。每项单独记录两个平台的结果。日常开发可以抽测。v0.11.0 的 Windows 候选包覆盖全部 15 款，Linux 游戏实战采用 WSL 中 PS4《大往生 临回转生》的关内操作、音频输出和退出返回记录。独立 Linux 主机和 Steam Deck 游戏模式不列入本版游戏验收。
 
 ## 公开 CI 基线
 
