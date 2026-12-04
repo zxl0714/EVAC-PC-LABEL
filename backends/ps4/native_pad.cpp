@@ -106,6 +106,20 @@ void Translate(PadData& output, const kt::input::GamepadSnapshot& input) {
     output.left_x=input.left_x; output.left_y=input.left_y;
     output.right_x=input.right_x; output.right_y=input.right_y;
 }
+std::uint32_t StickDirections(const kt::input::GamepadSnapshot& input) {
+    // Some arcade sticks send their lever as the left analog stick. A real
+    // D-pad takes precedence on each axis. SDL already applied the deadzone.
+    std::uint32_t mask{};
+    if (!(input.buttons & 0xa0)) {
+        if (input.left_x < 64) mask |= 0x80;
+        if (input.left_x > 191) mask |= 0x20;
+    }
+    if (!(input.buttons & 0x50)) {
+        if (input.left_y < 64) mask |= 0x10;
+        if (input.left_y > 191) mask |= 0x40;
+    }
+    return mask;
+}
 struct History {
     std::array<PadData, 64> samples{};
     std::size_t first{}, count{};
@@ -129,6 +143,7 @@ struct PadPort {
     kt::input::KeyboardBindings keyboard_bindings{};
     Keyboard keyboard;
     bool keyboard_enabled{};
+    bool left_stick_as_dpad{};
     History history;
     int handle{};
     int source = -2;
@@ -150,7 +165,10 @@ struct PadPort {
         output.connected_count = connections;
         // Both backends respect this runtime's focus. No global keyboard state.
         if (keyboard.focused) {
-            if (physical.device) { Translate(output, physical); }
+            if (physical.device) {
+                Translate(output, physical);
+                if (left_stick_as_dpad) output.buttons |= StickDirections(physical);
+            }
             const auto keys = keyboard.Buttons();
             output.buttons |= keys;
             if (keys & 0x100) { output.l2 = 255; }
@@ -295,8 +313,10 @@ int ReadReports(PadState& state, PadData* output, int count, bool latest,unsigne
         port.last_read_buttons = output[reports - 1].buttons;
         if (port.logged_read_changes < 64) {
             ++port.logged_read_changes;
-            std::printf("{\"event\":\"native_pad_read_buttons\",\"player\":%u,\"buttons\":%u,\"reports\":%d,\"timestamp_us\":%" PRIu64 "}\n",
-                index+1, output[reports - 1].buttons, reports, output[reports - 1].timestamp);
+            const auto& sample=output[reports-1];
+            std::printf("{\"event\":\"native_pad_read_buttons\",\"player\":%u,\"buttons\":%u,\"left\":[%u,%u],\"right\":[%u,%u],\"reports\":%d,\"timestamp_us\":%" PRIu64 "}\n",
+                index+1, sample.buttons, unsigned(sample.left_x), unsigned(sample.left_y),
+                unsigned(sample.right_x), unsigned(sample.right_y), reports, sample.timestamp);
         }
     }
     return latest ? 0 : reports;
@@ -428,11 +448,12 @@ void ConfigureNativePadKeyboard(const std::filesystem::path& path) {
     }
 }
 void ConfigureNativePadSettings(const kt::input::KeyboardBindings& bindings, bool gamepad, double deadzone,
-                                const kt::input::KeyboardBindings& second,bool swap_players) {
+                                const kt::input::KeyboardBindings& second,bool swap_players,bool left_stick_as_dpad) {
     auto& state = State(); std::lock_guard lock(state.mutex);
     if (state.initialized || state.ports[0].keyboard.owner) { throw std::runtime_error("Input config must precede pad/window initialization"); }
     if (state.diagnostic_circle_hold_ms && bindings['H']) { throw std::runtime_error("Input config key H conflicts with diagnostic Circle hold"); }
     state.gamepad.Configure(gamepad, deadzone,swap_players);
+    for(auto& port:state.ports)port.left_stick_as_dpad=left_stick_as_dpad;
     state.second_enabled=std::ranges::any_of(second,[](auto mask){return mask!=0;});
     state.ports[1].keyboard_enabled=state.second_enabled;
     ConfigureNativeSecondUser(state.second_enabled);
@@ -477,6 +498,25 @@ bool PadSelfTest() {
         okay &= result; if (result) { ++passed; }
     };
     check(Read(1, nullptr, 1, false) == kNotInitialized, "before_initialization");
+    {
+        std::array<PadPort,2> ports{};
+        kt::input::GamepadSnapshot lever{};
+        lever.device=1;
+        for(auto& port:ports)port.keyboard.focused=true;
+        ports[1].left_stick_as_dpad=true;
+        for(const auto [x,y,buttons]:std::array<std::array<unsigned,3>,6>{{
+                {0,128,0x80},{255,128,0x20},{128,0,0x10},{128,255,0x40},
+                {255,0,0x30},{132,124,0}}}) {
+            lever.left_x=x; lever.left_y=y;
+            ports[0].Sample(lever,false);ports[1].Sample(lever,false);
+            check(ports[0].history.latest.buttons==0 && ports[1].history.latest.buttons==buttons &&
+                  ports[1].history.latest.left_x==x && ports[1].history.latest.left_y==y,
+                  "arcade_lever_directions_follow_the_correct_port");
+        }
+        lever.left_x=0; lever.left_y=255; lever.buttons=0x4020;
+        ports[1].Sample(lever,false);
+        check(ports[1].history.latest.buttons==0x4060,"dpad_overrides_opposite_lever_axis_and_keeps_shot");
+    }
     Keyboard keyboard; int owner{}, other{}; keyboard.owner = &owner;
     keyboard.Key(&owner, 'Z', true); keyboard.Focus(&owner, true); keyboard.Key(&other, 'X', true);
     check(keyboard.Buttons() == 0, "owned_focused_input_only");

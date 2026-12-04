@@ -61,7 +61,8 @@ void ApplyCollectionConfiguration(const CollectionConfiguration& config) {
     if (config.game == "garegga")
         language = config.garegga_english_translation ? NativeLanguage::English : NativeLanguage::Korean;
     ConfigureNativeProfile(config.shared.neo, language);
-    ConfigureNativePadSettings(config.keyboard, config.shared.gamepad_enabled, config.shared.deadzone,config.keyboard_p2,config.shared.swap_players);
+    ConfigureNativePadSettings(config.keyboard, config.shared.gamepad_enabled, config.shared.deadzone,
+                               config.keyboard_p2,config.shared.swap_players,config.game=="ketsui");
     ConfigureNativeAudioVolume(config.shared.volume);
     ConfigureNativeDisplay(config.display);
     ReportCollectionConfiguration(config);

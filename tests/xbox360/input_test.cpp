@@ -91,6 +91,26 @@ void TestPrimaryController() {
     physical->connected[2]=true;
     Require(input.GetState(0,&state)==0 && state.gamepad.buttons==0x4001,"Selected pad did not reconnect");
 }
+void TestFirstStart(bool keyboard,unsigned starter) {
+    using namespace rex::input;
+    InputSystem input(nullptr);
+    auto device=std::make_unique<StateDriver>(keyboard);
+    auto* source=device.get();
+    source->connected[1]=true;
+    input.AddDriver(std::move(device));
+    input.SelectPrimaryOnFirstStart();
+    X_INPUT_STATE state{};
+    source->states[starter].gamepad.buttons=X_INPUT_GAMEPAD_START;
+    if(starter) {
+        Require(input.GetState(1,&state)==0 && !state.gamepad.buttons,"Selecting Start leaked to unsigned player");
+        source->states[1].gamepad.buttons=0; // even a short tap must reach P1
+    }
+    Require(input.GetState(0,&state)==0 && state.gamepad.buttons==X_INPUT_GAMEPAD_START,"Profile missed selecting Start");
+    source->states[starter].gamepad.buttons=X_INPUT_GAMEPAD_A;
+    source->states[1-starter].gamepad.buttons=X_INPUT_GAMEPAD_START;
+    Require(input.GetState(1,&state)==0 && state.gamepad.buttons==X_INPUT_GAMEPAD_START,"Second player could not join");
+    Require(input.GetState(0,&state)==0 && state.gamepad.buttons==X_INPUT_GAMEPAD_A,"Second Start stole the local profile");
+}
 void TestMergedPackets() {
     rex::input::InputSystem input(nullptr);
     auto pad=std::make_unique<StateDriver>(false);
@@ -304,6 +324,7 @@ int main() {
                 "Idle driver suppressed another controller's keystroke");
         TestMergedPackets();
         TestPrimaryController();
+        for(bool keyboard:{false,true})for(unsigned starter:{0u,1u})TestFirstStart(keyboard,starter);
         std::cout<<"Input regressions passed; no SDL gamepad, audio or window initialized\n";
         return 0;
     } catch (const std::exception& error) {std::cerr<<error.what()<<'\n'; return 2;}

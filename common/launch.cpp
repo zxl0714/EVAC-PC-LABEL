@@ -23,25 +23,40 @@ std::wstring SessionName(const fs::path& requested) {
   // Preserve this existing game-session namespace across the product rename.
   return L"Local\\CavePCCollection.Game.v1."+CollectionIdentity(requested);
 }
-std::wstring GameEnvironment(std::string_view controller_mapping_hint) {
-  if(controller_mapping_hint.empty())return {};
+std::wstring GameEnvironment(const LaunchSpec& spec) {
+  if(spec.controller_mapping_hint.empty() && !spec.request_windows_dpi_awareness)return {};
   struct Environment {
     wchar_t* data=GetEnvironmentStringsW();
     ~Environment(){if(data)FreeEnvironmentStringsW(data);}
   } environment;
   if(!environment.data)WinError("Read launch environment");
-  constexpr std::wstring_view name=L"SDL_GAMECONTROLLERCONFIG=";
-  std::wstring mapping(name);
+  constexpr std::wstring_view mapping_name=L"SDL_GAMECONTROLLERCONFIG=", layer_name=L"__COMPAT_LAYER=";
+  std::wstring mapping(mapping_name), layer(layer_name);
+  const auto starts_with_name=[](std::wstring_view entry,std::wstring_view name) {
+    return entry.size()>=name.size() && CompareStringOrdinal(entry.data(),int(name.size()),name.data(),int(name.size()),TRUE)==CSTR_EQUAL;
+  };
   std::vector<std::wstring_view> entries;
   for(auto* next=environment.data;*next;) {
     const std::wstring_view entry(next);
-    if(entry.size()>=name.size() && CompareStringOrdinal(entry.data(),int(name.size()),name.data(),int(name.size()),TRUE)==CSTR_EQUAL) {
-      if(entry.size()>name.size()) {mapping.append(entry.substr(name.size()));mapping+=L'\n';}
+    if(!spec.controller_mapping_hint.empty() && starts_with_name(entry,mapping_name)) {
+      if(entry.size()>mapping_name.size()) {mapping.append(entry.substr(mapping_name.size()));mapping+=L'\n';}
+    } else if(spec.request_windows_dpi_awareness && starts_with_name(entry,layer_name)) {
+      layer.append(entry.substr(layer_name.size()));
     } else entries.push_back(entry);
     next+=entry.size()+1;
   }
-  mapping+=FromUtf8(controller_mapping_hint).native();
-  entries.push_back(mapping);
+  if(!spec.controller_mapping_hint.empty()) {
+    mapping+=FromUtf8(spec.controller_mapping_hint).native();
+    entries.push_back(mapping);
+  }
+  if(spec.request_windows_dpi_awareness) {
+    // Honor explicit DPI compatibility settings inherited from the player.
+    if(FindStringOrdinal(FIND_FROMSTART,layer.c_str(),int(layer.size()),L"DPI",3,TRUE)<0) {
+      if(layer.size()>layer_name.size())layer+=L' ';
+      layer+=L"HIGHDPIAWARE";
+    }
+    entries.push_back(layer);
+  }
   std::sort(entries.begin(),entries.end(),[](auto a,auto b) {
     return CompareStringOrdinal(a.data(),int(a.size()),b.data(),int(b.size()),TRUE)==CSTR_LESS_THAN;
   });
@@ -198,7 +213,7 @@ ChildProcess StartGame(const LaunchSpec& spec,const fs::path& working_directory)
   for (const auto& argument:spec.arguments) command+=L" "+QuoteArgument(argument);
   if (command.size()>=32767) throw std::runtime_error("Game command line is too long");
   STARTUPINFOW startup{};startup.cb=sizeof(startup);PROCESS_INFORMATION process{};
-  auto environment=GameEnvironment(spec.controller_mapping_hint);
+  auto environment=GameEnvironment(spec);
   const auto& directory=working_directory.empty()?spec.paths.root:working_directory;
   if (!CreateProcessW(spec.executable.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW|CREATE_UNICODE_ENVIRONMENT,
                       environment.empty()?nullptr:environment.data(),directory.c_str(),&startup,&process)) WinError("Start selected game");

@@ -20,7 +20,8 @@ void ReadNativePadForPs2(void*, unsigned port, std::uint32_t* buttons, std::uint
 // Read/validate fully before publishing; only before pad/window initialization.
 void ConfigureNativePadKeyboard(const std::filesystem::path& path);
 void ConfigureNativePadSettings(const kt::input::KeyboardBindings& bindings, bool gamepad, double deadzone,
-                                const kt::input::KeyboardBindings& second={},bool swap_players=false);
+                                const kt::input::KeyboardBindings& second={},bool swap_players=false,
+                                bool left_stick_as_dpad=false);
 bool ConfigureNativeDiagnosticTaps(unsigned milliseconds);
 // Opt-in developer entry only: H holds Circle for this duration (0..2000 ms);
 // Shift+H holds it for at most 30 s, normal H shortens it, focus loss clears it.

@@ -90,6 +90,11 @@ bool InputSystem::SelectPrimaryController(uint32_t user_index) {
   return true;
 }
 
+void InputSystem::SelectPrimaryOnFirstStart() {
+  std::lock_guard lock(state_mutex_);
+  select_on_start_ = true;
+}
+
 X_RESULT InputSystem::GetCapabilities(uint32_t user_index, uint32_t flags,
                                       X_INPUT_CAPABILITIES* out_caps) {
   SCOPE_profile_cpu_f("hid");
@@ -97,7 +102,7 @@ X_RESULT InputSystem::GetCapabilities(uint32_t user_index, uint32_t flags,
   std::lock_guard state_lock(state_mutex_);
   bool any_connected = false;
   for (auto& driver : drivers_) {
-    const auto source = driver->IsKeyboardEmulation() ? user_index : RoutedUser(user_index, primary_controller_);
+    const auto source = RoutedUser(user_index, driver->IsKeyboardEmulation() ? primary_keyboard_ : primary_controller_);
     X_RESULT result = driver->GetCapabilities(source, flags, out_caps);
     if (result != X_ERROR_DEVICE_NOT_CONNECTED) {
       any_connected = true;
@@ -126,10 +131,26 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
 
   for (auto& driver : drivers_) {
     X_INPUT_STATE state = {};
-    const auto source = driver->IsKeyboardEmulation() ? user_index : RoutedUser(user_index, primary_controller_);
-    X_RESULT result = driver->GetState(source, &state);
-    if (result == X_ERROR_SUCCESS && !driver->IsKeyboardEmulation()) {
-      RemapPhysicalGamepad(state.gamepad);
+    const bool keyboard = driver->IsKeyboardEmulation();
+    auto& primary = keyboard ? primary_keyboard_ : primary_controller_;
+    const auto read = [&] {
+      state = {};
+      const auto result = driver->GetState(RoutedUser(user_index, primary), &state);
+      if (result == X_ERROR_SUCCESS && !keyboard) RemapPhysicalGamepad(state.gamepad);
+      return result;
+    };
+    X_RESULT result = read();
+    if (select_on_start_ && result == X_ERROR_SUCCESS && (state.gamepad.buttons & X_INPUT_GAMEPAD_START)) {
+      select_on_start_ = false;
+      if (user_index != 0) {
+        primary = RoutedUser(user_index, primary);
+        primary_start_pending_ = true;
+        merged_states_[0].connected = previous.connected = false;
+        REXLOG_INFO("Input: first Start on {} slot {} claims local profile", keyboard ? "keyboard" : "controller", user_index);
+        // The guest may poll this slot before or after slot zero in the same
+        // frame. Only the local profile may observe the selecting press.
+        result = read();
+      }
     }
     if (result != X_ERROR_DEVICE_NOT_CONNECTED) {
       any_connected = true;
@@ -164,6 +185,10 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
     return any_connected ? X_ERROR_EMPTY : X_ERROR_DEVICE_NOT_CONNECTED;
   }
 
+  if (user_index == 0 && primary_start_pending_ && out_state) {
+    merged.gamepad.buttons = static_cast<uint16_t>(merged.gamepad.buttons) | X_INPUT_GAMEPAD_START;
+    primary_start_pending_ = false;
+  }
   if (!previous.connected ||
       std::memcmp(&previous.gamepad, &merged.gamepad, sizeof(merged.gamepad)) != 0) {
     ++previous.packet;
@@ -184,7 +209,7 @@ X_RESULT InputSystem::SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration
   std::lock_guard state_lock(state_mutex_);
   bool any_connected = false;
   for (auto& driver : drivers_) {
-    const auto source = driver->IsKeyboardEmulation() ? user_index : RoutedUser(user_index, primary_controller_);
+    const auto source = RoutedUser(user_index, driver->IsKeyboardEmulation() ? primary_keyboard_ : primary_controller_);
     X_RESULT result = driver->SetState(source, vibration);
     if (result != X_ERROR_DEVICE_NOT_CONNECTED) {
       any_connected = true;
@@ -203,15 +228,16 @@ X_RESULT InputSystem::GetKeystroke(uint32_t user_index, uint32_t flags,
   std::lock_guard state_lock(state_mutex_);
   bool any_connected = false;
   for (auto& driver : drivers_) {
-    const auto source = driver->IsKeyboardEmulation() ? user_index : RoutedUser(user_index, primary_controller_);
+    const auto primary = driver->IsKeyboardEmulation() ? primary_keyboard_ : primary_controller_;
+    const auto source = RoutedUser(user_index, primary);
     X_RESULT result = driver->GetKeystroke(source, flags, out_keystroke);
     if (result != X_ERROR_DEVICE_NOT_CONNECTED) {
       any_connected = true;
     }
     // An idle device must not hide a keystroke from another connected driver.
     if (result == X_ERROR_SUCCESS) {
-      if (!driver->IsKeyboardEmulation() && out_keystroke)
-        out_keystroke->user_index = static_cast<uint8_t>(RoutedUser(out_keystroke->user_index, primary_controller_));
+      if (out_keystroke)
+        out_keystroke->user_index = static_cast<uint8_t>(RoutedUser(out_keystroke->user_index, primary));
       return result;
     }
   }

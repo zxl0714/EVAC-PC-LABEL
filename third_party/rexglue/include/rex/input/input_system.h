@@ -43,6 +43,9 @@ class InputSystem : public system::IInputSystem {
   // profile's slot 0. The keyboard remains on slot 0; other pads stay distinct.
   // Titles opt in when the player selects the controller on their start screen.
   bool SelectPrimaryController(uint32_t user_index);
+  // For a title that binds saves to the pad that presses Start, route that
+  // input source to the PC profile before the guest sees the first press.
+  void SelectPrimaryOnFirstStart();
 
   X_RESULT GetCapabilities(uint32_t user_index, uint32_t flags, X_INPUT_CAPABILITIES* out_caps);
   X_RESULT GetState(uint32_t user_index, X_INPUT_STATE* out_state);
@@ -59,7 +62,10 @@ class InputSystem : public system::IInputSystem {
     bool connected = false;
   };
   std::mutex state_mutex_;
+  bool select_on_start_ = false;
+  bool primary_start_pending_ = false;
   uint32_t primary_controller_ = 0;
+  uint32_t primary_keyboard_ = 0;
   std::array<MergedState, 4> merged_states_{};
 };
 

@@ -9,6 +9,49 @@
  using ContextCreationFlags = uint32_t;
 --- a/Granite/vulkan/context.cpp
 +++ b/Granite/vulkan/context.cpp
+@@ -895,11 +895,40 @@
+ 	}
+ #endif
+ 
++	VkPhysicalDeviceProperties dev_props;
++	vkGetPhysicalDeviceProperties(candidate_gpu, &dev_props);
++	// Granite needs synchronization2 even for headless rendering. Check it
++	// before ranking adapters so an unsupported discrete GPU cannot hide a
++	// usable integrated or software device.
++	if (std::min(ext.instance_api_core_version, dev_props.apiVersion) < VK_API_VERSION_1_3)
++	{
++		uint32_t count = 0;
++		if (vkEnumerateDeviceExtensionProperties(candidate_gpu, nullptr, &count, nullptr) != VK_SUCCESS)
++			return false;
++		std::vector<VkExtensionProperties> extensions(count);
++		if (vkEnumerateDeviceExtensionProperties(candidate_gpu, nullptr, &count, extensions.data()) != VK_SUCCESS)
++			return false;
++		const auto sync2 = std::find_if(extensions.begin(), extensions.begin() + count, [](const VkExtensionProperties &e) {
++			return strcmp(e.extensionName, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME) == 0;
++		});
++		if (sync2 == extensions.begin() + count)
++		{
++			LOGW("Skipping %s: VK_KHR_synchronization2 is unavailable.\n", dev_props.deviceName);
++			return false;
++		}
++	}
++	VkPhysicalDeviceSynchronization2Features sync2 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES };
++	VkPhysicalDeviceFeatures2 features = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &sync2 };
++	if (dev_props.apiVersion >= VK_API_VERSION_1_1 && vkGetPhysicalDeviceFeatures2)
++		vkGetPhysicalDeviceFeatures2(candidate_gpu, &features);
++	if (!sync2.synchronization2)
++	{
++		LOGW("Skipping %s: synchronization2 feature is unavailable.\n", dev_props.deviceName);
++		return false;
++	}
+ 	if (surface == VK_NULL_HANDLE)
+ 		return true;
+ 
+-	VkPhysicalDeviceProperties dev_props;
+-	vkGetPhysicalDeviceProperties(candidate_gpu, &dev_props);
+ 	if (dev_props.limits.maxUniformBufferRange < VULKAN_MAX_UBO_SIZE)
+ 	{
+ 		LOGW("Device does not support 64 KiB UBOs. Must be *ancient* mobile driver.\n");
 @@ -1288,6 +1288,12 @@
 +	// Use standard descriptor sets on software devices. Lavapipe can advertise
 +	// descriptor buffers but fail during GS draws with that path enabled.

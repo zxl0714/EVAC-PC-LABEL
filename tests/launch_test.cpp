@@ -62,6 +62,7 @@ int Child(int count,wchar_t** arguments) {
   wchar_t mapping[4096]{};
   const auto length=GetEnvironmentVariableW(L"SDL_GAMECONTROLLERCONFIG",mapping,DWORD(std::size(mapping)));
   if(length && length<std::size(mapping))Write(fs::path(arguments[5]).native()+L".mapping",Utf8(std::wstring_view(mapping,length)));
+  Write(fs::path(arguments[5]).native()+L".dpi",IsProcessDPIAware()?"aware":"unaware");
   HANDLE ready=OpenEventW(EVENT_MODIFY_STATE,FALSE,arguments[3]);
   HANDLE release=OpenEventW(SYNCHRONIZE,FALSE,arguments[4]);
   if(!ready || !release)return 4;
@@ -156,6 +157,7 @@ void LaunchChecks(Fixture& fixture,const fs::path& executable) {
     spec.arguments={L"--fixture-child",fixture.root.native(),ready_name,release_name,output.native(),std::to_wstring(code)};
     spec.arguments.insert(spec.arguments.end(),payload.begin(),payload.end());
     Require(!GameIsRunning(fixture.root),"Prior game lock leaked");
+    spec.request_windows_dpi_awareness=(code==27);
     auto child=StartGame(spec);
     if(WaitForSingleObject(ready.value,5000)!=WAIT_OBJECT_0){SetEvent(release.value);child.Wait();throw std::runtime_error("Fixture child did not initialize");}
     Require(!child.ExitCode() && child.pid()!=0,"Live child reported exited");
@@ -166,6 +168,8 @@ void LaunchChecks(Fixture& fixture,const fs::path& executable) {
     for(const auto& text:payload){const auto utf8=Utf8(text);expected+=std::to_string(utf8.size())+":"+utf8+"\n";}
     Require(Ini::ReadText(output)==expected,"Command quoting, Unicode or working directory changed");
     Require(Ini::ReadText(output.native()+L".mapping").ends_with(spec.controller_mapping_hint),"Game child did not receive the SDL controller mapping");
+    if(spec.request_windows_dpi_awareness && !GetEnvironmentVariableW(L"__COMPAT_LAYER",nullptr,0))
+      Require(Ini::ReadText(output.native()+L".dpi")=="aware","External game child did not receive native-pixel scaling");
     SetEvent(release.value);child.Wait();Require(child.ExitCode()==code,"Child exit code changed");
     Require(!child.RequestedWindowClose(fixture.root,"ketsui",code),"Non-close exit accepted as requested close");
     Require(!child.RequestedWindowClose(fixture.root,"daioujou",code),"Non-close DaiOuJou exit accepted as requested close");

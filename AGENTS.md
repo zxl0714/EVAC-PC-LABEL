@@ -10,7 +10,7 @@ another historical narrative or one-off input script.
 
 ## Current objective
 
-The next release is v0.11.0. The [Windows and native Linux parity plan](docs/IMPLEMENTATION_PLAN.md#v0110-原生-linux-版与-windows-启动器对齐) lists the package, launcher and gameplay differences, the work order, and release acceptance checks.
+The next release is v0.11.1. Its [player feedback and acceptance cases](docs/IMPLEMENTATION_PLAN.md#v0111-玩家反馈) cover controller selection, external game scaling and Vulkan device selection.
 
 ### v0.10.8 native Linux test baseline
 

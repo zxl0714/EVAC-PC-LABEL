@@ -34,6 +34,9 @@ inline LaunchSpec PrepareSdojRecomp(const fs::path& root,const Ini& ini,const fs
   LaunchSpec launch;
   launch.game=game.id;
   launch.executable=SdojRecompExecutable(root);
+  // Upstream Windows releases omit a DPI manifest. Request native pixels for
+  // this process so Windows does not bitmap-scale the entire fullscreen frame.
+  launch.request_windows_dpi_awareness=true;
   if(!fs::is_regular_file(launch.executable))throw std::runtime_error("SDOJ-Recomp executable is missing");
   launch.paths=Paths(root,game.id,data_override.empty()?ini.DataDirectory(game):data_override);
   launch.controller_mapping_hint=ControllerMappingHint(ini,game.id);
