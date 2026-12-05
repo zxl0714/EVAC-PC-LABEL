@@ -10,7 +10,7 @@ another historical narrative or one-off input script.
 
 ## Current objective
 
-The next release is v0.11.1. Its [player feedback and acceptance cases](docs/IMPLEMENTATION_PLAN.md#v0111-玩家反馈) cover controller selection, external game scaling and Vulkan device selection.
+The next release is v0.11.2. Its [player feedback and acceptance cases](docs/IMPLEMENTATION_PLAN.md#v0112-玩家反馈) cover player identity and rankings with two controllers, local log retention, and uploads of oversized sessions.
 
 ### v0.10.8 native Linux test baseline
 

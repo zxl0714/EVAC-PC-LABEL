@@ -6,7 +6,6 @@
 #include "performance/native_wait.h"
 #include "diagnostics/test_pad.h"
 #include <rex/cvar.h>
-#include <rex/input/input_system.h>
 #include <rex/ui/window.h>
 #include <rex/system/kernel_state.h>
 #include "guest_layout.h"
@@ -28,8 +27,6 @@ public:
     }
 private:
     void OnGameSetup() override {
-        if(auto* input=dynamic_cast<rex::input::InputSystem*>(runtime()->input_system()))
-            input->SelectPrimaryOnFirstStart();
         const auto test_endpoint=rex::cvar::GetFlagByName("sdoj_community_test_endpoint");
         if(!test_endpoint.empty()) {
             if(!test_endpoint.starts_with("http://127.0.0.1:"))

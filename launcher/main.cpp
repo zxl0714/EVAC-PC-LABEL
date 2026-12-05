@@ -1,3 +1,4 @@
+#include "launcher/log_retention.h"
 #include "common/catalogue.h"
 #include "common/verification_cache.h"
 #include "common/ini.h"
@@ -1774,6 +1775,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
     if(render_preview || (options.game.empty() && options.update_action.empty()))
       qt=std::make_unique<QApplication>(argc,argv);
     if(render_preview){Preview(options);return 0;}
+    if(options.update_action.empty() && options.data.empty()) cave::launcher::reports::PruneLogs(options.root);
     if(!options.update_action.empty()) {
       try {
         language=cave::launcher::ReadLanguage(Ini::Load(ConfigPath(options.root)));

@@ -14,6 +14,7 @@
 #include <chrono>
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
+#include <rex/input/input_system.h>
 #include <rex/system/gpu_plugin.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xex_module.h>
@@ -231,6 +232,11 @@ void CollectionApp::OnPostSetup() {
         runtime()->kernel_state()->user_profile()->ConfigureCommunityProfile(
             run_->settings.nickname,false,NativeNickname(run_->settings.nickname));
         REXLOG_INFO("Community unavailable for game={}; local profile only, no network worker",game_);
+    }
+    // Futari selects its profile in the original title-screen controller picker.
+    if (game_ != "futari" && !run_->settings.swap_players) {
+        if (auto* input = dynamic_cast<rex::input::InputSystem*>(runtime()->input_system()))
+            input->SelectPrimaryOnFirstStart();
     }
     game_started_=true;OnGameSetup();
     REXLOG_INFO("Host initialized; game={} full-screen={} vsync={} volume={} keyboard_slot=0 gamepad={}",

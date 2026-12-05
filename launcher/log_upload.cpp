@@ -1,5 +1,7 @@
+#include "launcher/log_retention.h"
 #include "log_upload.h"
 #include "report_transfer.h"
+#include "log_archive.h"
 #include "windows_fault_event.h"
 #include "launcher/arcade_recomp.h"
 #include "common/launch.h"
@@ -28,14 +30,10 @@
 namespace cave::launcher::reports {
 namespace {
 using Json=nlohmann::json;
-constexpr uint64_t Limit=128ull*1024*1024,ZipLimit=32ull*1024*1024;
+constexpr uint64_t ZipLimit=32ull*1024*1024;
 bool Plain(const fs::path& path) {
   const auto flags=GetFileAttributesW(path.c_str());
   return flags!=INVALID_FILE_ATTRIBUTES && !(flags&FILE_ATTRIBUTE_REPARSE_POINT);
-}
-bool TextFile(const fs::path& path) {
-  const auto extension=path.extension().wstring();
-  return std::set<std::wstring>{L".log",L".txt",L".json",L".jsonl",L".ini",L".csv"}.contains(extension);
 }
 std::wstring SessionLabel(const Session& session) {
   const auto run=session.directory.filename().wstring();SYSTEMTIME utc{},local{};
@@ -45,7 +43,7 @@ std::wstring SessionLabel(const Session& session) {
       SystemTimeToTzSpecificLocalTime(nullptr,&utc,&local)) {
     wchar_t text[40]{};swprintf_s(text,L"%04u-%02u-%02u  %02u:%02u",local.wYear,local.wMonth,local.wDay,local.wHour,local.wMinute);time=text;
   }
-  return FromUtf8(FindGame(session.game).name).wstring()+L"  ·  "+time;
+  return FromUtf8(FindLauncherGame(session.game).name).wstring()+L"  ·  "+time;
 }
 std::string Read(const fs::path& path,size_t limit) {
   const auto size=fs::file_size(path);
@@ -156,18 +154,20 @@ void RecordRuntimeFailure(const fs::path& root, std::string_view game) {
 }
 std::vector<Session> Recent(const fs::path& root) {
   const auto logs=DataChild(root,"logs");std::vector<Session> result;
-  if(!fs::exists(logs))return result;
+  if(IsLinkedPath(root/"logs") || !fs::exists(logs))return result;
   const auto ini=Ini::Load(ConfigPath(root));
-  for(const auto& game:Catalogue()) {
+  for(const auto& game:LauncherCatalogue()) {
     const auto data=Resolve(root,ini.DataDirectory(game));
     if(Within(logs,data) || Within(data,logs))throw std::runtime_error("Log folder overlaps game data");
   }
-  for(const auto& game:Catalogue()) {
+  for(const auto& game:LauncherCatalogue()) {
+    if(IsLinkedPath(logs/game.id))continue;
     const auto directory=DataChild(logs,game.id);
     if(!fs::exists(directory))continue;
     for(const auto& entry:fs::directory_iterator(directory)) {
+      const auto name=entry.path().filename().wstring();
       if(!Plain(entry.path()) || !entry.is_directory() ||
-         !entry.path().filename().wstring().starts_with(L"run-"))continue;
+         (!name.starts_with(L"run-") && !name.starts_with(L"startup-error-")))continue;
       result.push_back({std::string(game.id),entry.path(),entry.last_write_time()});
     }
   }
@@ -245,66 +245,39 @@ std::string ProcessAtUpload(const Session& session) {
 fs::path Package(const fs::path& root,const Session& session,std::string_view message) {
   if(message.size()>8000 || !ValidUtf8(message))throw std::runtime_error("Message is too long");
   // Resolve a known run beneath logs; never walk game data or linked folders.
-  const auto runs=Recent(root);
+  LogAccess access(DataChild(root,"logs"),false);
+    const auto runs=Recent(root);
   if(std::none_of(runs.begin(),runs.end(),[&](const auto& s){return s.game==session.game && s.directory==session.directory;}))
     throw std::runtime_error("The selected log session is no longer available");
   GUID guid{};if(FAILED(CoCreateGuid(&guid)))throw std::runtime_error("Cannot create report ID");
   wchar_t id[40]{};StringFromGUID2(guid,id,40);
   const auto output=DataChild(root,"user-data/reports/"+Utf8(std::wstring_view(id+1,36)));
-  const auto stage=output/L"files";fs::create_directories(stage/L"logs");
-  uint64_t bytes=0;unsigned count=0;std::vector<fs::path> dumps;
-  for(auto it=fs::recursive_directory_iterator(session.directory);it!=fs::recursive_directory_iterator();++it) {
-    if(!Plain(it->path())){if(it->is_directory())it.disable_recursion_pending();continue;}
-    if(it.depth()>3){it.disable_recursion_pending();continue;}
-    if(!it->is_regular_file())continue;
-    if(it->path().extension()==L".dmp") {if(dumps.size()<16)dumps.push_back(it->path());continue;}
-    if(!TextFile(it->path()))continue;
-    bytes+=it->file_size();
-    if(bytes>Limit || ++count>250)throw std::runtime_error("Log session exceeds 128 MiB or 250 text files");
-    const auto target=stage/L"logs"/it->path().lexically_relative(session.directory);
-    fs::create_directories(target.parent_path());fs::copy_file(it->path(),target);
+  ReportNotes notes;
+  for (auto it=fs::recursive_directory_iterator(session.directory); it!=fs::recursive_directory_iterator(); ++it) {
+    if (it.depth()>=3 || !Plain(it->path())) it.disable_recursion_pending();
+    if (!Plain(it->path()) || !it->is_regular_file() || it->path().extension()!=L".dmp") continue;
+    std::string text="dump="+Utf8(it->path().lexically_relative(session.directory))+"\n";
+    try { text+=SummarizeCrashDump(it->path()); }
+    catch(const std::exception& error) { text+="summary_error="+std::string(error.what())+"\n"; }
+    unsigned index=unsigned(notes.size())+1;
+    std::string name;
+    do { name="auto-crash-"+std::to_string(index++)+".txt"; }
+    while(notes.contains(name) || fs::exists(session.directory/name));
+    notes.emplace(std::move(name), std::move(text));
+    if (notes.size()==16) break;
   }
-  unsigned summaryIndex=0;
-  for(const auto& dump:dumps) {
-    std::string text;
-    try{text=SummarizeCrashDump(dump);}
-    catch(const std::exception& error){text="source=existing_minidump\nsummary_error="+std::string(error.what())+"\n";}
-    // Include metadata from old crashes in the existing upload flow. Original
-    // dumps stay on disk; a damaged dump must not suppress the other logs.
-    bytes+=text.size();
-    if(bytes>Limit || ++count>250)throw std::runtime_error("Log session exceeds 128 MiB or 250 text files");
-    fs::path target;
-    do {target=stage/L"logs"/(L"auto-crash-"+std::to_wstring(++summaryIndex)+L".txt");} while(fs::exists(target));
-    Write(target,"dump="+Utf8(dump.lexically_relative(session.directory))+"\n"+text);
-  }
-  if(!count)throw std::runtime_error("This session has no text logs");
-  const auto runtime = "Runtime files checked at upload time:\n" + RuntimeDiagnostic(FindGame(session.game),root);
-  bytes += runtime.size(); ++count;
-  if(bytes>Limit || count>250)throw std::runtime_error("Report exceeds the upload size limit");
-  Write(stage/L"logs"/L"runtime-at-upload.txt",runtime);
-  const auto process_state=ProcessAtUpload(session);
-  bytes+=process_state.size();++count;
-  if(bytes>Limit || count>250)throw std::runtime_error("Report exceeds the upload size limit");
-  Write(stage/L"logs"/L"process-at-upload.txt",process_state);
+  notes["runtime-at-upload.txt"]="Runtime files checked at upload time:\n"+RuntimeDiagnostic(FindLauncherGame(session.game),root);
+  notes["process-at-upload.txt"]=ProcessAtUpload(session);
   const auto settings=ResolveSharedSettings(Ini::Load(ConfigPath(root)));
-  Json meta{{"schema",1},{"game",session.game},{"run",Utf8(session.directory.filename())},
-            {"nickname",settings.nickname},{"message",message},{"files",count},{"bytes",bytes},{"version",Version(root)}};
-  Write(stage/L"report.json",meta.dump(2));
+  auto run=Utf8(session.directory.filename());
+  if (!run.starts_with("run-")) run="run-"+run;
+  const auto body=BuildLogArchive(session.directory, {{"schema",1},{"game",session.game},{"run",run},
+      {"nickname",settings.nickname},{"message",message},{"version",Version(root)}}, notes);
+  fs::create_directories(output.parent_path());
+  if(!fs::create_directory(output)) throw std::runtime_error("Cannot allocate report directory");
   const auto archive=output/L"report.zip";
-  std::array<wchar_t,MAX_PATH> system{};if(!GetSystemDirectoryW(system.data(),DWORD(system.size())))throw std::runtime_error("Cannot locate Windows tar");
-  const auto tar=fs::path(system.data())/L"tar.exe";
-  // Some Windows tar versions convert file arguments to the system code page.
-  // Pass the player directory through CreateProcessW's Unicode working directory.
-  std::wstring command=QuoteArgument(tar.wstring())+L" -a -c -f report.zip -C files .";
-  STARTUPINFOW startup{};startup.cb=sizeof(startup);PROCESS_INFORMATION process{};
-  if(!CreateProcessW(tar.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,output.c_str(),&startup,&process))
-    throw std::runtime_error("Cannot start Windows tar to package logs");
-  CloseHandle(process.hThread);WaitForSingleObject(process.hProcess,INFINITE);
-  DWORD code{};GetExitCodeProcess(process.hProcess,&code);CloseHandle(process.hProcess);
-  if(code || !fs::exists(archive))throw std::runtime_error("Log packaging failed");
-  if(fs::file_size(archive)>ZipLimit)throw std::runtime_error("Compressed report exceeds 32 MiB");
-  // Only our newly created staging directory is removed. Keep the ZIP for retry.
-  fs::remove_all(stage);
+  try { Write(archive,body); }
+  catch(...) { std::error_code ec;fs::remove(archive,ec);fs::remove(output,ec);throw; }
   return archive;
 }
 

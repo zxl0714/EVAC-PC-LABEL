@@ -4,6 +4,8 @@
 #include <memory>
 
 namespace kt::input {
+// Options, touchpad, shoulders and face buttons can start, confirm or insert a coin.
+inline constexpr std::uint32_t kPrimarySelectionButtons = 0x8 | 0x100000 | 0xc00 | 0xf000;
 struct GamepadSnapshot {
     std::uint32_t device{}, buttons{}, pending{};
     std::array<std::uint64_t, 32> edges{};
@@ -21,6 +23,8 @@ public:
     SdlGamepad& operator=(const SdlGamepad&) = delete;
     void Initialize();
     void Configure(bool enabled, double deadzone, bool swap_players=false);
+    void SelectPrimaryOnFirstPress();
+    void PrimaryKeyboardPressed();
     void Focus(bool focused);
     void ClearPending(unsigned player=0);
     bool HasPending(unsigned player=0);

@@ -1,3 +1,4 @@
+#include "launcher/log_retention.h"
 #include "common/config_update.h"
 #include "launcher/update_dialog_linux.h"
 #include "launcher/linux_update.h"
@@ -1136,7 +1137,10 @@ private:
 int main(int argc,char** argv) {
     try {
         const auto options=Arguments(argc,argv);
-        if(options.preview.empty()) cave::launcher::update::RecoverProgram(options.root);
+        if(options.preview.empty()) {
+            cave::launcher::update::RecoverProgram(options.root);
+            if(options.data.empty()) cave::launcher::reports::PruneLogs(options.root);
+        }
         if(!options.game.empty()) {
             try {
                 auto command=LaunchCommand(options.root,FindLauncherGame(options.game),options.profile,options.data);

@@ -91,13 +91,16 @@ public:
                     for(const auto key:buttons[i].keys)bindings[port].at(key)|=masks[i];
             }
         }
-        gamepad.Configure(options.gamepadEnabled,options.deadzone,swap_players);gamepad.Initialize();
+        gamepad.Configure(options.gamepadEnabled,options.deadzone,swap_players);
+        if (!options.gameId.empty()) gamepad.SelectPrimaryOnFirstPress();
+        gamepad.Initialize();
     }
     uint16_t Key(unsigned key,bool down) {
         if(key>=keys.size())return 0;
         std::lock_guard lock(mutex);
         if(keys[key]==down)return 0;
         keys[key]=down;
+        if (down && focused && (bindings[0][key] & kt::input::kPrimarySelectionButtons)) gamepad.PrimaryKeyboardPressed();
         const auto buttons=Ps2Buttons(bindings[0][key]|bindings[1][key]);
         input_trace::Record(input_trace::Kind::HostKey,0,key,buttons,down);
         const auto duration=down?DiagnosticTapMilliseconds():0;

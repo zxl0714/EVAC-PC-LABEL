@@ -80,6 +80,8 @@ struct SdlGamepad::Impl {
     bool initialized{}, focused{};
     bool enabled = true;
     bool apply_deadzone{}, swap_players{};
+    bool select_primary{};
+    unsigned primary_port{};
     double deadzone{}; // Legacy diagnostic mode preserves unfiltered axes.
     struct Port {
         SDL_Gamepad* gamepad{};
@@ -106,7 +108,16 @@ struct SdlGamepad::Impl {
         for (auto& port:self.ports) {
             if (port.device!=id) continue;
             if (button) {
-                if (self.focused) port.Press(Mask(event->gbutton.button));
+                const auto mask=Mask(event->gbutton.button);
+                if (self.focused && mask) {
+                    // Coin, confirm and Options can each be the first action at a title screen.
+                    if (self.select_primary && (mask & kPrimarySelectionButtons)) {
+                        self.primary_port=unsigned(&port-self.ports.data());
+                        self.select_primary=false;
+                        std::printf("{\"event\":\"native_primary_controller\",\"device\":%u,\"physical_port\":%u}\n",id,self.primary_port+1);
+                    }
+                    port.Press(mask);
+                }
             } else {
                 const std::uint32_t bit=event->gaxis.axis==SDL_GAMEPAD_AXIS_LEFT_TRIGGER?0x100:0x200;
                 if (Trigger(event->gaxis.value)>30) {
@@ -152,8 +163,17 @@ void SdlGamepad::Configure(bool enabled, double deadzone, bool swap_players) {
     if (impl_->initialized) throw std::runtime_error("Gamepad configuration requires a restart");
     impl_->enabled = enabled;
     impl_->swap_players = swap_players;
+    impl_->primary_port = swap_players ? 1 : 0;
     impl_->deadzone = deadzone;
     impl_->apply_deadzone = true;
+}
+void SdlGamepad::SelectPrimaryOnFirstPress() {
+    std::lock_guard lock(impl_->mutex);
+    impl_->select_primary = !impl_->swap_players;
+}
+void SdlGamepad::PrimaryKeyboardPressed() {
+    std::lock_guard lock(impl_->mutex);
+    impl_->select_primary = false;
 }
 void SdlGamepad::Initialize() {
     if (!impl_->enabled) return;
@@ -175,11 +195,11 @@ void SdlGamepad::Focus(bool focused) {
 }
 void SdlGamepad::ClearPending(unsigned player) {
     std::lock_guard lock(impl_->mutex);
-    impl_->ports.at(cave::ControllerPort(player,impl_->swap_players)).pending=0;
+    impl_->ports.at(cave::ControllerPort(player,impl_->primary_port!=0)).pending=0;
 }
 bool SdlGamepad::HasPending(unsigned player) {
     std::lock_guard lock(impl_->mutex);
-    return impl_->ports.at(cave::ControllerPort(player,impl_->swap_players)).pending!=0;
+    return impl_->ports.at(cave::ControllerPort(player,impl_->primary_port!=0)).pending!=0;
 }
 void SdlGamepad::Impl::Update() {
     if (!initialized) return;
@@ -215,14 +235,17 @@ GamepadSnapshot SdlGamepad::Poll(unsigned player) {
 }
 std::array<GamepadSnapshot,2> SdlGamepad::PollAll() {
     impl_->Update();
+    if (!impl_->initialized) return {};
+    JoystickLock joystick_lock;
     return {impl_->Read(0),impl_->Read(1)};
 }
 GamepadSnapshot SdlGamepad::Impl::Read(unsigned index) {
     GamepadSnapshot out;
-    const auto& port=ports.at(cave::ControllerPort(index,swap_players));
-    if (!port.gamepad) return out;
+    if (!initialized) return out;
     JoystickLock joystick_lock;
     std::lock_guard lock(mutex);
+    const auto& port=ports.at(cave::ControllerPort(index,primary_port!=0));
+    if (!port.gamepad) return out;
     out.device=port.device;
     if (!focused) return out;
     out.pending=port.pending; out.edges=port.edges;
@@ -367,6 +390,24 @@ bool SdlGamepadSelfTest() {
             check(swapped[0].device==twin_id && swapped[1].device==id &&
                   (swapped[0].buttons&0x40a8)==0x4028 && (swapped[1].buttons&0x40a8)==0x4080,
                   "saved_swap_routes_both_controllers_to_opposite_players");
+        }
+        {
+            SdlGamepad solo;
+            solo.Configure(true,0.2);
+            solo.SelectPrimaryOnFirstPress();
+            solo.Initialize(); solo.Focus(true);
+            solo.impl_->test_devices={id,twin_id};
+            solo.PollAll();
+            SDL_SetJoystickVirtualButton(twin,SDL_GAMEPAD_BUTTON_START,false); solo.PollAll();
+            SDL_SetJoystickVirtualButton(twin,SDL_GAMEPAD_BUTTON_START,true);
+            const auto chosen=solo.PollAll();
+            check(chosen[0].device==twin_id && (chosen[0].buttons&8) && chosen[1].device==id &&
+                  !(chosen[1].buttons&8),"second_controller_can_start_on_primary_profile");
+            SDL_SetJoystickVirtualButton(joystick,SDL_GAMEPAD_BUTTON_START,true);
+            const auto joined=solo.PollAll();
+            check(joined[1].device==id && (joined[1].buttons&8) && joined[0].device==twin_id,
+                  "other_controller_can_join_without_reassigning_primary");
+            SDL_SetJoystickVirtualButton(joystick,SDL_GAMEPAD_BUTTON_START,false); solo.PollAll();
         }
         SDL_SetJoystickVirtualButton(twin,SDL_GAMEPAD_BUTTON_SOUTH,false);
         backend.Poll(1);

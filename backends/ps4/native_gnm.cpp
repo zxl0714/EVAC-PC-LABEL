@@ -120,8 +120,10 @@ enum class SubmitResult { Completed, CloseRequested };
         std::int64_t diagnostic_log_us{};
         auto log_started = Clock::now();
         static std::atomic<unsigned> observed{};
-        const bool observe = observed.fetch_add(1, std::memory_order_relaxed) < 2;
-        NativeLogf("{\"event\":\"native_gnm_submit_inspect\",\"count\":%u,\"video\":%u,\"buffer\":%u,\"flip_mode\":%u,\"flip_argument\":\"0x%" PRIx64 "\",\"ccb_addresses_present\":%s,\"ccb_sizes_present\":%s,\"accepted\":false,\"gpu_executed\":false}\n",
+        const auto sequence = observed.fetch_add(1, std::memory_order_relaxed);
+        const bool observe = sequence < 2;
+        const bool log_frame = sequence < 12 || sequence % 600 == 0 || kt::diagnostics::TimingTraceEnabled();
+        if (log_frame) NativeLogf("{\"event\":\"native_gnm_submit_inspect\",\"count\":%u,\"video\":%u,\"buffer\":%u,\"flip_mode\":%u,\"flip_argument\":\"0x%" PRIx64 "\",\"ccb_addresses_present\":%s,\"ccb_sizes_present\":%s,\"accepted\":false,\"gpu_executed\":false}\n",
             count, video, buffer, flip_mode, static_cast<std::uint64_t>(flip_argument), ccb_addresses ? "true" : "false", ccb_sizes ? "true" : "false");
         diagnostic_log_us += micros(log_started, Clock::now());
         if (!count || count > kMaxSubmitStreams) { UnsupportedApi("native_gnm_submit_inspection_count", count, caller); }
@@ -152,7 +154,7 @@ enum class SubmitResult { Completed, CloseRequested };
             if (observe) { PrintWords("dcb", index, addresses[index], words); }
             const auto journal = kt::gfx::pm4::Analyze(words);
             log_started = Clock::now();
-            NativeLogf("{\"event\":\"native_gnm_submit_journal\",\"index\":%u,\"bytes\":%u,\"packets\":%u,\"draws\":%u,\"complete\":%s,\"error\":%u,\"error_offset\":%u,\"error_header\":\"0x%x\",\"gpu_executed\":false}\n",
+            if (log_frame || !journal.Complete()) NativeLogf("{\"event\":\"native_gnm_submit_journal\",\"index\":%u,\"bytes\":%u,\"packets\":%u,\"draws\":%u,\"complete\":%s,\"error\":%u,\"error_offset\":%u,\"error_header\":\"0x%x\",\"gpu_executed\":false}\n",
                 index, sizes[index], journal.packets, journal.draws, journal.Complete() ? "true" : "false", static_cast<unsigned>(journal.error), journal.error_offset,
                 journal.Complete() ? 0 : words[journal.error_offset]);
             diagnostic_log_us += micros(log_started, Clock::now());
@@ -181,7 +183,7 @@ enum class SubmitResult { Completed, CloseRequested };
                 throw;
             }
             log_started = Clock::now();
-            NativeLogf("{\"event\":\"native_gpu_submit_execution\",\"draws_completed\":%u,\"prepared_flip\":%s,\"presented\":false}\n", completion.draws, completion.prepared_flip ? "true" : "false");
+            if (log_frame) NativeLogf("{\"event\":\"native_gpu_submit_execution\",\"draws_completed\":%u,\"prepared_flip\":%s,\"presented\":false}\n", completion.draws, completion.prepared_flip ? "true" : "false");
             diagnostic_log_us += micros(log_started, Clock::now());
         });
         const auto executed_at = Clock::now();
@@ -196,7 +198,7 @@ enum class SubmitResult { Completed, CloseRequested };
             const auto completed_at = Clock::now();
             const auto interval = queue.last_present == Clock::time_point{} ? 0 : micros(queue.last_present, completed_at);
             log_started = Clock::now();
-            NativeLogf("{\"event\":\"native_gnm_frame_completed\",\"submission\":%" PRIu64 ",\"draws\":%u,\"snapshot_us\":%" PRId64 ",\"queue_wait_us\":%" PRId64 ",\"execute_us\":%" PRId64 ",\"present_us\":%" PRId64 ",\"total_us\":%" PRId64 ",\"completion_interval_us\":%" PRId64 ",\"completed_clock_us\":%" PRId64 ",\"diagnostic_log_us\":%" PRId64 ",\"previous_frame_log_us\":%" PRId64 ",\"host_thread_id\":%u,\"present_fence_completed\":true,\"present_stages\":{\"duration_us\":%" PRIu64 ",\"lock_wait_us\":%" PRIu64 ",\"prepare_us\":%" PRIu64 ",\"display_clock_wait_us\":%" PRIu64 ",\"backend_present_us\":%" PRIu64 ",\"completion_us\":%" PRIu64 "},\"backend_stages\":{\"completed\":%s,\"duration_us\":%" PRIu64 ",\"prepare_us\":%" PRIu64 ",\"retire_us\":%" PRIu64 ",\"acquire_us\":%" PRIu64 ",\"record_us\":%" PRIu64 ",\"submit_us\":%" PRIu64 ",\"queue_present_us\":%" PRIu64 ",\"gpu_wait_us\":%" PRIu64 ",\"present_wait_us\":%" PRIu64 ",\"finalize_us\":%" PRIu64 ",\"between_phases_us\":%" PRIu64 "},\"command_stages\":{\"duration_us\":%" PRIu64 ",\"draw_us\":%" PRIu64 ",\"acquire_us\":%" PRIu64 ",\"prefetch_us\":%" PRIu64 ",\"flush_us\":%" PRIu64 ",\"other_us\":%" PRIu64 ",\"acquires\":%u,\"prefetches\":%u}}\n",
+            if (log_frame || interval > 50000) NativeLogf("{\"event\":\"native_gnm_frame_completed\",\"submission\":%" PRIu64 ",\"draws\":%u,\"snapshot_us\":%" PRId64 ",\"queue_wait_us\":%" PRId64 ",\"execute_us\":%" PRId64 ",\"present_us\":%" PRId64 ",\"total_us\":%" PRId64 ",\"completion_interval_us\":%" PRId64 ",\"completed_clock_us\":%" PRId64 ",\"diagnostic_log_us\":%" PRId64 ",\"previous_frame_log_us\":%" PRId64 ",\"host_thread_id\":%u,\"present_fence_completed\":true,\"present_stages\":{\"duration_us\":%" PRIu64 ",\"lock_wait_us\":%" PRIu64 ",\"prepare_us\":%" PRIu64 ",\"display_clock_wait_us\":%" PRIu64 ",\"backend_present_us\":%" PRIu64 ",\"completion_us\":%" PRIu64 "},\"backend_stages\":{\"completed\":%s,\"duration_us\":%" PRIu64 ",\"prepare_us\":%" PRIu64 ",\"retire_us\":%" PRIu64 ",\"acquire_us\":%" PRIu64 ",\"record_us\":%" PRIu64 ",\"submit_us\":%" PRIu64 ",\"queue_present_us\":%" PRIu64 ",\"gpu_wait_us\":%" PRIu64 ",\"present_wait_us\":%" PRIu64 ",\"finalize_us\":%" PRIu64 ",\"between_phases_us\":%" PRIu64 "},\"command_stages\":{\"duration_us\":%" PRIu64 ",\"draw_us\":%" PRIu64 ",\"acquire_us\":%" PRIu64 ",\"prefetch_us\":%" PRIu64 ",\"flush_us\":%" PRIu64 ",\"other_us\":%" PRIu64 ",\"acquires\":%u,\"prefetches\":%u}}\n",
                 queue.completed, completion.draws, micros(started, snapshot_ready), micros(snapshot_ready, queue_ready), micros(queue_ready, executed_at),
                 micros(executed_at, completed_at), micros(started, completed_at), interval, micros(Clock::time_point{}, completed_at),
                 diagnostic_log_us, queue.last_record_log_us, kt::diagnostics::HostThreadId(), present_timing.duration_us,

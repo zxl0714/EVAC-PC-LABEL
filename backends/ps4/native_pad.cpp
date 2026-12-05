@@ -214,13 +214,16 @@ struct PadState {
         if(!synthetic_input)physical[port]=gamepad.Poll(port);
         ports[port].Sample(physical[port],changes_only);
     }
+    void JoinSecondPlayer() {
+        if (second_enabled) return;
+        ConfigureNativeSecondUser(true);
+        second_enabled=true;
+        std::puts("{\"event\":\"native_second_player_joined\"}");
+    }
     void SampleAll() {
         if (!synthetic_input)physical=gamepad.PollAll();
-        if (!second_enabled && physical[1].device) {
-            // Keep the local user logged in when their controller disconnects.
-            ConfigureNativeSecondUser(true);
-            second_enabled=true;
-        }
+        if ((physical[1].buttons | physical[1].pending) & kt::input::kPrimarySelectionButtons)
+            JoinSecondPlayer();
         ports[0].Sample(physical[0],false);
         if(second_enabled)ports[1].Sample(physical[1],false);
     }
@@ -413,7 +416,12 @@ std::uint32_t NativePadWindowKey(void* window, unsigned key, bool down) {
     const bool changed = window == state.ports[0].keyboard.owner && state.ports[0].keyboard.focused && key < state.ports[0].keyboard.keys.size() &&
         state.ports[0].keyboard.keys[key] != down;
     state.ports[0].keyboard.Key(window, key, down);
-    if(state.second_enabled)state.ports[1].keyboard.Key(window,key,down);
+    if (down && changed && (binding & kt::input::kPrimarySelectionButtons)) state.gamepad.PrimaryKeyboardPressed();
+    if (state.ports[1].keyboard_enabled) {
+        if (down && changed && (state.ports[1].keyboard.Binding(key) & kt::input::kPrimarySelectionButtons))
+            state.JoinSecondPlayer();
+        state.ports[1].keyboard.Key(window,key,down);
+    }
     if (binding && changed && state.logged_window_edges < 64) {
         ++state.logged_window_edges;
         std::printf("{\"event\":\"native_pad_window_edge\",\"source\":\"%s\",\"binding\":%u,\"down\":%s,\"timestamp_us\":%" PRIu64 "}\n",
@@ -453,10 +461,11 @@ void ConfigureNativePadSettings(const kt::input::KeyboardBindings& bindings, boo
     if (state.initialized || state.ports[0].keyboard.owner) { throw std::runtime_error("Input config must precede pad/window initialization"); }
     if (state.diagnostic_circle_hold_ms && bindings['H']) { throw std::runtime_error("Input config key H conflicts with diagnostic Circle hold"); }
     state.gamepad.Configure(gamepad, deadzone,swap_players);
+    state.gamepad.SelectPrimaryOnFirstPress();
     for(auto& port:state.ports)port.left_stick_as_dpad=left_stick_as_dpad;
-    state.second_enabled=std::ranges::any_of(second,[](auto mask){return mask!=0;});
-    state.ports[1].keyboard_enabled=state.second_enabled;
-    ConfigureNativeSecondUser(state.second_enabled);
+    state.ports[1].keyboard_enabled=std::ranges::any_of(second,[](auto mask){return mask!=0;});
+    state.second_enabled=false;
+    ConfigureNativeSecondUser(false);
     state.ports[1].keyboard_bindings=second;
     state.ports[0].keyboard_bindings = bindings;
     std::printf("{\"event\":\"native_pad_collection_settings\",\"gamepad\":%s,\"deadzone\":%.6f}\n", gamepad ? "true" : "false", deadzone);
@@ -644,6 +653,8 @@ bool PadSelfTest() {
           "open_read_information_and_handle_lifetime");
     const auto edge_handle = Open(0x1000, 0, 0, nullptr, nullptr);
     NativePadAttachWindow(&owner); NativePadWindowFocus(&owner, true);
+    check(Open(kNativeSecondUser,0,0,nullptr,nullptr)<0,"idle_second_device_is_not_a_second_signed_in_user");
+    NativePadWindowKey(&owner,'2',true);
     const auto second_handle=Open(kNativeSecondUser,0,0,nullptr,nullptr);
     const std::array<unsigned,5> simultaneous{cave::key::Left,'Z',(cave::key::Numpad0 + 6),cave::key::Numpad0,'2'};
     for(const auto key:simultaneous)NativePadWindowKey(&owner,key,true);

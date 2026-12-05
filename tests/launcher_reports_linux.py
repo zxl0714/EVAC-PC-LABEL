@@ -70,6 +70,21 @@ def check(executable, launcher, root):
                 assert meta['message'] == 'fixture note' and meta['platform'] == 'linux'
                 assert meta['nickname'] == 'Test Player' and meta['version'] != 'development'
 
+        oversized = run / 'oversized.log'
+        with oversized.open('wb') as out:
+            out.write(b'launch context\n')
+            out.seek(1 << 26)
+            out.write(b'\nERROR score request failed\n')
+            out.seek(129 << 20)
+            out.write(b'\nexit context\n')
+        receipt = invoke('logs', 'ibara')
+        with zipfile.ZipFile(root / 'received' / (receipt + '.zip')) as archive:
+            excerpt = archive.read('logs/oversized.log')
+            assert all(text in excerpt for text in (b'launch context', b'ERROR score request failed', b'exit context'))
+            assert b'oversized.log' in archive.read('logs/upload-selection.txt')
+            assert len(excerpt) < (5 << 20) and archive.read('logs/play.log') == b'native PS2 session\n'
+        oversized.unlink()
+
         # A real launcher failure before execv should be available on the next GUI launch.
         failed = subprocess.run([launcher, '--root', collection, '--game', 'rtype-final'],
                                 capture_output=True, text=True, timeout=15)
