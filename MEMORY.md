@@ -244,6 +244,7 @@ ESP Ra.De. 01.00 Itemzflow 的 Default 档为 Triangle=Credit（V）、Square=Sh
 空战之路韩版这份存档的控制信息为 L1=Coin（A）、Square=Shot（C），菜单用 Circle（X）确认。
 空战之路日版 01.07 的新档确认 Triangle=Coin（V）、Square=Shot（C）、Options=Start。回放经暂停菜单的 Materials Room → Replay Theater → My Replay，Circle（X）确认。默认暂停行往上两次到 Materials Room，第一次往上会选中 Mode Setting。
 空战之路进入综合榜后光标在机体筛选，先向下选成绩，再按 Circle（X）下载，确认后保存。
+空战之路日版 01.07 的 SPECIAL 在 Mode Setting → Custom → Option Setting → Game Setting → Mode Detail。对应成绩在 ALL RANKING → CUSTOM。复测双人时在 Controller 菜单按 Triangle 打开 Controller Assignment，两只手柄分别拨向 1P 和 2P，返回后各自投币、按 Start。双人加入时游戏会提示本局不上榜。
 PS4 验收脚本用 S（R1）切换设置页，页签转场后再按下一次。暂停菜单的槽位有上下限，在 Quick Save／Quick Load 按住 Right 约 16 秒可到 99。先看当前高亮行，读取或保存出现确认框后再长按 X 约 1.6 秒。
 进程内测试手柄每个脉冲最多 2 秒，切换槽位可用十三次 `right:2`。`right:16` 仅用于键盘。`quit` 可单独发送或置于命令行末尾。
 PS4 像素夹具沿用 `EVAC_LATENCY_PIXEL_REGION=550,660,800,300,360` 可覆盖 ESP Ra.De. 和空战之路的机体区域。宽×高×容量超出一亿时探针在创建文件前拒绝该设置。启动器夹具需为调试 EXE 和 GPU DLL 生成对应游戏的运行时清单。
