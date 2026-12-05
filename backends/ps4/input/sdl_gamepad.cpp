@@ -49,6 +49,12 @@ std::uint32_t Mask(unsigned button) {
 }
 std::uint8_t Axis(Sint16 value) { return static_cast<std::uint8_t>((int(value)+32768)/256); }
 std::uint8_t Trigger(Sint16 value) { return static_cast<std::uint8_t>((std::max)(0,int(value))*255/32767); }
+std::uint32_t HeldButtons(SDL_Gamepad* gamepad) {
+    std::uint32_t mask{};
+    for (unsigned button=0;button<SDL_GAMEPAD_BUTTON_COUNT;++button)
+        if (SDL_GetGamepadButton(gamepad,static_cast<SDL_GamepadButton>(button))) mask|=Mask(button);
+    return mask;
+}
 struct JoystickLock { JoystickLock() { SDL_LockJoysticks(); } ~JoystickLock() { SDL_UnlockJoysticks(); } };
 void LoadMappings() {
     const char* directory = SDL_GetBasePath();
@@ -97,6 +103,11 @@ struct SdlGamepad::Impl {
     std::array<SDL_JoystickID,2> test_devices{}; // Isolate authored virtual devices from attached hardware.
     Uint64 next_scan{};
     std::mutex mutex;
+    void ClaimPrimary(unsigned index) {
+        primary_port=index;
+        select_primary=false;
+        std::printf("{\"event\":\"native_primary_controller\",\"device\":%u,\"physical_port\":%u}\n",ports[index].device,index+1);
+    }
     static bool SDLCALL Watch(void* context, SDL_Event* event) {
         auto& self=*static_cast<Impl*>(context);
         const bool button=event->type==SDL_EVENT_GAMEPAD_BUTTON_DOWN;
@@ -112,9 +123,7 @@ struct SdlGamepad::Impl {
                 if (self.focused && mask) {
                     // Coin, confirm and Options can each be the first action at a title screen.
                     if (self.select_primary && (mask & kPrimarySelectionButtons)) {
-                        self.primary_port=unsigned(&port-self.ports.data());
-                        self.select_primary=false;
-                        std::printf("{\"event\":\"native_primary_controller\",\"device\":%u,\"physical_port\":%u}\n",id,self.primary_port+1);
+                        self.ClaimPrimary(unsigned(&port-self.ports.data()));
                     }
                     port.Press(mask);
                 }
@@ -244,14 +253,22 @@ GamepadSnapshot SdlGamepad::Impl::Read(unsigned index) {
     if (!initialized) return out;
     JoystickLock joystick_lock;
     std::lock_guard lock(mutex);
+    // A button held before SDL opens the device has a state but no new down event.
+    // Assign it before the game sees that held button on either logical port.
+    if (select_primary && focused) {
+        for (unsigned i=0;i<ports.size();++i) {
+            if (ports[i].gamepad && (HeldButtons(ports[i].gamepad)&kPrimarySelectionButtons)) {
+                ClaimPrimary(i);
+                break;
+            }
+        }
+    }
     const auto& port=ports.at(cave::ControllerPort(index,primary_port!=0));
     if (!port.gamepad) return out;
     out.device=port.device;
     if (!focused) return out;
     out.pending=port.pending; out.edges=port.edges;
-    for (unsigned button=0;button<SDL_GAMEPAD_BUTTON_COUNT;++button) {
-        if (SDL_GetGamepadButton(port.gamepad,static_cast<SDL_GamepadButton>(button))) out.buttons|=Mask(button);
-    }
+    out.buttons=HeldButtons(port.gamepad);
     const auto stick = [&](SDL_GamepadAxis x, SDL_GamepadAxis y) {
         const auto raw = std::pair{SDL_GetGamepadAxis(port.gamepad,x), SDL_GetGamepadAxis(port.gamepad,y)};
         return apply_deadzone ? cave::ApplyStickDeadzone(raw.first, raw.second, deadzone) : raw;
@@ -392,13 +409,27 @@ bool SdlGamepadSelfTest() {
                   "saved_swap_routes_both_controllers_to_opposite_players");
         }
         {
+            SDL_SetJoystickVirtualButton(joystick,SDL_GAMEPAD_BUTTON_SOUTH,false);
+            SDL_SetJoystickVirtualButton(twin,SDL_GAMEPAD_BUTTON_SOUTH,false);
+            backend.PollAll();
+            SdlGamepad solo;
+            solo.Configure(true,0.2);
+            solo.SelectPrimaryOnFirstPress();
+            solo.Initialize(); solo.Focus(true);
+            solo.impl_->test_devices={id,twin_id};
+            const auto first_sample=solo.PollAll();
+            check(first_sample[0].device==twin_id && (first_sample[0].buttons&8) &&
+                  !(first_sample[1].buttons&8),"start_held_during_discovery_goes_only_to_primary");
+        }
+        {
+            SDL_SetJoystickVirtualButton(twin,SDL_GAMEPAD_BUTTON_START,false);
+            backend.PollAll();
             SdlGamepad solo;
             solo.Configure(true,0.2);
             solo.SelectPrimaryOnFirstPress();
             solo.Initialize(); solo.Focus(true);
             solo.impl_->test_devices={id,twin_id};
             solo.PollAll();
-            SDL_SetJoystickVirtualButton(twin,SDL_GAMEPAD_BUTTON_START,false); solo.PollAll();
             SDL_SetJoystickVirtualButton(twin,SDL_GAMEPAD_BUTTON_START,true);
             const auto chosen=solo.PollAll();
             check(chosen[0].device==twin_id && (chosen[0].buttons&8) && chosen[1].device==id &&
