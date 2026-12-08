@@ -58,6 +58,28 @@ void GsSdkDisplay(PS2Runtime& runtime) {
     const auto before=mem.gs().smode1;
     bool rejected=false;try{reset(5,0,0xff,0);}catch(const std::invalid_argument&){rejected=true;}
     Require(rejected && mem.gs().smode1==before,"Unsupported CRT mode partially changed state");
+    // ESPGaluda switches to a 448 x 224 progressive, 16-bit framebuffer in TATE.
+    reset(5,0,2,1);
+    SET_GPR_U32(&ctx,4,2);SET_GPR_U32(&ctx,5,448);SET_GPR_U32(&ctx,6,224);
+    SET_GPR_U32(&ctx,7,0);
+    ps2_stubs::sceGszbufaddr(bytes,&ctx,&runtime);
+    Require(Result(ctx)==56,"Progressive Z buffer overlaps a color page");
+    for (uint32_t clear : {0u,1u}) {
+        SET_GPR_U32(&ctx,4,0x6000);SET_GPR_U32(&ctx,5,2);
+        SET_GPR_U32(&ctx,6,448);SET_GPR_U32(&ctx,7,224);
+        SET_GPR_U32(&ctx,8,0);SET_GPR_U32(&ctx,9,2);SET_GPR_U32(&ctx,10,clear);
+        ps2_stubs::sceGsSetDefDBuff(bytes,&ctx,&runtime);
+        Require((mem.read64(0x6010)&511)==0 && (mem.read64(0x6038)&511)==28 &&
+                (mem.read64(0x6060)&511)==28 && (mem.read64(0x6150)&511)==0,
+                "Each flip should display one color page and draw to the other");
+        Require((mem.read64(0x6050)&0x7fff)==(clear ? 14u : 8u),"Incorrect clear packet length");
+        for(uint32_t which : {0u,1u}) {
+            SET_GPR_U32(&ctx,4,0x6000);SET_GPR_U32(&ctx,5,which);
+            const auto previous=captured->registers;
+            ps2_stubs::sceGsSwapDBuff(bytes,&ctx,&runtime);
+            Require(captured->registers-previous==(clear ? 14u : 8u),"Swap lost or added a clear sprite");
+        }
+    }
     // GsPutIMR must use the same MMIO notification as a guest store.
     mem.gs().imr=0x300;mem.gs().csr=0;captured->completed={1,0xffffffff12345678ull,0,true,true,false};
     Require((mem.read64(0x12001000)&1)!=0,"Pending signal was not collected");

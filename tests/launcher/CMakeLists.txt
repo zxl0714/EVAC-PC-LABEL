@@ -17,7 +17,7 @@ add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/include/artwork.h" "${CMAKE_BINAR
 set_source_files_properties("${CMAKE_BINARY_DIR}/include/artwork.rc" PROPERTIES OBJECT_DEPENDS "${ART}")
 include("${CAVE_ROOT}/cmake/LauncherInput.cmake")
 find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets)
-add_executable(cave_launcher_checks ui_test.cpp "${CAVE_ROOT}/launcher/library_view.cpp" "${CAVE_ROOT}/launcher/input_settings.cpp" "${CMAKE_BINARY_DIR}/include/artwork.h" "${CMAKE_BINARY_DIR}/include/artwork.rc")
+add_executable(cave_launcher_checks ui_test.cpp "${CAVE_ROOT}/launcher/library_view.cpp" "${CAVE_ROOT}/launcher/input_settings.cpp" "${CAVE_ROOT}/launcher/sdoj_recomp.cpp" "${CMAKE_BINARY_DIR}/include/artwork.h" "${CMAKE_BINARY_DIR}/include/artwork.rc")
 target_include_directories(cave_launcher_checks PRIVATE "${CMAKE_BINARY_DIR}/include")
 target_compile_definitions(cave_launcher_checks PRIVATE QT_NO_KEYWORDS CAVE_TEST_SOURCE_ROOT="${CAVE_ROOT}")
 target_link_libraries(cave_launcher_checks PRIVATE SDL3::SDL3-static Qt6::Widgets cave_update cave_arcade_data dwmapi ole32 shell32 comctl32)

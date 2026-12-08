@@ -224,6 +224,13 @@ def fix_ranking_replay_batch(raw):
 
 
 def fix_community_local_round_gate(raw):
+    for word in (b'H', b'L'):
+        account = b'::g_AccountId_' + word
+        field = b'm_replay_account_' + word.lower() + b' = '
+        original = field + account + b';'
+        if raw.count(original) != 1:
+            raise ValueError('Expected one assignment for each replay account word')
+        raw = raw.replace(original, field + b'typeof ' + account + b' == "integer" ? ' + account + b' : 0;')
     begin = b'  function checkRankingAndRegistRanking() {'
     end = b'  function checkRegistRanking() {'
     if raw.count(begin) != 1 or raw.count(end) != 1 or raw.index(end) <= raw.index(begin):
@@ -240,7 +247,15 @@ def fix_community_local_round_gate(raw):
     # Sony sign-in/UGC state (which the original game also marks restricted on
     # NP service errors). Do not change those shared states or query callers.
     # Native -CommunityRounds still validates and owns every captured record.
-    body = body.replace(gate, b'      if (::g_ranking_manager.isInitialized()) {')
+    body = body.replace(gate, b'      if (::g_ranking_manager && ::g_ranking_ctrl && ::g_ranking_manager.isInitialized()) {')
+    newline = b'\r\n' if b'\r\n' in body else b'\n'
+    offline = body.index(newline + b'      } else {')
+    ineligible = body.index(newline + b'    } else {', offline)
+    network = b'      local _net = NetworkModule(null);' + newline
+    if b'_net.isSignedinUser()' not in body[offline:ineligible] or body.count(network) != 1:
+        raise ValueError('Unexpected offline ranking branch')
+    body = body[:offline] + newline.join((b'', b'      } else {', b'        _regist_ranking = false;', b'      }')) + body[ineligible:]
+    body = body.replace(network, b'')
     # initRanking already has a local-initialization switch. Use it only at
     # these two post-game producers; don't change its default or query callers.
     for initializer in initializers:

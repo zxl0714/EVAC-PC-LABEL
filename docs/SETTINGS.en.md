@@ -138,6 +138,10 @@ nickname = Player
 
 Set `enabled` to `false` to play offline.
 
+## Desktop theme
+
+Right-click the desktop game library and select **Dark theme**. Select it again to return to the light theme. The launcher remembers your choice.
+
 ## Checking for updates
 
 When the launcher finds a new release on GitHub, a red dot appears in the upper-right corner. Click it to open the release page while the program downloads. Once the download is verified, close any running game and choose **Restart and update**. If you close the launcher during the download, it resumes next time.

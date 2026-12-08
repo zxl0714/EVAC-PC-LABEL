@@ -141,14 +141,20 @@ class GameFixTests(unittest.TestCase):
     def authored_post_game(self, newline=b'\n'):
         return newline.join((b'function unrelated_query() { return ranking_is_network_ok_with_sign_in(); }',
             b'function unrelated_restriction() { return !_net.getUgcRestricted(); }',
+            b'  function setupReplayScoreEtc() {',
+            b'    m_replay_account_h = ::g_AccountId_H;',
+            b'    m_replay_account_l = ::g_AccountId_L;', b'  }',
             b'  function checkRankingAndRegistRanking() {',
             b'    if (checkRegistRanking()) {',
+            b'      local _net = NetworkModule(null);',
             b'      if (ranking_is_network_ok_with_sign_in() && !_net.getUgcRestricted()) {',
             b'        initRanking(this, true, this.TYPE_MODE_ARRAY_DEFAULT[GameMode.ETC + _round_type]);',
             b'        local _ret = ::g_ranking_ctrl.registRankingAttackHighscore(m_replay_score, _ship);',
             b'        initRanking(this, true, this.TYPE_MODE_ARRAY_DEFAULT[_gamemode]);',
             b'        local _ret = ::g_ranking_ctrl.registRankingAttackHighscore(m_replay_score, _ship);',
-            b'        return _ret;', b'      }', b'    }', b'  }',
+            b'        return _ret;', b'      } else {',
+            b'        if (!_net.isSignedinUser()) show_signout_dialog();',
+            b'      }', b'    } else {', b'      _regist_ranking = true;', b'    }', b'  }',
             b'  function checkRegistRanking() { return record_mode && eligible; }', b''))
 
     def test_local_round_gate_uses_local_backend_only_for_eligible_producer_and_keeps_other_policies(self):
@@ -157,7 +163,13 @@ class GameFixTests(unittest.TestCase):
                 raw = self.authored_post_game(newline)
                 fixed = fix_community_local_round_gate(raw)
                 expected = raw.replace(b'ranking_is_network_ok_with_sign_in() && !_net.getUgcRestricted()',
-                                       b'::g_ranking_manager.isInitialized()')
+                                       b'::g_ranking_manager && ::g_ranking_ctrl && ::g_ranking_manager.isInitialized()')
+                expected = expected.replace(b'      local _net = NetworkModule(null);' + newline, b'')
+                expected = expected.replace(b'if (!_net.isSignedinUser()) show_signout_dialog();', b'_regist_ranking = false;')
+                for word in (b'H', b'L'):
+                    account = b'::g_AccountId_' + word
+                    expected = expected.replace(b'= ' + account + b';',
+                        b'= typeof ' + account + b' == "integer" ? ' + account + b' : 0;')
                 for mode in (b'GameMode.ETC + _round_type', b'_gamemode'):
                     expected = expected.replace(b'this.TYPE_MODE_ARRAY_DEFAULT[' + mode + b']);',
                                                 b'this.TYPE_MODE_ARRAY_DEFAULT[' + mode + b'], LEADERBOARD_PLAYER_FILTER_MINE, true);')

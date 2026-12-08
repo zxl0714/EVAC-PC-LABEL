@@ -524,7 +524,10 @@ D3D12Presenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_sur
     if (REXCVAR_GET(amd_anti_lag)) REXLOG_INFO("AMD_ANTI_LAG backend=d3d12 active=false reason=adapter");
     EnableInputPacing(reflex_.active());
   }
-  is_vsync_implicit_out = false;
+  // The graphics plugin owns this setting. Resolve it before choosing which
+  // thread may wait for a synchronized Present.
+  paint_context_.sync_to_refresh = REXCVAR_QUERY(bool, vsync);
+  is_vsync_implicit_out = paint_context_.sync_to_refresh;
   return SurfacePaintConnectResult::kSuccess;
 }
 
@@ -1195,18 +1198,13 @@ Presenter::PaintResult D3D12Presenter::PaintAndPresentImpl(bool execute_ui_drawe
     ui_submission_tracker_.NextSubmission();
   }
   paint_context_.paint_submission_tracker.NextSubmission();
-  // Present as soon as possible, without waiting for vsync (the host refresh
-  // rate may be something like 144 Hz, which is not a multiple of the common
-  // 30 Hz or 60 Hz guest refresh rate), and allowing dropping outdated queued
-  // frames for lower latency. Also, if possible, allowing tearing to use
-  // variable refresh rate in borderless fullscreen (note that if DXGI
-  // fullscreen is ever used in, the allow tearing flag must not be passed in
-  // fullscreen, but DXGI fullscreen is largely unneeded with the flip
-  // presentation model used in Direct3D 12).
+  // DXGI requires a zero sync interval when tearing is requested.
+  const UINT sync_interval = paint_context_.sync_to_refresh ? 1 : 0;
+  const bool allow_tearing = !sync_interval && paint_context_.swap_chain_allows_tearing;
+  UINT present_flags = sync_interval ? 0 : DXGI_PRESENT_RESTART;
+  if (allow_tearing) present_flags |= DXGI_PRESENT_ALLOW_TEARING;
   const auto present_start_us = graphics::FrameTiming::NowMicros();
-  HRESULT present_result = paint_context_.swap_chain->Present(
-      0, DXGI_PRESENT_RESTART |
-             (paint_context_.swap_chain_allows_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0));
+  HRESULT present_result = paint_context_.swap_chain->Present(sync_interval, present_flags);
   const auto present_end_us = graphics::FrameTiming::NowMicros();
   if (present_result == S_OK && diagnostic_guest_drawn) GuestFramePresented();
   if (guest_output_properties.diagnostic_frame && current_paint_submission <= 131072 &&
@@ -1220,11 +1218,11 @@ Presenter::PaintResult D3D12Presenter::PaintAndPresentImpl(bool execute_ui_drawe
   if (const auto stats = frame_timing_.Observe(present_end_us)) {
     REXLOG_INFO("FRAME_DIAG stream=host_present intervals={} window_ms={:.1f} fps={:.2f} "
                 "mean_ms={:.3f} min_ms={:.3f} max_ms={:.3f} p95_upper_ms={:.2f} p99_upper_ms={:.2f} "
-                "over20={} over33={} over50={} present_busy_max_ms={:.3f} tearing={} max_at_us={}",
+                "over20={} over33={} over50={} present_busy_max_ms={:.3f} sync_interval={} tearing={} max_at_us={}",
                 stats->intervals, stats->elapsed_ms, stats->fps, stats->mean_ms,
                 stats->minimum_ms, stats->maximum_ms, stats->p95_upper_ms, stats->p99_upper_ms,
                 stats->over20, stats->over33, stats->over50, present_busy_max_ms_,
-                paint_context_.swap_chain_allows_tearing, stats->maximum_end_us);
+                sync_interval, allow_tearing, stats->maximum_end_us);
     // Raw OS display feedback, not another measure of Present CPU calls.
     // Failures and disjoint sequences are unavailable data, not zero frames.
     // PresentCount is an ID of the last displayed present, not a count of

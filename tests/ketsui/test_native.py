@@ -3068,7 +3068,7 @@ def printf_fixture():
     return packed
 
 
-def module_image_fixture(missing=False, data_fault=False):
+def module_image_fixture(missing=False, data_fault=False, with_stop=False):
     asm = SyntheticCode()
     asm.labels.update(cxa=4112, guard=4120, count=4400, argc=4408, argv=4416, pointer=4424)
     asm.emit('48 83 ec 08')
@@ -3090,9 +3090,11 @@ def module_image_fixture(missing=False, data_fault=False):
     asm.emit('48 8b 00 c3')
     asm.label('destructor')
     asm.emit('83 07 0a c3')
+    asm.label('stop')
+    asm.emit('b8 17 00 00 00 c3')  # Return 23 from DT_FINI.
     code = asm.finish()
     result = bytearray(struct.pack('<8s7Q32s', b'KTMODULE', 8192, 0, 2, 3, 2, 0, 0, bytes(32)))
-    result += struct.pack('<4Q', 0, 0, 1, 3)
+    result += struct.pack('<4Q', 0, asm.labels['stop'] if with_stop else 0, 3 if with_stop else 1, 3)
     result += struct.pack('<4Q', 0, 4096, 5, len(code)) + code
     data = bytearray(512)
     struct.pack_into('<I', data, 4432 - 4096, 42)
@@ -3113,7 +3115,7 @@ def module_image_fixture(missing=False, data_fault=False):
     return result
 
 
-def module_main_fixture(path='/app0/fixture.prx', *, late_imports=False):
+def module_main_fixture(path='/app0/fixture.prx', *, late_imports=False, restart=False):
     names = ['sceKernelLoadStartModule', 'sceKernelDlsym', '__cxa_finalize', '_Exit', '__stack_chk_guard']
     asm = SyntheticCode()
     asm.labels.update({name: 4112 + index * 8 for index, name in enumerate(names)})
@@ -3132,6 +3134,10 @@ def module_main_fixture(path='/app0/fixture.prx', *, late_imports=False):
         asm.emit('31 c9 45 31 c0')
         asm.relative('4c 8d 0d', 'result')
         asm.relative('ff 15', names[0])
+
+    if restart:
+        asm.labels['sceKernelStopUnloadModule'] = 4112 + len(names) * 8
+        names.append('sceKernelStopUnloadModule')
 
     def call(name, expected=0):
         asm.relative('ff 15', name)
@@ -3188,6 +3194,29 @@ def module_main_fixture(path='/app0/fixture.prx', *, late_imports=False):
     call(names[1], 0x80020003)
     asm.relative('48 83 3d', 'output', '00')
     asm.relative('0f 85', 'fail')
+    if restart:
+        def stop():
+            asm.emit('89 df 31 f6 31 d2 31 c9 45 31 c0')
+            asm.relative('4c 8d 0d', 'result')
+            call('sceKernelStopUnloadModule')
+
+        stop()  # The second load still holds a reference.
+        symbol('value_name')
+        stop()
+        asm.relative('83 3d', 'result', '17')
+        asm.relative('0f 85', 'fail')
+        asm.emit('89 df')
+        asm.relative('48 8d 35', 'value_name')
+        asm.relative('48 8d 15', 'output')
+        call(names[1], 0x80020003)
+        load()
+        asm.emit('85 c0')
+        asm.relative('0f 8e', 'fail')
+        asm.emit('39 d8')
+        asm.relative('0f 84', 'fail')
+        # A cached function pointer must see the fresh initializer's count.
+        asm.emit('41 ff d6 83 f8 2b')
+        asm.relative('0f 85', 'fail')
     asm.emit('bf 07 00 00 00')
     asm.relative('ff 15', '_Exit')
     asm.label('fail')
@@ -5786,6 +5815,11 @@ class RuntimeTests(unittest.TestCase):
             for selected_app, selected_patch in ((link, None), (app, parent)):
                 result = self.invoke(synthetic_probe(), app_directory=selected_app, patch_directory=selected_patch)
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+
+    def test_stop_and_reload_module_resets_data_and_retires_old_handle(self):
+        result = self.invoke(module_main_fixture(late_imports=True, restart=True), '--enter',
+                             modules={'fixture.prx.ktmodule': module_image_fixture(with_stop=True)})
+        self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
 
     def test_module_late_function_copied_pointer_and_data_import_binding(self):
         result = self.invoke(module_main_fixture(late_imports=True), '--enter', modules={'fixture.prx.ktmodule': module_image_fixture()})

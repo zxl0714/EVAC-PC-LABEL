@@ -184,6 +184,8 @@ struct Runtime {
     std::vector<Export> exports;
     std::string image_name = "eboot.bin";
     int module_handle{}, start_result{};
+    unsigned load_count{};
+    cave::ps4::ModuleRestartData restart_data;
     std::vector<StartupImage> startup_images;
     std::vector<std::unique_ptr<Runtime>> modules;
     ~Runtime() {
@@ -197,6 +199,7 @@ struct Runtime {
 Runtime* active_runtime{};
 std::array<std::atomic<Runtime*>, 16> module_images{};
 std::recursive_mutex module_gate;
+int next_module_handle = 0x100;
 std::filesystem::path module_directory;
 Runtime* ImageAt(std::uintptr_t address) {
     const auto contains = [&](Runtime* runtime) {
@@ -208,6 +211,7 @@ Runtime* ImageAt(std::uintptr_t address) {
     return nullptr;
 }
 int KT_SYSV NativeLoadStartModule(const char*, std::uint64_t, const void*, unsigned, const void*, int*);
+int KT_SYSV NativeStopUnloadModule(int, std::uint64_t, const void*, unsigned, const void*, int*);
 int KT_SYSV NativeDlsym(int, const char*, void**);
 thread_local int native_errno{};
 std::atomic<bool> terminal_log_test{}, terminal_log_announced{};
@@ -685,6 +689,7 @@ void RebindImports(Runtime& runtime) {
                 if (static_cast<std::uint64_t>(old) == expected) { ++data_slots; }
             }
         }
+        if (import.type == 1) import.address = target;
         import.pending = false;
     }
     if (functions || data_slots) {
@@ -770,6 +775,7 @@ void Load(Runtime& runtime, Reader& reader, bool module = false) {
         if (import.library == "libkernel" && import.module == "libkernel") {
             if (import.type == 2) {
                 if (import.nid.starts_with("wzvqT4UqKX8#")) { import.address = reinterpret_cast<std::uint64_t>(&NativeLoadStartModule); continue; }
+                if (import.nid.starts_with("QKd0qM58Qes#")) { import.address = reinterpret_cast<std::uint64_t>(&NativeStopUnloadModule); continue; }
                 if (import.nid.starts_with("LwG8g3niqwA#")) { import.address = reinterpret_cast<std::uint64_t>(&NativeDlsym); continue; }
             }
             if (import.type == 1 && import.nid.starts_with("f7uOxY9mM1U#")) {
@@ -880,7 +886,7 @@ void Load(Runtime& runtime, Reader& reader, bool module = false) {
         import.address = reinterpret_cast<std::uint64_t>(entry);
     }
     runtime.import_relocations = cave::ps4::ApplyImageRelocations(reader, header, runtime.image,
-                                                                 runtime.segments, runtime.imports);
+                                                                 runtime.segments, runtime.imports, module ? &runtime.restart_data : nullptr);
     std::uint64_t unwind_address{},unwind_size{};
     if(header.capabilities&2){unwind_address=reader.Value<std::uint64_t>();unwind_size=reader.Value<std::uint64_t>();}
     runtime.contract_sha256=(header.capabilities&4)?reader.Value<std::array<std::uint8_t,32>>():header.source_sha256;
@@ -1039,13 +1045,16 @@ __declspec(noinline) int LoadStartModuleImpl(const char* path, std::uint64_t byt
         if (module_directory.empty()) { UnsupportedApi("sceKernelLoadStartModule_no_prepared_directory", 0, caller); }
         std::lock_guard lock(module_gate);
         auto& owners = active_runtime->modules;
+        Runtime* module = nullptr;
         for (const auto& item : owners) {
             if (_stricmp(item->image_name.c_str(), name.c_str())) { continue; }
-            if (!item->started) { UnsupportedApi("native_module_recursive_start", static_cast<unsigned>(item->module_handle), caller); }
+            if (!item->module_handle) { module = item.get(); break; }
+            if (!item->started) return static_cast<int>(0x80020010u);
+            ++item->load_count;
             if (result) { *result = item->start_result; }
             return item->module_handle;
         }
-        if (owners.size() == module_images.size()) { return static_cast<int>(0x8002000cu); }
+        if (!module && owners.size() == module_images.size()) { return static_cast<int>(0x8002000cu); }
         const auto input = module_directory / std::filesystem::path(name + ".ktmodule");
         if (!std::filesystem::exists(input)) {
             if (NativeContentConfigured() && OpenNativeContentFile("/app0/" + name)) {
@@ -1054,16 +1063,22 @@ __declspec(noinline) int LoadStartModuleImpl(const char* path, std::uint64_t byt
             return static_cast<int>(0x80020002u);
         }
         CheckModulePath(input);
-        auto candidate = std::make_unique<Runtime>();
-        candidate->image_name = name;
-        Reader reader(input);
-        Load(*candidate, reader, true);
-        VerifyModuleSource(*candidate);
-        candidate->module_handle = 0x100 + static_cast<int>(owners.size());
-        auto* module = candidate.get();
-        const auto slot = owners.size();
-        owners.push_back(std::move(candidate));
-        module_images[slot].store(module, std::memory_order_release);
+        if (module) {
+            module->restart_data.Restore(module->image, module->imports);
+        } else {
+            auto candidate = std::make_unique<Runtime>();
+            candidate->image_name = name;
+            Reader reader(input);
+            Load(*candidate, reader, true);
+            VerifyModuleSource(*candidate);
+            candidate->restart_data.Capture(candidate->image, candidate->segments);
+            module = candidate.get();
+            const auto slot = owners.size();
+            owners.push_back(std::move(candidate));
+            module_images[slot].store(module, std::memory_order_release);
+        }
+        module->module_handle = next_module_handle++;
+        module->load_count = 1;
         published = true;
         // Resolve the newly published exports before its DT_INIT can call
         // back into another image through a copied function/data pointer.
@@ -1094,6 +1109,30 @@ int KT_SYSV NativeLoadStartModule(const char* path, std::uint64_t bytes, const v
     return LoadStartModuleImpl(path, bytes, argument, flags, options, result, __builtin_return_address(0));
 }
 
+int KT_SYSV NativeStopUnloadModule(int handle, std::uint64_t bytes, const void* argument,
+                                  unsigned flags, const void* options, int* result) {
+    if (!handle || flags || options || (bytes && !argument)) return static_cast<int>(0x80020016u);
+    if (result && !NativeMemoryWritable(result, sizeof(*result))) return static_cast<int>(0x8002000eu);
+    std::unique_lock lock(module_gate);
+    for (const auto& owner : active_runtime->modules) {
+        auto* module = owner.get();
+        if (module->module_handle != handle) continue;
+        if (!module->started) return static_cast<int>(0x80020010u);
+        if (--module->load_count) return 0;
+        module->started = false;
+        lock.unlock();
+        int stopped = 0;
+        if (module->module_info.flags & 2) {
+            using Finalizer = int (KT_SYSV *)(std::uint64_t, const void*, void*);
+            stopped = reinterpret_cast<Finalizer>(module->image + module->module_info.fini)(bytes, argument, nullptr);
+        }
+        lock.lock();
+        module->module_handle = 0;
+        return !result || CopyToNativeMemory(result, &stopped, sizeof(stopped)) ? 0 : static_cast<int>(0x8002000eu);
+    }
+    return static_cast<int>(0x80020003u);
+}
+
 void StartLinkedOriginalModules(Runtime& runtime) {
     const auto linked = cave::ps4::LinkedOriginalModules(runtime.contract_sha256);
     if (linked.empty()) return;
@@ -1110,6 +1149,7 @@ using cave::ps4::SymbolNid;
 __declspec(noinline) int DlsymImpl(int handle, const char* name, void** output, const void* caller) {
     try {
         if (!output) { return static_cast<int>(0x8002000eu); }
+        if (!handle) return static_cast<int>(0x80020003u);
         if (!name || !*name || strnlen_s(name, 4097) > 4096) { return static_cast<int>(0x80020016u); }
         std::lock_guard lock(module_gate);
         for (const auto& module : active_runtime->modules) {

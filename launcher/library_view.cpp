@@ -73,28 +73,28 @@ void Dot(QPainter& canvas,QPointF center,float radius,QRgb color) {
   canvas.drawEllipse(center,radius,radius);
 }
 
-void Button(QPainter& canvas,ViewRect r,std::wstring_view text,bool play=false,bool disabled=false,bool hovered=false) {
+void Button(QPainter& canvas,const DesktopPalette& colors,ViewRect r,std::wstring_view text,bool play=false,bool disabled=false,bool hovered=false) {
   play=play&&!disabled;
   hovered=hovered&&!disabled;
-  const auto fill=play?(hovered?0x3c7152:0x2f5b42):(disabled?0xe7ebe5:hovered?0xeaf2eb:0xffffff);
-  Box(canvas,r,fill,8,play?fill:(hovered?0x82a18a:0xd9dfd6));
+  const auto fill=play?(hovered?colors.action_hover:colors.action):(disabled?colors.disabled:hovered?colors.hover:colors.card);
+  Box(canvas,r,fill,8,play?fill:(hovered?colors.hover_border:colors.border));
   Text(canvas,text,{r.left+6,(r.top+r.bottom-16)/2,r.right-6,r.bottom},12,
-       play?0xffffff:(disabled?0x78857b:0x495a50),Qt::AlignHCenter);
+       play?colors.action_text:(disabled?colors.disabled_text:colors.secondary),Qt::AlignHCenter);
 }
 
-void SdojSwitch(QPainter& canvas,ViewRect r,bool enabled,bool hovered) {
+void SdojSwitch(QPainter& canvas,const DesktopPalette& colors,ViewRect r,bool enabled,bool hovered) {
   const auto height=r.bottom-r.top,radius=height/2;
-  Box(canvas,r,enabled?(hovered?0x2c513e:0x37644c):(hovered?0xd7ded9:0xe5e9e6),radius);
+  Box(canvas,r,enabled?(hovered?colors.action_hover:colors.action):(hovered?colors.hover:colors.disabled),radius);
   const float center=r.top+radius;
-  Dot(canvas,{enabled?r.right-radius:r.left+radius,center},radius-2.5f,enabled?0xffffff:0x69766d);
+  Dot(canvas,{enabled?r.right-radius:r.left+radius,center},radius-2.5f,enabled?colors.action_text:colors.muted_text);
   const float font=r.right-r.left>=50?10:9;
   Text(canvas,L"eandis",{r.left+(enabled?4:height),center-font*.61f,r.right-(enabled?height:4),r.bottom},
-       font,enabled?0xffffff:0x47564c,Qt::AlignHCenter);
+       font,enabled?colors.action_text:colors.secondary,Qt::AlignHCenter);
 }
-void ExternalLinkIcon(QPainter& canvas,ViewRect r,bool hovered) {
-  if(hovered)Box(canvas,r,0xeaf2eb,5);
+void ExternalLinkIcon(QPainter& canvas,const DesktopPalette& colors,ViewRect r,bool hovered) {
+  if(hovered)Box(canvas,r,colors.hover,5);
   const auto x=(r.left+r.right)/2,y=(r.top+r.bottom)/2;
-  const auto stroke=[&](QPointF a,QPointF b){Line(canvas,a,b,hovered?0x2f5b42:0x687b6d,1.3f);};
+  const auto stroke=[&](QPointF a,QPointF b){Line(canvas,a,b,hovered?colors.accent:colors.muted_text,1.3f);};
   stroke({x-5,y-4},{x-5,y+5}); stroke({x-5,y+5},{x+4,y+5}); stroke({x+4,y+5},{x+4,y});
   stroke({x-5,y-4},{x,y-4}); stroke({x-1,y+1},{x+6,y-6}); stroke({x+1,y-6},{x+6,y-6});
   stroke({x+6,y-6},{x+6,y-1});
@@ -280,6 +280,7 @@ bool DesktopFooterActions::AllowsFocus(int slot) const {
 void LibraryRenderer::Card(QPainter& canvas,const std::vector<Row>& rows,
             size_t index,ViewRect rectangle,size_t selected,int hover,bool hidden,
             bool sdoj_external,ExternalHit external_hover) {
+    const auto& colors=Colors();
     const auto& game=LauncherCatalogue()[index];const bool soon=game.coming_soon;
     const bool sdoj=game.id=="sdoj" && rows[index].inspection.state!="not_built";
     const auto project=RecompProject(game,sdoj_external);
@@ -290,9 +291,9 @@ void LibraryRenderer::Card(QPainter& canvas,const std::vector<Row>& rows,
     const auto subtitle=arcade?std::wstring(arcade->project_name):Wide(game.name);
     const bool missing=cave::launcher::MissingGameData(rows[index].inspection);
     const bool muted=soon||missing||hidden;
-    const auto color=muted?0xf6f7f4:0xffffff;
+    const auto color=muted?colors.muted_card:colors.card;
     Box(canvas,rectangle,color,13);
-    const auto border=selected==index?0x37644c:(hover==int(index)?0xa0b1a3:0xdee3db);
+    const auto border=selected==index?colors.selection:(hover==int(index)?colors.hover_border:colors.border);
     const auto inset=cave::launcher::kCoverInset;
     const ViewRect art{rectangle.left+inset,rectangle.top+inset,rectangle.right-inset,rectangle.bottom-74};
     const auto& bitmap=Image(index,muted);
@@ -310,19 +311,21 @@ void LibraryRenderer::Card(QPainter& canvas,const std::vector<Row>& rows,
     canvas.restore();
     if(soon || hidden) {
       const ViewRect label{art.left,art.bottom-29,art.right,art.bottom};
-      canvas.fillRect(Rect(label),QColor(243,244,240,222));
-      Text(canvas,T(hidden?L"已隐藏":L"敬请期待"),{label.left+10,label.top+6,label.right-10,label.bottom},11,0x647168);
+      auto label_color=QColor::fromRgb(colors.background);
+      label_color.setAlpha(222);
+      canvas.fillRect(Rect(label),label_color);
+      Text(canvas,T(hidden?L"已隐藏":L"敬请期待"),{label.left+10,label.top+6,label.right-10,label.bottom},11,colors.muted_text);
     }
     const auto left=rectangle.left+12;
     const auto title_right=show_project?project_icon.left-4:rectangle.right-12;
     Text(canvas,Wide(game.DisplayName()),{left,rectangle.bottom-64,title_right,rectangle.bottom-27},
-        13,muted?0x647168:(selected==index?0x2f5b42:0x23312d),Qt::AlignLeft,true);
-    if(show_project)ExternalLinkIcon(canvas,project_icon,project_hover);
+        13,muted?colors.muted_text:(selected==index?colors.accent:colors.text),Qt::AlignLeft,true);
+    if(show_project)ExternalLinkIcon(canvas,colors,project_icon,project_hover);
     const auto subtitle_top=rectangle.bottom-24;
     const auto switch_bounds=LayoutSdojSwitch(rectangle);
     const auto subtitle_right=sdoj?switch_bounds.left-4:rectangle.right-12;
-    Text(canvas,subtitle,{left,subtitle_top,subtitle_right,subtitle_top+14},10,0x748179);
-    if(sdoj)SdojSwitch(canvas,switch_bounds,sdoj_external,external_hover.control==ExternalControl::SdojToggle);
+    Text(canvas,subtitle,{left,subtitle_top,subtitle_right,subtitle_top+14},10,colors.muted_text);
+    if(sdoj)SdojSwitch(canvas,colors,switch_bounds,sdoj_external,external_hover.control==ExternalControl::SdojToggle);
     Outline(canvas,rectangle,border,13,selected==index?2.5f:1.f);
   }
 void LibraryRenderer::DrawBigPicture(QPainter& canvas, const BigPictureLayout& view,
@@ -411,14 +414,22 @@ void LibraryRenderer::Draw(QPainter& canvas,const Layout& layout,const std::vect
             std::wstring_view message,std::string_view running_game,bool preview,int focus,
             std::wstring_view override_hint,const cave::launcher::GameLibrary* library,bool update_ready,
             const CardDrag* drag,int button_hover,bool sdoj_external,ExternalHit external_hover) {
+    const auto& colors=Colors();
     const bool running=!running_game.empty();
     canvas.setRenderHints(QPainter::Antialiasing|QPainter::SmoothPixmapTransform);
     const auto margin=layout.margin();
-    Box(canvas,{0,0,layout.width,layout.height},0xf3f4f0);
+    Box(canvas,{0,0,layout.width,layout.height},colors.background);
     if(logo.isNull())logo=LoadImage(kBrandLogoResource,"evac-logo.png");
+    if(dark && dark_logo.isNull()) {
+      dark_logo=logo.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+      QPainter tint(&dark_logo);
+      tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
+      tint.fillRect(dark_logo.rect(),QColor::fromRgb(colors.text));
+    }
+    const auto& brand_image=dark?dark_logo:logo;
     const auto brand=layout.brand();
     const auto scale=std::min((brand.right-brand.left)/logo.width(),(brand.bottom-brand.top)/logo.height());
-    canvas.drawImage(QRectF(brand.left,brand.top,logo.width()*scale,logo.height()*scale),logo);
+    canvas.drawImage(QRectF(brand.left,brand.top,logo.width()*scale,logo.height()*scale),brand_image);
     const std::array language_codes{L"CN",L"EN",L"JP"};
     const std::array language_choices{Language::Chinese,Language::English,Language::Japanese};
     for(size_t index=0;index<language_choices.size();++index) {
@@ -426,18 +437,18 @@ void LibraryRenderer::Draw(QPainter& canvas,const Layout& layout,const std::vect
       const bool active=language==language_choices[index];
       const bool focused=focus==10+int(index);
       Text(canvas,language_codes[index],{rectangle.left,rectangle.top+4,rectangle.right,rectangle.bottom},12,
-          active?0x2f5b42:(busy||running?0xadb5ad:0x7d8881),Qt::AlignHCenter);
+          active?colors.accent:(busy||running?colors.disabled_text:colors.muted_text),Qt::AlignHCenter);
       if(active||focused) {
         Line(canvas,{rectangle.left+11,rectangle.bottom-3},{rectangle.right-11,rectangle.bottom-3},
-             active?0x2f5b42:0x7d8881,active?2.f:1.f);
+             active?colors.accent:colors.muted_text,active?2.f:1.f);
       }
       if(index+1<language_choices.size())
-        Text(canvas,L"/",{rectangle.right,rectangle.top+4,rectangle.right+10,rectangle.bottom},12,0xb7bfb5,Qt::AlignHCenter);
+        Text(canvas,L"/",{rectangle.right,rectangle.top+4,rectangle.right+10,rectangle.bottom},12,colors.hover_border,Qt::AlignHCenter);
     }
     if(library) {
       const auto eye=layout.hidden_games();
       const QPointF center=Rect(eye).center();
-      const auto color=library->show_hidden?0x2f5b42:0x7d8881;
+      const auto color=library->show_hidden?colors.accent:colors.muted_text;
       canvas.setPen(QPen(QColor::fromRgb(color),1.35));
       canvas.setBrush(Qt::NoBrush);
       canvas.drawEllipse(center,8.,5.);
@@ -447,31 +458,31 @@ void LibraryRenderer::Draw(QPainter& canvas,const Layout& layout,const std::vect
     if(update_ready)Dot(canvas,Rect(layout.update_badge()).center(),4.5f,0xb93836);
     {
       const auto r=layout.nickname();
-      Box(canvas,r,busy||running?0xf3f4f0:0xffffff,0,focus==2?0x37644c:0xd9dfd6);
-      if(preview)Text(canvas,L"Player",{r.left+6,r.top+6,r.right-6,r.bottom},13,0x23312d);
+      Box(canvas,r,busy||running?colors.background:colors.card,0,focus==2?colors.selection:colors.border);
+      if(preview)Text(canvas,L"Player",{r.left+6,r.top+6,r.right-6,r.bottom},13,colors.text);
     }
     if(preview) {
-      Button(canvas,layout.fullscreen(),L"1280 × 720     ▾");
-      Button(canvas,layout.save(),T(L"保存"),false,true);
+      Button(canvas,colors,layout.fullscreen(),L"1280 × 720     ▾");
+      Button(canvas,colors,layout.save(),T(L"保存"),false,true);
     }
-    Text(canvas,T(L"排行榜昵称"),layout.nickname_label(),10,0x627368);
+    Text(canvas,T(L"排行榜昵称"),layout.nickname_label(),10,colors.muted_text);
     canvas.save();
     canvas.setClipRect(Rect({0,layout.header()-2,layout.width,layout.footer()}),Qt::IntersectClip);
     for (size_t position=0;position<layout.game_count;++position) {
       const auto index=library?library->visible[position]:position;
       const auto rectangle=layout.card(position);if(rectangle.bottom<layout.header() || rectangle.top>layout.footer())continue;
       if(drag && drag->game==index) {
-        Box(canvas,rectangle,0xe7ece5,13,0xb4c3b5);
+        Box(canvas,rectangle,colors.hover,13,colors.hover_border);
         continue;
       }
       Card(canvas,rows,index,rectangle,selected,hover,library&&library->Hidden(index),sdoj_external,external_hover);
     }
     if(drag) {
-      if(drag->insertion)Box(canvas,*drag->insertion,0x37644c,2);
+      if(drag->insertion)Box(canvas,*drag->insertion,colors.selection,2);
       const auto r=drag->rectangle;
       canvas.save();
       canvas.setOpacity(.12);
-      Box(canvas,{r.left-3,r.top+3,r.right+3,r.bottom+9},0x23312d,16);
+      Box(canvas,{r.left-3,r.top+3,r.right+3,r.bottom+9},colors.text,16);
       canvas.setOpacity(.94);
       Card(canvas,rows,drag->game,r,drag->game,-1,library&&library->Hidden(drag->game),sdoj_external);
       canvas.restore();
@@ -490,32 +501,32 @@ void LibraryRenderer::Draw(QPainter& canvas,const Layout& layout,const std::vect
     const bool stacked=show_project && project_link.left==margin;
     const float offset=stacked?13.f:0.f;
     Text(canvas,has_games?Wide(LauncherCatalogue()[selected].DisplayName()):T(L"没有显示的游戏"),
-        {margin,layout.height-105-offset,layout.play().left-18,layout.height-76-offset},18,0x23312d);
+        {margin,layout.height-105-offset,layout.play().left-18,layout.height-76-offset},18,colors.text);
     const auto status=running?T(L"请先退出正在运行的游戏"):busy?T(L"正在读取／校验所选游戏…"):
         external?L"SDOJ-Recomp (eandis)":has_games?Status(inspection,language):L"";
     const auto status_right=show_project && !stacked?project_link.left-8:layout.play().left-18;
     Text(canvas,status,{margin,layout.height-80-offset,status_right,layout.height-64-offset},
-        11,CanPlay(inspection)?0x356c4b:0x90754f);
+        11,CanPlay(inspection)?colors.accent:colors.warning);
     if(show_project && project_link.right>project_link.left)
-      Text(canvas,project,project_link,11,external_hover.control==ExternalControl::ProjectLink?0x254b35:0x37644c,
+      Text(canvas,project,project_link,11,external_hover.control==ExternalControl::ProjectLink?colors.accent:colors.selection,
           Qt::AlignLeft,false,true);
-    Button(canvas,layout.play(),running?T(L"游戏运行中"):setup?T(FindArcadeRecomp(inspection.game)->setup_title):T(L"启动游戏"),true,
+    Button(canvas,colors,layout.play(),running?T(L"游戏运行中"):setup?T(FindArcadeRecomp(inspection.game)->setup_title):T(L"启动游戏"),true,
         !actions.launch,button_hover==8);
-    Button(canvas,layout.data(),T(L"游戏数据…"),false,
+    Button(canvas,colors,layout.data(),T(L"游戏数据…"),false,
         !actions.data,button_hover==6);
-    Button(canvas,layout.file_upload(),T(L"上传文件"),false,!actions.upload_file,button_hover==7);
-    Button(canvas,layout.controls(),T(L"输入设置"),false,!actions.controls,button_hover==13);
-    Button(canvas,layout.config(),T(L"配置文件"),false,false,button_hover==4);
-    Button(canvas,layout.logs(),T(L"上传日志"),false,!actions.upload_logs,button_hover==5);
-    Button(canvas,layout.big_picture_button(),T(L"大屏模式"),false,!actions.big_picture,button_hover==9);
+    Button(canvas,colors,layout.file_upload(),T(L"上传文件"),false,!actions.upload_file,button_hover==7);
+    Button(canvas,colors,layout.controls(),T(L"输入设置"),false,!actions.controls,button_hover==13);
+    Button(canvas,colors,layout.config(),T(L"配置文件"),false,false,button_hover==4);
+    Button(canvas,colors,layout.logs(),T(L"上传日志"),false,!actions.upload_logs,button_hover==5);
+    Button(canvas,colors,layout.big_picture_button(),T(L"大屏模式"),false,!actions.big_picture,button_hover==9);
     if ((focus>=4 && focus<10) || focus==13 || focus==14 || (focus==15 && update_ready) ||
         (focus==kProjectLinkFocus && show_project)) {
       const auto rectangle=focus==kProjectLinkFocus?project_link:layout.focus_button(focus);
-      Outline(canvas,{rectangle.left-3,rectangle.top-3,rectangle.right+3,rectangle.bottom+3},0x37644c,10,2);
+      Outline(canvas,{rectangle.left-3,rectangle.top-3,rectangle.right+3,rectangle.bottom+3},colors.selection,10,2);
     }
     const auto music_warning=cave::launcher::ArrangeWarning(rows[selected].arrange,language);
     Text(canvas,!busy && !music_warning.empty()?music_warning:busy||running||override_hint.empty()?message:override_hint,
-        {margin,layout.height-62,layout.play().left-18,layout.height-46},11,0x7d8881);
-    if (preview) Text(canvas,T(L"视觉预览 · 安装状态为示例"),{margin+200,layout.height-12,layout.width-margin,layout.height},10,0x939d94,Qt::AlignRight);
+        {margin,layout.height-62,layout.play().left-18,layout.height-46},11,colors.muted_text);
+    if (preview) Text(canvas,T(L"视觉预览 · 安装状态为示例"),{margin+200,layout.height-12,layout.width-margin,layout.height},10,colors.muted_text,Qt::AlignRight);
   }
 } // namespace cave::launcher

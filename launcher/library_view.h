@@ -3,6 +3,7 @@
 #include "launcher/big_picture.h"
 #include "launcher/arrange_status.h"
 #include "launcher/data_state.h"
+#include "launcher/desktop_palette.h"
 #include <QImage>
 #include <QPainter>
 
@@ -39,6 +40,9 @@ DesktopFooterActions FooterActions(const Game* game,const Inspection& inspection
 class LibraryRenderer {
  public:
   explicit LibraryRenderer(const Language& language,LauncherFeatures features={}):language(language),features(features) {}
+  void SetDesktopTheme(const Ini& ini) { dark=DarkDesktop(ini); }
+  bool IsDark() const { return dark; }
+  const DesktopPalette& Colors() const {return dark?kDarkDesktop:kLightDesktop;}
   void Draw(QPainter& canvas,const Layout& layout,const std::vector<Row>& rows,size_t selected,int hover,bool busy,
             std::wstring_view message,std::string_view running_game={},bool preview=false,int focus=0,
             std::wstring_view override_hint={},const GameLibrary* library=nullptr,bool update_ready=false,
@@ -50,7 +54,8 @@ class LibraryRenderer {
   const Language& language;
   LauncherFeatures features;
   const wchar_t* T(std::wstring_view key) const {return Translate(language,key);}
-  QImage logo;
+  bool dark=false;
+  QImage logo, dark_logo;
   std::vector<QImage> covers{LauncherCatalogue().size()}, grey_covers{LauncherCatalogue().size()};
   void Card(QPainter& canvas,const std::vector<Row>& rows,size_t index,ViewRect rectangle,size_t selected,int hover,
             bool hidden,bool sdoj_external,ExternalHit external_hover={});

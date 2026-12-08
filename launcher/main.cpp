@@ -636,7 +636,6 @@ class App : public RunningGame {
         0,0,0,0,hwnd,reinterpret_cast<HMENU>(kSaveControl),instance,nullptr);
     if(!fullscreen_control||!nickname_control||!save_control)throw std::runtime_error("Cannot create quick settings");
     SendMessageW(nickname_control,EM_SETLIMITTEXT,64,0);
-    form_background=CreateSolidBrush(RGB(243,244,240));
     PositionPreferences();ReloadPreferences();
   }
   void PositionPreferences(UINT dpi=0) {
@@ -721,6 +720,9 @@ class App : public RunningGame {
     try {
       preferences_text=Ini::ReadText(EnsureConfig(options.root));
       const auto ini=Ini::Parse(preferences_text);const auto settings=ResolveSharedSettings(ini);
+      renderer.SetDesktopTheme(ini);
+      const BOOL dark=DarkDesktop(ini);
+      DwmSetWindowAttribute(hwnd,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
       menu_keys=settings.keyboard;
       if(menu_controller)menu_controller->SetMappings(ControllerMappings(ini));
       sdoj_external=cave::launcher::ReadSdojRecomp(ini);
@@ -1311,15 +1313,27 @@ class App : public RunningGame {
       const auto scale=float(GetDpiForWindow(hwnd))/96;
       game=GameAt(client.x/scale,client.y/scale);
     }
-    if(!game)return;
     const auto menu=CreatePopupMenu();
     if(!menu)throw std::runtime_error("Cannot create game menu");
-    AppendMenuW(menu,MF_STRING|(LauncherCatalogue()[*game].coming_soon?MF_GRAYED:0),2,T(L"游戏数据详情"));
-    AppendMenuW(menu,MF_STRING,1,T(library.Hidden(*game)?L"取消隐藏":L"隐藏游戏"));
+    if(game) {
+      AppendMenuW(menu,MF_STRING|(LauncherCatalogue()[*game].coming_soon?MF_GRAYED:0),2,T(L"游戏数据详情"));
+      AppendMenuW(menu,MF_STRING,1,T(library.Hidden(*game)?L"取消隐藏":L"隐藏游戏"));
+      AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+    }
+    AppendMenuW(menu,MF_STRING|(renderer.IsDark()?MF_CHECKED:0),3,T(L"深色主题"));
     const auto action=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,screen.x,screen.y,0,hwnd,nullptr);
     DestroyMenu(menu);
-    if(action==1)ToggleGameHidden(*game);
-    else if(action==2)ShowDetails(*game);
+    if(action==1 && game)ToggleGameHidden(*game);
+    else if(action==2 && game)ShowDetails(*game);
+    else if(action==3) {
+      const BOOL dark=!renderer.IsDark();
+      const std::array edits{IniEdit{"collection","theme",dark?"dark":"light"}};
+      UpdateConfig(options.root,Ini::ReadText(EnsureConfig(options.root)),edits);
+      preferences_text=Ini::ReadText(ConfigPath(options.root));
+      renderer.SetDesktopTheme(Ini::Parse(preferences_text));
+      DwmSetWindowAttribute(hwnd,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
+      RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+    }
   }
   void EnsureVisible() {
     if(BigPicture()){InvalidateRect(hwnd,nullptr,FALSE);return;}
@@ -1642,12 +1656,18 @@ class App : public RunningGame {
           if(SendMessageW(app->fullscreen_control,CB_GETDROPPEDSTATE,0,0))
             SendMessageW(app->fullscreen_control,CB_SETTOPINDEX,0,0);
           return 0;
-        case WM_CTLCOLORLISTBOX:
-          SetBkColor(reinterpret_cast<HDC>(first),RGB(255,255,255));SetTextColor(reinterpret_cast<HDC>(first),RGB(35,49,45));
-          return reinterpret_cast<LRESULT>(GetStockObject(WHITE_BRUSH));
-        case WM_CTLCOLORBTN:case WM_CTLCOLORSTATIC:
-          SetBkColor(reinterpret_cast<HDC>(first),RGB(243,244,240));SetTextColor(reinterpret_cast<HDC>(first),RGB(73,90,80));
-          return reinterpret_cast<LRESULT>(app->form_background);
+        case WM_CTLCOLOREDIT:case WM_CTLCOLORLISTBOX:
+        case WM_CTLCOLORBTN:case WM_CTLCOLORSTATIC: {
+          const auto& colors=app->renderer.Colors();
+          const bool field=message==WM_CTLCOLOREDIT || message==WM_CTLCOLORLISTBOX;
+          const auto background=field?colors.card:colors.background;
+          const auto text=field?colors.text:colors.secondary;
+          const auto dc=reinterpret_cast<HDC>(first);
+          const COLORREF fill=RGB(qRed(background),qGreen(background),qBlue(background));
+          SetBkColor(dc,fill);SetDCBrushColor(dc,fill);
+          SetTextColor(dc,RGB(qRed(text),qGreen(text),qBlue(text)));
+          return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
+        }
         case kWorkDone:app->Complete();return 0;
         case kCopyProgress:
           if(app->work && app->work->copying && !app->close_requested) {
@@ -1668,7 +1688,7 @@ class App : public RunningGame {
           if(app->work && app->work->copying) {app->close_requested=true;app->work->cancelled=true;app->message=T(L"正在取消复制，请稍候…");InvalidateRect(window,nullptr,FALSE);return 0;}
           if(app->child){ShowWindow(window,SW_HIDE);return 0;}DestroyWindow(window);return 0;
         case WM_DESTROY:if(app->work)app->work->alive=false;app->PersistSelection();
-          if(app->form_font)DeleteObject(app->form_font);if(app->form_background)DeleteObject(app->form_background);
+          if(app->form_font)DeleteObject(app->form_font);
           PostQuitMessage(0);return 0;
       }
     }catch(const std::exception& error){Log(app->options.root,error.what());Error(window,error.what());return 0;}
@@ -1686,7 +1706,6 @@ class App : public RunningGame {
   HWND fullscreen_control{},nickname_control{},save_control{};
   std::vector<DisplaySelection> display_choices;
   HFONT form_font{};
-  HBRUSH form_background{};
   bool preferences_available{},preferences_dirty{},loading_preferences{};
   std::string preferences_text;
   std::wstring override_hint;
@@ -1736,6 +1755,7 @@ void Preview(const Options& options) {
   const UINT width=portrait?720:1080, height=portrait?1280:900;
   LibraryRenderer renderer{language};
   QImage bitmap(width,height,QImage::Format_RGB32);
+  renderer.SetDesktopTheme(ini);
   QPainter canvas(&bitmap);
   size_t selected=1;
   if(!options.selection.empty())for(size_t index=0;index<LauncherCatalogue().size();++index)

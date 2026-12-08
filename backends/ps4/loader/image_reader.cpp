@@ -103,8 +103,36 @@ void ReadImageSymbols(Reader& reader, const Header& header, const ModuleMetadata
     }
 }
 
+namespace {
+void ApplyRelocation(unsigned char* base, const Relocation& relocation, std::span<const Import> imports) {
+    std::uint64_t value = relocation.value;
+    if (relocation.kind == 0) value += reinterpret_cast<std::uint64_t>(base);
+    if (relocation.kind == 1) value = imports[static_cast<std::size_t>(relocation.value)].address;
+    value += static_cast<std::uint64_t>(relocation.addend);
+    std::memcpy(base + relocation.address, &value, sizeof(value));
+}
+}
+
+void ModuleRestartData::Capture(const unsigned char* base, std::span<const Segment> segments) {
+    for (const auto& segment : segments) {
+        if (!(segment.flags & 2)) continue;
+        const auto* start = base + segment.address;
+        data.push_back({segment, {start, start + segment.file_size}});
+    }
+}
+
+void ModuleRestartData::Restore(unsigned char* base, std::span<const Import> imports) const {
+    for (const auto& [segment, initialized] : data) {
+        auto* start = base + segment.address;
+        if (!initialized.empty()) std::memcpy(start, initialized.data(), initialized.size());
+        std::memset(start + initialized.size(), 0, segment.memory_size - initialized.size());
+    }
+    for (const auto& relocation : relocations) ApplyRelocation(base, relocation, imports);
+}
+
 std::vector<Relocation> ApplyImageRelocations(Reader& reader, const Header& header, unsigned char* base,
-                                              std::span<const Segment> segments, std::span<const Import> imports) {
+                                              std::span<const Segment> segments, std::span<const Import> imports,
+                                              ModuleRestartData* restart) {
     std::vector<Relocation> import_relocations;
     for (std::uint64_t i = 0; i < header.relocations; ++i) {
         const auto relocation = reader.Value<Relocation>();
@@ -112,15 +140,14 @@ std::vector<Relocation> ApplyImageRelocations(Reader& reader, const Header& head
             (relocation.kind == 1 && relocation.value >= imports.size())) {
             throw std::runtime_error("Invalid native probe relocation");
         }
-        std::uint64_t value = relocation.value;
-        if (relocation.kind == 0) {
-            value += reinterpret_cast<std::uint64_t>(base);
-        } else if (relocation.kind == 1) {
-            value = imports[static_cast<std::size_t>(value)].address;
-            import_relocations.push_back(relocation);
+        if (relocation.kind == 1) import_relocations.push_back(relocation);
+        if (restart && std::any_of(segments.begin(), segments.end(), [&](const Segment& segment) {
+            return (segment.flags & 2) && relocation.address >= segment.address &&
+                   relocation.address - segment.address < segment.memory_size;
+        })) {
+            restart->relocations.push_back(relocation);
         }
-        value += static_cast<std::uint64_t>(relocation.addend);
-        std::memcpy(base + relocation.address, &value, 8);
+        ApplyRelocation(base, relocation, imports);
     }
     return import_relocations;
 }

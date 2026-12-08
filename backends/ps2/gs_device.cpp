@@ -235,6 +235,11 @@ ParallelGS::ScanoutResult GsDevice::Impl::ScanoutFlushed(const GsFrame& request,
     info.phase=request.field&1u;
     info.dst_layout=layout;info.dst_stage=stage;info.dst_access=access;
     info.adapt_to_internal_horizontal_resolution=true;
+    // Non-interlaced NTSC can use part of the horizontal overscan for the HUD.
+    info.overscan = !registers.smode2.INT && registers.smode1.CMOD == SMODE1Bits::CMOD_NTSC &&
+        ((registers.pmode.EN1 && registers.display1.DW + 1 > 2560) ||
+         (registers.pmode.EN2 && registers.display2.DW + 1 > 2560));
+    info.raw_circuit_scanout = info.overscan;
     // These 2D games render a complete framebuffer in FIELD mode. Preserve
     // each frame's 30 Hz flicker effects instead of weaving alternating shadow
     // fields together. The renderer keeps normal interlaced FRAME mode intact.

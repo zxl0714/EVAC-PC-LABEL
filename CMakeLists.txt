@@ -89,7 +89,7 @@ if(CAVE_BUILD_LAUNCHER)
   # RC does not report RCDATA dependencies to Ninja. Recompile the embedded
   # resource when source image bytes change, even if the RC text is identical.
   set_source_files_properties("${CMAKE_BINARY_DIR}/include/artwork.rc" PROPERTIES OBJECT_DEPENDS "${LAUNCHER_ART}")
-  add_executable(cave_launcher WIN32 launcher/main.cpp launcher/library_view.cpp launcher/input_settings.cpp "${CMAKE_BINARY_DIR}/include/artwork.rc" "${CMAKE_BINARY_DIR}/include/artwork.h")
+  add_executable(cave_launcher WIN32 launcher/main.cpp launcher/library_view.cpp launcher/input_settings.cpp launcher/sdoj_recomp.cpp "${CMAKE_BINARY_DIR}/include/artwork.rc" "${CMAKE_BINARY_DIR}/include/artwork.h")
   target_compile_definitions(cave_launcher PRIVATE QT_NO_KEYWORDS)
   include(cmake/LauncherQt.cmake)
   evac_deploy_windows_launcher(cave_launcher)

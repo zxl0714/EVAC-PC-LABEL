@@ -132,7 +132,7 @@ if(CAVE_BUILD_LAUNCHER)
   target_include_directories(cave_player_reports PUBLIC "${PROJECT_SOURCE_DIR}/third_party/rexglue/thirdparty/inja/third_party/include"
     PRIVATE "${PROJECT_SOURCE_DIR}/third_party/ps2/libchdr/deps/miniz-3.1.1")
   target_compile_definitions(cave_player_reports PRIVATE EVAC_PACKAGE_VERSION="${PROJECT_VERSION}")
-  add_executable(evac_linux_launcher launcher/external_game_exit_linux.cpp launcher/update_dialog_linux.cpp launcher/report_dialog_linux.cpp launcher/linux.cpp launcher/input_settings.cpp launcher/ps4_import.cpp launcher/library_view.cpp launcher/dodonpachi_data.cpp "${CMAKE_BINARY_DIR}/include/artwork.h")
+  add_executable(evac_linux_launcher launcher/external_game_exit_linux.cpp launcher/update_dialog_linux.cpp launcher/report_dialog_linux.cpp launcher/linux.cpp launcher/input_settings.cpp launcher/ps4_import.cpp launcher/library_view.cpp launcher/dodonpachi_data.cpp launcher/sdoj_recomp.cpp "${CMAKE_BINARY_DIR}/include/artwork.h")
   target_include_directories(evac_linux_launcher PRIVATE "${CMAKE_BINARY_DIR}/include")
   target_link_libraries(evac_linux_launcher PRIVATE cave_linux_update cave_player_reports PkgConfig::XCB SDL3::SDL3-static cave_common cave_xbox_import Qt6::Widgets Qt6::Concurrent)
   target_compile_definitions(evac_linux_launcher PRIVATE QT_NO_KEYWORDS EVAC_PACKAGE_VERSION="${PROJECT_VERSION}")

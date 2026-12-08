@@ -790,6 +790,16 @@
  	cmd.set_specialization_constant(2, base_desc.bitbltbuf.desc.DPSM);
  	cmd.set_specialization_constant(3, vram_size - 1);
  	cmd.set_specialization_constant(4, base_desc.trxdir.desc.XDIR);
+@@ -4805,6 +4802,8 @@
+ 
+ 	if (info.raw_circuit_scanout &&
+-	    !info.crtc_offsets && !info.overscan &&
++	    // The selected TV aperture bounds the raw circuit below. Returning the
++	    // circuit itself omits unused overscan borders on progressive output.
++	    !info.crtc_offsets &&
+ 	    info.adapt_to_internal_horizontal_resolution &&
+ 	    !force_deinterlace && !is_interlaced && !priv.extwrite.WRITE)
+ 	{
 --- a/Granite/vulkan/wsi.hpp
 +++ b/Granite/vulkan/wsi.hpp
 @@ -128,6 +128,7 @@

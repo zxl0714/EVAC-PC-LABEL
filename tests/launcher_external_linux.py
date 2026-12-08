@@ -1,5 +1,6 @@
 """Exercise the Linux launcher against the directory layouts shipped by external projects."""
 from pathlib import Path
+import os
 import select
 import subprocess
 import sys
@@ -22,10 +23,12 @@ class ExternalLaunchTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name) / "Install"
         self.root.mkdir()
+        self.environment = dict(os.environ)
+        self.environment.pop("REX_INPUT_BACKEND", None)
 
     def launch(self, game, *args, success=True):
         result = subprocess.run([LAUNCHER, "--root", self.root, "--game", game, *args],
-                                cwd=self.root.parent, capture_output=True, text=True, timeout=15)
+                                cwd=self.root.parent, env=self.environment, capture_output=True, text=True, timeout=15)
         if success:
             self.assertEqual(result.returncode, 0, result.stderr)
             return result.stdout.splitlines()
@@ -116,6 +119,12 @@ class ExternalLaunchTest(unittest.TestCase):
                          "--window_height=720"):
             self.assertIn(argument, result)
         self.assertFalse(any(arg.startswith("--game_data_root=") for arg in result))
+        for settings in ('input_backend="xinput"\n', '[input]\nbackend="sdl"\n'):
+            (directory / "saidaioujou_recomp_tu1.toml").write_text(settings)
+            self.assertFalse(any(arg.startswith("--input_backend=") for arg in self.launch("sdoj")))
+        (directory / "saidaioujou_recomp_tu1.toml").unlink()
+        self.environment["REX_INPUT_BACKEND"] = "sdl"
+        self.assertFalse(any(arg.startswith("--input_backend=") for arg in self.launch("sdoj")))
         manifest.write_text("ketsui\n")
         self.assertIn("This build does not include this game", self.launch("sdoj", success=False))
 

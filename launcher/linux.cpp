@@ -521,6 +521,7 @@ private:
     }
     void ApplyPreferences() {
         const auto settings=ResolveSharedSettings(preferences);
+        renderer.SetDesktopTheme(preferences);
         language=options.language.value_or(ReadLanguage(preferences));
         mode=ReadBigPictureMode(preferences);
         eandis=ReadSdojRecomp(preferences);
@@ -549,11 +550,18 @@ private:
         font.setFamilies({"Segoe UI","Selawik","Noto Sans CJK JP","sans-serif"});
         font.setPixelSize(13);
         nickname.setFont(font);save.setFont(font);display.setFont(font);
-        setStyleSheet("QLineEdit{background:white;color:#23312d;border:1px solid #d9dfd6;padding:0 6px;}"
-                      "QPushButton{border:1px solid #d9dfd6;border-radius:3px;background:white;color:#495a50;}"
-                      "QPushButton:disabled{color:#879089;background:#fafafa;}"
-                      "QComboBox{background:white;color:#23312d;}"
-                      "QLineEdit:focus,QPushButton:focus,QComboBox:focus{border:1px solid #37644c;}");
+        const auto& colors=renderer.Colors();
+        const auto hex=[](QRgb color){return QColor::fromRgb(color).name();};
+        const auto style=QStringLiteral(
+            "QLineEdit{background:%1;color:%2;border:1px solid %3;padding:0 6px;}"
+            "QPushButton{border:1px solid %3;border-radius:3px;background:%1;color:%4;}"
+            "QPushButton:disabled{color:%5;background:%6;}"
+            "QComboBox,QComboBox QAbstractItemView{background:%1;color:%2;}"
+            "QLineEdit:focus,QPushButton:focus,QComboBox:focus{border:1px solid %7;}");
+        // Keep this palette local to the desktop controls. Dialogs have their own system style.
+        const auto sheet=style.arg(hex(colors.card),hex(colors.text),hex(colors.border),hex(colors.secondary),
+                                   hex(colors.muted_text),hex(colors.disabled),hex(colors.selection));
+        nickname.setStyleSheet(sheet);save.setStyleSheet(sheet);display.setStyleSheet(sheet);
         save.setText(T(L"保存"));
         PopulateDisplay();
     }
@@ -1110,25 +1118,41 @@ private:
     }
     void contextMenuEvent(QContextMenuEvent* e) override {
         if(big)return;
-        if(const auto game=At(e->pos()))GameMenu(*game,e->globalPos());
+        GameMenu(At(e->pos()),e->globalPos());
     }
-    void GameMenu(size_t game,QPoint at) {
+    void GameMenu(std::optional<size_t> game,QPoint at) {
         QMenu context(this);
-        auto* details=context.addAction(T(L"游戏数据详情"));
-        details->setEnabled(!LauncherCatalogue()[game].coming_soon);
-        auto* visibility=context.addAction(T(library.Hidden(game)?L"取消隐藏":L"隐藏游戏"));
+        QAction* details=nullptr;
+        QAction* visibility=nullptr;
+        if(game) {
+            details=context.addAction(T(L"游戏数据详情"));
+            details->setEnabled(!LauncherCatalogue()[*game].coming_soon);
+            visibility=context.addAction(T(library.Hidden(*game)?L"取消隐藏":L"隐藏游戏"));
+            context.addSeparator();
+        }
+        auto* theme=context.addAction(T(L"深色主题"));
+        theme->setCheckable(true);
+        theme->setChecked(renderer.IsDark());
         const auto* chosen=context.exec(at);
+        if(!chosen)return;
         if(chosen==details)Guard([&]{
-            const auto body=GameDataDetails(options.root,LauncherCatalogue()[game],rows[game],language);
+            const auto body=GameDataDetails(options.root,LauncherCatalogue()[*game],rows[*game],language);
             QMessageBox dialog(QMessageBox::Information,T(L"游戏数据详情"),Label(body),QMessageBox::Ok,this);
             dialog.setTextFormat(Qt::PlainText);
             dialog.exec();
         });
         else if(chosen==visibility)Guard([&]{
             auto next=library;
-            next.SetHidden(game,!library.Hidden(game));
+            next.SetHidden(*game,!library.Hidden(*game));
             Write("hidden_games",GameLibrary::Encode(next.hidden));
             library=std::move(next);RepairSelection();Reflow();RevealSelection();
+        });
+        else if(chosen==theme)Guard([&]{
+            Write("theme",theme->isChecked()?"dark":"light");
+            preferences=Ini::Load(EnsureConfig(options.root));
+            renderer.SetDesktopTheme(preferences);
+            StyleControls();
+            update();
         });
     }
 };

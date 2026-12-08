@@ -113,6 +113,7 @@ inline constexpr std::array kTranslations{
   Translation{L"敬请期待",L"近日対応予定",L"Coming soon"},
   Translation{L"已隐藏",L"非表示",L"Hidden"},
   Translation{L"隐藏游戏",L"ゲームを非表示",L"Hide game"},
+  Translation{L"深色主题",L"ダークテーマ",L"Dark theme"},
   Translation{L"取消隐藏",L"ゲームを再表示",L"Unhide game"},
   Translation{L"没有显示的游戏",L"表示中のゲームはありません",L"No games shown"},
   Translation{L"正在检测…",L"確認中…",L"Checking…"},

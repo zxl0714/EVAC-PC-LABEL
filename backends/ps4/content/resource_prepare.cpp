@@ -482,12 +482,29 @@ ResourceBytes FixResourceScript(std::span<const std::uint8_t> source,ResourceFix
         raw.replace(start,stop-start,prefix+body); return Bytes(Compact(raw));
     }
     Require(fix==ResourceFix::LocalRoundGate,"Unknown resource fix");
+    // The title leaves the PSN account unset after an offline boot. Its result
+    // formatter and local replay header both require two integer words.
+    for (const auto word : {"H", "L"}) {
+        const auto account = std::string("::g_AccountId_") + word;
+        const auto field = std::string("m_replay_account_") + (word[0] == 'H' ? "h" : "l");
+        Replace(raw, field + " = " + account + ";",
+                field + " = typeof " + account + " == \"integer\" ? " + account + " : 0;", 1);
+    }
     auto [start,stop,body]=Method(raw,"  function checkRankingAndRegistRanking() {","  function checkRegistRanking() {");
     Require(Count(body,"if (checkRegistRanking()) {")==1 &&
         Count(body,"local _ret = ::g_ranking_ctrl.registRankingAttackHighscore(m_replay_score, _ship);")==2,
         "Post-game ranking submission differs from verified control flow");
     Replace(body,"      if (ranking_is_network_ok_with_sign_in() && !_net.getUgcRestricted()) {",
-        "      if (::g_ranking_manager.isInitialized()) {",1);
+        "      if (::g_ranking_manager && ::g_ranking_ctrl && ::g_ranking_manager.isInitialized()) {",1);
+    // Offline results still go into the local rankings. Waiting for the
+    // console's sign-in or UGC dialog here would leave the arcade core paused.
+    const auto offline = body.find(newline + "      } else {");
+    const auto ineligible = body.find(newline + "    } else {", offline);
+    Require(offline != std::string::npos && ineligible != std::string::npos &&
+            body.find("_net.isSignedinUser()", offline) < ineligible, "Unexpected offline ranking branch");
+    body.replace(offline, ineligible - offline,
+                 newline + "      } else {" + newline + "        _regist_ranking = false;" + newline + "      }");
+    Replace(body, "      local _net = NetworkModule(null);" + newline, "", 1);
     for (const auto mode:{"GameMode.ETC + _round_type","_gamemode"}) {
         const auto initializer="initRanking(this, true, this.TYPE_MODE_ARRAY_DEFAULT["+std::string(mode)+"]";
         Replace(body,initializer+");",initializer+", LEADERBOARD_PLAYER_FILTER_MINE, true);",1);

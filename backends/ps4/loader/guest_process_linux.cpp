@@ -41,6 +41,9 @@ struct Image {
     std::atomic<int> handle{};
     int start_result{};
     bool started{};
+    unsigned load_count{};
+    ModuleRestartData restart_data;
+    bool previously_started{};
     std::vector<Segment> segments;
     std::vector<Import> imports;
     std::vector<Export> exports;
@@ -97,6 +100,7 @@ void BindPublished(Image &provider) {
                     continue;
                 auto target = (uintptr_t)(provider.memory.address + e.offset);
                 im->bindings->Bind(i, imp, target, im->memory.address, im->segments, im->import_slots);
+                if (imp.type == 1) imp.address = target;
                 imp.pending = false;
                 break;
             }
@@ -119,15 +123,20 @@ int LoadModule(const char *path, uint64_t bytes, const void *argument, unsigned 
             if (!file)
                 throw std::runtime_error("missing original module");
             VerifyModuleDigest(*file, im->header.source_sha256);
+            if (im->previously_started)
+                im->restart_data.Restore(im->memory.address, im->imports);
+            else
+                im->restart_data.Capture(im->memory.address, im->segments);
             im->handle = next_module++;
             BindPublished(*im);
             im->start_result = reinterpret_cast<int (*)(uint64_t, const void *, void *)>(
                 im->memory.address + im->module.init)(bytes, argument, nullptr);
             im->started = true;
+            im->previously_started = true;
             std::cout << "original module " << name << " started, result=" << im->start_result << std::endl;
         }
-        if (!im->started)
-            throw std::runtime_error("recursive module start");
+        if (!im->started) return static_cast<int>(0x80020010u);
+        ++im->load_count;
         if (result && !CopyToNativeMemory(result, &im->start_result, sizeof(*result)))
             return static_cast<int>(0x8002000eu);
         return im->handle;
@@ -135,6 +144,27 @@ int LoadModule(const char *path, uint64_t bytes, const void *argument, unsigned 
     return static_cast<int>(0x80020002u);
 } catch (const std::exception &e) {
     Fatal(e.what());
+}
+int StopModule(int handle, uint64_t bytes, const void *argument, unsigned flags, const void *options,
+               int *result) noexcept {
+    if (!handle || flags || options || (bytes && !argument)) return static_cast<int>(0x80020016u);
+    if (result && !NativeMemoryWritable(result, sizeof(*result))) return static_cast<int>(0x8002000eu);
+    std::unique_lock lock(module_gate);
+    for (const auto &im : images) {
+        if (im->handle != handle) continue;
+        if (!im->started) return static_cast<int>(0x80020010u);
+        if (--im->load_count) return 0;
+        im->started = false;
+        lock.unlock();
+        int stopped = 0;
+        if (im->module.flags & 2)
+            stopped = reinterpret_cast<int (*)(uint64_t, const void *, void *)>(
+                im->memory.address + im->module.fini)(bytes, argument, nullptr);
+        lock.lock();
+        im->handle = 0;
+        return !result || CopyToNativeMemory(result, &stopped, sizeof(stopped)) ? 0 : static_cast<int>(0x8002000eu);
+    }
+    return static_cast<int>(0x80020003u);
 }
 int ModuleSym(int handle, const char *symbol, void **out) noexcept try {
     if (!out || !NativeMemoryWritable(out, sizeof(*out)))
@@ -326,6 +356,8 @@ std::uint64_t ResolveProcessImport(const Image &image, const Import &symbol, std
             return 0;
         if (nid == "wzvqT4UqKX8")
             return reinterpret_cast<uintptr_t>(&LoadModule);
+        if (nid == "QKd0qM58Qes")
+            return reinterpret_cast<uintptr_t>(&StopModule);
         if (nid == "LwG8g3niqwA")
             return reinterpret_cast<uintptr_t>(&ModuleSym);
         if (nid == "9BcDykPmo1I")
@@ -397,7 +429,8 @@ int RunGuestProcess(const PreparedGame &prepared) {
             }
         }
         auto slots =
-            ApplyImageRelocations(im->reader, im->header, im->memory.address, im->segments, im->imports);
+            ApplyImageRelocations(im->reader, im->header, im->memory.address, im->segments, im->imports,
+                                  im == images.front() ? nullptr : &im->restart_data);
         im->bindings->Seal();
         im->import_slots = slots;
         for (const auto &slot : slots) {

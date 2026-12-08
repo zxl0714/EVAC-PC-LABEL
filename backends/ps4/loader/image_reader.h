@@ -79,6 +79,18 @@ struct Import {
 struct Export { Import symbol; std::uint32_t binding{}; std::uint64_t offset{}, size{}; };
 
 struct ModuleMetadata { std::uint64_t init{}, fini{}, flags{}, exports{}; };
+// The linker publishes addresses to other images. Keep those addresses stable
+// across a stop/start while giving the new instance fresh writable segments.
+struct ModuleRestartData {
+    struct DataSegment {
+        Segment segment;
+        std::vector<unsigned char> initialized;
+    };
+    std::vector<DataSegment> data;
+    std::vector<Relocation> relocations;
+    void Capture(const unsigned char* base, std::span<const Segment> segments);
+    void Restore(unsigned char* base, std::span<const Import> imports) const;
+};
 Header ReadImageHeader(Reader& reader, bool module);
 ModuleMetadata ReadModuleMetadata(Reader& reader, const Header& header);
 // The caller owns a reservation covering header.image_size.
@@ -89,6 +101,7 @@ void ReadImageSymbols(Reader& reader, const Header& header, const ModuleMetadata
                       std::span<const Segment> segments, std::vector<Import>& imports,
                       std::vector<Export>& exports);
 std::vector<Relocation> ApplyImageRelocations(Reader& reader, const Header& header, unsigned char* base,
-                                              std::span<const Segment> segments, std::span<const Import> imports);
+                                              std::span<const Segment> segments, std::span<const Import> imports,
+                                              ModuleRestartData* restart = nullptr);
 void ProtectImageSegments(unsigned char* base, std::span<const Segment> segments);
 }
