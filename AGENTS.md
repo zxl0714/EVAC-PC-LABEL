@@ -10,7 +10,7 @@ another historical narrative or one-off input script.
 
 ## Current objective
 
-The next release is v0.11.2. Its [player feedback and acceptance cases](docs/IMPLEMENTATION_PLAN.md#v0112-玩家反馈) cover player identity and rankings with two controllers, local log retention, and uploads of oversized sessions.
+[v0.11.2](https://github.com/zxl0714/EVAC-PC-LABEL/releases/tag/v0.11.2) is available for Windows and Linux. Its [player feedback and acceptance cases](docs/IMPLEMENTATION_PLAN.md#v0112-玩家反馈) cover player identity and rankings with two controllers, local log retention, and uploads of oversized sessions.
 
 ### v0.10.8 native Linux test baseline
 
