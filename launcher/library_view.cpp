@@ -91,6 +91,29 @@ void SdojSwitch(QPainter& canvas,const DesktopPalette& colors,ViewRect r,bool en
   Text(canvas,L"eandis",{r.left+(enabled?4:height),center-font*.61f,r.right-(enabled?height:4),r.bottom},
        font,enabled?colors.action_text:colors.secondary,Qt::AlignHCenter);
 }
+void ThemeButton(QPainter& canvas,const DesktopPalette& colors,ViewRect r,bool dark,bool hovered) {
+  if(hovered)Box(canvas,r,colors.hover,7);
+  canvas.save();
+  canvas.translate(Rect(r).center());
+  canvas.setPen(QPen(QColor::fromRgb(hovered?colors.text:colors.muted_text),1.45,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+  canvas.setBrush(Qt::NoBrush);
+  if(dark) {
+    canvas.drawEllipse(QPointF(),3.8,3.8);
+    for(int i=0;i<8;++i) {
+      canvas.drawLine(QPointF(0,-6.3),QPointF(0,-8.2));
+      canvas.rotate(45);
+    }
+  } else {
+    QPainterPath moon;
+    moon.moveTo(1.7,-7.3);
+    moon.cubicTo(-3.8,-6.9,-7.5,-3.1,-7.2,1.5);
+    moon.cubicTo(-6.6,8.4,2.8,10.2,6.7,3.8);
+    moon.cubicTo(0.2,5.4,-3.7,-2.1,1.7,-7.3);
+    canvas.drawPath(moon);
+  }
+  canvas.restore();
+}
+
 void ExternalLinkIcon(QPainter& canvas,const DesktopPalette& colors,ViewRect r,bool hovered) {
   if(hovered)Box(canvas,r,colors.hover,5);
   const auto x=(r.left+r.right)/2,y=(r.top+r.bottom)/2;
@@ -445,6 +468,9 @@ void LibraryRenderer::Draw(QPainter& canvas,const Layout& layout,const std::vect
       if(index+1<language_choices.size())
         Text(canvas,L"/",{rectangle.right,rectangle.top+4,rectangle.right+10,rectangle.bottom},12,colors.hover_border,Qt::AlignHCenter);
     }
+    ThemeButton(canvas,colors,layout.theme_button(),dark,button_hover==kThemeFocus);
+    if(button_hover==kThemeFocus || focus==kThemeFocus)
+      Text(canvas,T(dark?L"切换到浅色主题":L"切换到深色主题"),layout.theme_hint(),11,colors.muted_text,Qt::AlignRight);
     if(library) {
       const auto eye=layout.hidden_games();
       const QPointF center=Rect(eye).center();
@@ -519,7 +545,7 @@ void LibraryRenderer::Draw(QPainter& canvas,const Layout& layout,const std::vect
     Button(canvas,colors,layout.config(),T(L"配置文件"),false,false,button_hover==4);
     Button(canvas,colors,layout.logs(),T(L"上传日志"),false,!actions.upload_logs,button_hover==5);
     Button(canvas,colors,layout.big_picture_button(),T(L"大屏模式"),false,!actions.big_picture,button_hover==9);
-    if ((focus>=4 && focus<10) || focus==13 || focus==14 || (focus==15 && update_ready) ||
+    if ((focus>=4 && focus<10) || focus==13 || focus==14 || focus==kThemeFocus || (focus==15 && update_ready) ||
         (focus==kProjectLinkFocus && show_project)) {
       const auto rectangle=focus==kProjectLinkFocus?project_link:layout.focus_button(focus);
       Outline(canvas,{rectangle.left-3,rectangle.top-3,rectangle.right+3,rectangle.bottom+3},colors.selection,10,2);

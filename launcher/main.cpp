@@ -28,6 +28,7 @@
 #include "launcher/library_view.h"
 #include <QApplication>
 #include <dwmapi.h>
+#include <uxtheme.h>
 #include <shobjidl.h>
 #include <shellapi.h>
 #include <commctrl.h>
@@ -628,7 +629,7 @@ class App : public RunningGame {
   }
   void CreatePreferences() {
     const auto instance=GetModuleHandleW(nullptr);
-    fullscreen_control=CreateWindowExW(0,L"COMBOBOX",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|CBS_DROPDOWNLIST|CBS_HASSTRINGS|WS_VSCROLL,
+    fullscreen_control=CreateWindowExW(0,L"COMBOBOX",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_VSCROLL,
         0,0,0,0,hwnd,reinterpret_cast<HMENU>(kFullscreenControl),instance,nullptr);
     nickname_control=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_AUTOHSCROLL,
         0,0,0,0,hwnd,reinterpret_cast<HMENU>(kNicknameControl),instance,nullptr);
@@ -670,6 +671,32 @@ class App : public RunningGame {
       SetWindowPos(pair.first,nullptr,left,top,width,height,SWP_NOZORDER|SWP_NOACTIVATE);
     }
     if(font){if(form_font)DeleteObject(form_font);form_font=font;}
+  }
+  static COLORREF NativeColor(QRgb color) {return RGB(qRed(color),qGreen(color),qBlue(color));}
+  void DrawDisplayChoice(const DRAWITEMSTRUCT& item) const {
+    const auto& colors=renderer.Colors();
+    const bool current=item.itemState&ODS_COMBOBOXEDIT;
+    const bool selected=!current && (item.itemState&ODS_SELECTED);
+    const bool disabled=item.itemState&ODS_DISABLED;
+    const auto bg=disabled?colors.disabled:selected?colors.action:colors.card;
+    const auto fg=disabled?colors.disabled_text:selected?colors.action_text:colors.text;
+    const auto dc=item.hDC;
+    const int saved=SaveDC(dc);
+    SetDCBrushColor(dc,NativeColor(bg));
+    FillRect(dc,&item.rcItem,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    // CB_GETLBTEXT reads the same localized label exposed to keyboard and accessibility clients.
+    const auto length=SendMessageW(item.hwndItem,CB_GETLBTEXTLEN,item.itemID,0);
+    if(length!=CB_ERR) {
+      std::wstring label(size_t(length)+1,L'\0');
+      SendMessageW(item.hwndItem,CB_GETLBTEXT,item.itemID,reinterpret_cast<LPARAM>(label.data()));
+      auto bounds=item.rcItem;
+      bounds.left+=MulDiv(5,GetDpiForWindow(item.hwndItem),96);
+      SetTextColor(dc,NativeColor(fg));SetBkMode(dc,TRANSPARENT);
+      DrawTextW(dc,label.data(),int(length),&bounds,DT_LEFT|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX);
+    }
+    if(current && (item.itemState&ODS_FOCUS) && !(item.itemState&ODS_NOFOCUSRECT))
+      DrawFocusRect(dc,&item.rcItem);
+    RestoreDC(dc,saved);
   }
   void EnablePreferences() {
     const bool enabled=preferences_available&&!busy&&!child;
@@ -720,9 +747,7 @@ class App : public RunningGame {
     try {
       preferences_text=Ini::ReadText(EnsureConfig(options.root));
       const auto ini=Ini::Parse(preferences_text);const auto settings=ResolveSharedSettings(ini);
-      renderer.SetDesktopTheme(ini);
-      const BOOL dark=DarkDesktop(ini);
-      DwmSetWindowAttribute(hwnd,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
+      ApplyDesktopTheme(ini);
       menu_keys=settings.keyboard;
       if(menu_controller)menu_controller->SetMappings(ControllerMappings(ini));
       sdoj_external=cave::launcher::ReadSdojRecomp(ini);
@@ -1005,7 +1030,7 @@ class App : public RunningGame {
         const auto actions=FooterActions(library.visible.empty()?nullptr:&LauncherCatalogue()[selected],
                                          rows[selected].inspection,sdoj_external,busy||child);
         int slot=current==fullscreen_control?1:(current==nickname_control?2:(current==save_control?3:focus));
-        constexpr int slots=kProjectLinkFocus+1;
+        constexpr int slots=kThemeFocus+1;
         for(int step=0;step<slots;++step) {
           slot=(slot+((GetKeyState(VK_SHIFT)&0x8000)?slots-1:1))%slots;
           const auto control=slot==1?fullscreen_control:(slot==2?nickname_control:(slot==3?save_control:hwnd));
@@ -1313,27 +1338,34 @@ class App : public RunningGame {
       const auto scale=float(GetDpiForWindow(hwnd))/96;
       game=GameAt(client.x/scale,client.y/scale);
     }
+    if(!game)return;
     const auto menu=CreatePopupMenu();
     if(!menu)throw std::runtime_error("Cannot create game menu");
-    if(game) {
-      AppendMenuW(menu,MF_STRING|(LauncherCatalogue()[*game].coming_soon?MF_GRAYED:0),2,T(L"游戏数据详情"));
-      AppendMenuW(menu,MF_STRING,1,T(library.Hidden(*game)?L"取消隐藏":L"隐藏游戏"));
-      AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
-    }
-    AppendMenuW(menu,MF_STRING|(renderer.IsDark()?MF_CHECKED:0),3,T(L"深色主题"));
+    AppendMenuW(menu,MF_STRING|(LauncherCatalogue()[*game].coming_soon?MF_GRAYED:0),2,T(L"游戏数据详情"));
+    AppendMenuW(menu,MF_STRING,1,T(library.Hidden(*game)?L"取消隐藏":L"隐藏游戏"));
     const auto action=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,screen.x,screen.y,0,hwnd,nullptr);
     DestroyMenu(menu);
-    if(action==1 && game)ToggleGameHidden(*game);
-    else if(action==2 && game)ShowDetails(*game);
-    else if(action==3) {
-      const BOOL dark=!renderer.IsDark();
-      const std::array edits{IniEdit{"collection","theme",dark?"dark":"light"}};
-      UpdateConfig(options.root,Ini::ReadText(EnsureConfig(options.root)),edits);
-      preferences_text=Ini::ReadText(ConfigPath(options.root));
-      renderer.SetDesktopTheme(Ini::Parse(preferences_text));
-      DwmSetWindowAttribute(hwnd,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
-      RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
-    }
+    if(action==1)ToggleGameHidden(*game);
+    else if(action==2)ShowDetails(*game);
+  }
+  void ApplyDesktopTheme(const Ini& ini) {
+    renderer.SetDesktopTheme(ini);
+    const BOOL dark=renderer.IsDark();
+    DwmSetWindowAttribute(hwnd,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
+    SetWindowTheme(hwnd,dark?L"DarkMode_Explorer":nullptr,nullptr);
+    SetWindowTheme(save_control,dark?L"DarkMode_Explorer":nullptr,nullptr);
+    SetWindowTheme(fullscreen_control,dark?L"DarkMode_CFD":nullptr,nullptr);
+    COMBOBOXINFO combo{};combo.cbSize=sizeof(combo);
+    if(GetComboBoxInfo(fullscreen_control,&combo))
+      SetWindowTheme(combo.hwndList,dark?L"DarkMode_Explorer":nullptr,nullptr);
+    RedrawWindow(hwnd,nullptr,nullptr,RDW_FRAME|RDW_INVALIDATE|RDW_ALLCHILDREN);
+  }
+  void ToggleTheme() {
+    if(!preferences_available || busy || child)return;
+    const std::array edits{IniEdit{"collection","theme",renderer.IsDark()?"light":"dark"}};
+    UpdateConfig(options.root,Ini::ReadText(EnsureConfig(options.root)),edits);
+    preferences_text=Ini::ReadText(ConfigPath(options.root));
+    ApplyDesktopTheme(Ini::Parse(preferences_text));
   }
   void EnsureVisible() {
     if(BigPicture()){InvalidateRect(hwnd,nullptr,FALSE);return;}
@@ -1376,7 +1408,8 @@ class App : public RunningGame {
     const auto scale=float(GetDpiForWindow(hwnd))/96;
     for(int changed:{std::exchange(button_hover,slot),slot}) {
       if(changed<0)continue;
-      const auto r=layout.focus_button(changed);
+      auto r=layout.focus_button(changed);
+      if(changed==kThemeFocus)r.left=layout.theme_hint().left;
       const RECT area{LONG(std::floor(r.left*scale))-1,LONG(std::floor(r.top*scale))-1,
                       LONG(std::ceil(r.right*scale))+1,LONG(std::ceil(r.bottom*scale))+1};
       InvalidateRect(hwnd,&area,FALSE);
@@ -1441,6 +1474,7 @@ class App : public RunningGame {
     }
     if(UpdateVisible() && Inside(layout.update_badge(),x,y)){ShowUpdate();return;}
     if(Inside(layout.hidden_games(),x,y)){ToggleHiddenGames();return;}
+    if(Inside(layout.theme_button(),x,y)){ToggleTheme();return;}
     if(Inside(layout.logs(),x,y)) {if(!busy&&!child&&!GameIsRunning(options.root))show_reports(hwnd,options.root,language,{});return;}
     for(size_t index=0;index<3;++index)
       if(Inside(layout.language_choice(index),x,y)) {SelectLanguage(index);return;}
@@ -1582,7 +1616,7 @@ class App : public RunningGame {
               return 0;
             }
           }
-          app->SetButtonHover(app->layout.footer_button_at(x,y));
+          app->SetButtonHover(Inside(app->layout.theme_button(),x,y)?kThemeFocus:app->layout.footer_button_at(x,y));
           const auto hit=app->ExternalControlAt(x,y);
           app->SetExternalHover(hit.control==ExternalControl::SdojToggle && (app->busy||app->child)?ExternalHit{}:hit);
           const auto game=app->GameAt(x,y);
@@ -1618,7 +1652,9 @@ class App : public RunningGame {
           else if(first==VK_END && !visible.empty())app->Select(visible.back());
           else if(first==VK_APPS || (first==VK_F10 && (GetKeyState(VK_SHIFT)&0x8000)))app->GameContextMenu({-1,-1});
           else if(first==VK_RETURN || first==VK_SPACE) {
-            if(app->focus==kProjectLinkFocus) {
+            if(app->focus==kThemeFocus) {
+              if(!(second&(1L<<30)))app->ToggleTheme();
+            } else if(app->focus==kProjectLinkFocus) {
               if(const auto project=app->SelectedProjectUrl();!project.empty())OpenPath(window,project);
             } else if(app->focus>=4) {
               if(app->focus>=10 && app->focus<=12) {app->SelectLanguage(size_t(app->focus-10));return 0;}
@@ -1656,6 +1692,33 @@ class App : public RunningGame {
           if(SendMessageW(app->fullscreen_control,CB_GETDROPPEDSTATE,0,0))
             SendMessageW(app->fullscreen_control,CB_SETTOPINDEX,0,0);
           return 0;
+        case WM_DRAWITEM:
+          if(first==kFullscreenControl) {
+            app->DrawDisplayChoice(*reinterpret_cast<const DRAWITEMSTRUCT*>(second));return TRUE;
+          }
+          break;
+        case WM_NOTIFY: {
+          const auto& header=*reinterpret_cast<const NMHDR*>(second);
+          if(header.hwndFrom==app->save_control && header.code==NM_CUSTOMDRAW &&
+             app->renderer.IsDark() && !IsWindowEnabled(app->save_control)) {
+            const auto& item=*reinterpret_cast<const NMCUSTOMDRAW*>(second);
+            if(item.dwDrawStage!=CDDS_PREPAINT)break;
+            const auto& colors=app->renderer.Colors();
+            const int saved=SaveDC(item.hdc);
+            const auto brush=static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+            SetDCBrushColor(item.hdc,NativeColor(colors.background));FillRect(item.hdc,&item.rc,brush);
+            SelectObject(item.hdc,brush);SelectObject(item.hdc,GetStockObject(DC_PEN));
+            SetDCBrushColor(item.hdc,NativeColor(colors.disabled));SetDCPenColor(item.hdc,NativeColor(colors.border));
+            const int radius=MulDiv(10,GetDpiForWindow(window),96);
+            RoundRect(item.hdc,item.rc.left,item.rc.top,item.rc.right,item.rc.bottom,radius,radius);
+            auto bounds=item.rc;
+            SetBkMode(item.hdc,TRANSPARENT);SetTextColor(item.hdc,NativeColor(colors.disabled_text));
+            DrawTextW(item.hdc,T(L"保存"),-1,&bounds,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+            RestoreDC(item.hdc,saved);
+            return CDRF_SKIPDEFAULT;
+          }
+          break;
+        }
         case WM_CTLCOLOREDIT:case WM_CTLCOLORLISTBOX:
         case WM_CTLCOLORBTN:case WM_CTLCOLORSTATIC: {
           const auto& colors=app->renderer.Colors();

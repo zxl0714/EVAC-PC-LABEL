@@ -95,7 +95,7 @@ if(CAVE_BUILD_LAUNCHER)
   evac_deploy_windows_launcher(cave_launcher)
   set_target_properties(cave_launcher PROPERTIES OUTPUT_NAME "EVAC PC LABEL")
   target_include_directories(cave_launcher PRIVATE "${CMAKE_BINARY_DIR}/include")
-  target_link_libraries(cave_launcher PRIVATE SDL3::SDL3-static Qt6::Widgets cave_update cave_arcade_data dwmapi ole32 shell32 comctl32)
+  target_link_libraries(cave_launcher PRIVATE SDL3::SDL3-static Qt6::Widgets cave_update cave_arcade_data dwmapi uxtheme ole32 shell32 comctl32)
   target_link_options(cave_launcher PRIVATE "LINKER:/MANIFEST:EMBED" "LINKER:/MANIFESTINPUT:${CMAKE_SOURCE_DIR}/common/windows.manifest")
   evac_test_launcher_input()
   add_test(NAME launcher_preview COMMAND "${Python3_EXECUTABLE}"

@@ -140,7 +140,7 @@ Set `enabled` to `false` to play offline.
 
 ## Desktop theme
 
-Right-click the desktop game library and select **Dark theme**. Select it again to return to the light theme. The launcher remembers your choice.
+Click the moon in the upper right of the desktop library to switch to the dark theme. Click the sun to return to the light theme. The launcher remembers your choice.
 
 ## Checking for updates
 

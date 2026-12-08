@@ -554,14 +554,24 @@ private:
         const auto hex=[](QRgb color){return QColor::fromRgb(color).name();};
         const auto style=QStringLiteral(
             "QLineEdit{background:%1;color:%2;border:1px solid %3;padding:0 6px;}"
-            "QPushButton{border:1px solid %3;border-radius:3px;background:%1;color:%4;}"
+            "QPushButton{border:1px solid %3;border-radius:6px;background:%1;color:%4;}"
+            "QPushButton:hover:enabled,QComboBox:hover:enabled{border-color:%8;}"
             "QPushButton:disabled{color:%5;background:%6;}"
-            "QComboBox,QComboBox QAbstractItemView{background:%1;color:%2;}"
+            "QComboBox{background:%1;color:%2;border:1px solid %3;border-radius:5px;padding-left:7px;}"
+            "QComboBox QAbstractItemView{background:%1;color:%2;selection-background-color:%9;selection-color:%10;}"
             "QLineEdit:focus,QPushButton:focus,QComboBox:focus{border:1px solid %7;}");
         // Keep this palette local to the desktop controls. Dialogs have their own system style.
         const auto sheet=style.arg(hex(colors.card),hex(colors.text),hex(colors.border),hex(colors.secondary),
-                                   hex(colors.muted_text),hex(colors.disabled),hex(colors.selection));
+                                   hex(colors.disabled_text),hex(colors.disabled),hex(colors.selection),
+                                   hex(colors.hover_border),hex(colors.action)).arg(hex(colors.action_text));
         nickname.setStyleSheet(sheet);save.setStyleSheet(sheet);display.setStyleSheet(sheet);
+        scroll.setStyleSheet(renderer.IsDark()?QStringLiteral(
+            "QScrollBar:vertical{width:14px;background:%1;}"
+            "QScrollBar::handle:vertical{min-height:24px;margin:2px 4px;border-radius:3px;background:%2;}"
+            "QScrollBar::handle:vertical:hover{background:%3;}"
+            "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}"
+            "QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;}"
+        ).arg(hex(colors.background),hex(colors.hover_border),hex(colors.muted_text)):QString{});
         save.setText(T(L"保存"));
         PopulateDisplay();
     }
@@ -919,6 +929,7 @@ private:
             }
             if(!link.url.empty()){QDesktopServices::openUrl(QUrl(Label(link.url)));return;}
             if(hit(layout.hidden_games())){library.show_hidden=!library.show_hidden;library.Rebuild();RepairSelection();Reflow();return;}
+            if(hit(layout.theme_button())){ToggleTheme();return;}
             for(size_t i=0;i<3;++i)if(hit(layout.language_choice(i))){
                 language=std::array{Language::Chinese,Language::English,Language::Japanese}[i];
                 Write("language",LanguageCode(language));StyleControls();update();return;
@@ -942,6 +953,12 @@ private:
             }
         }
         if(const auto i=At(p))Select(*i);
+    }
+    void ToggleTheme() {
+        Write("theme",renderer.IsDark()?"light":"dark");
+        preferences=Ini::Load(EnsureConfig(options.root));
+        renderer.SetDesktopTheme(preferences);
+        StyleControls();Reflow();
     }
     void paintEvent(QPaintEvent*) override {
         QPainter canvas(this);
@@ -970,7 +987,7 @@ private:
         if(display.hasFocus())slot=1;
         else if(nickname.hasFocus())slot=2;
         else if(save.hasFocus())slot=3;
-        constexpr int count=kProjectLinkFocus+1;
+        constexpr int count=kThemeFocus+1;
         do {
             slot=(slot+(next?1:count-1))%count;
             QWidget* target=this;
@@ -1016,6 +1033,7 @@ private:
         }
         if(desktopFocus && (e->key()==Qt::Key_Return || e->key()==Qt::Key_Enter || e->key()==Qt::Key_Space)) {
             if(!e->isAutoRepeat() && DesktopActionEnabled(desktopFocus))Guard([this]{
+                if(desktopFocus==kThemeFocus){ToggleTheme();return;}
                 auto button=layout.focus_button(desktopFocus);
                 if(desktopFocus>=10 && desktopFocus<=12)button=layout.language_choice(desktopFocus-10);
                 if(desktopFocus==kProjectLinkFocus)button=layout.project_link(RecompProject(GameAtSelection(),eandis));
@@ -1079,7 +1097,7 @@ private:
         const auto p=e->position();
         const auto next=At(p);
         hover=next?int(*next):-1;
-        buttonHover=layout.footer_button_at(p.x(),p.y());
+        buttonHover=Inside(layout.theme_button(),p.x(),p.y())?kThemeFocus:layout.footer_button_at(p.x(),p.y());
         externalHover=LinkAt(p);
         if(!big && press && (e->buttons()&Qt::LeftButton) && (p-*origin).manhattanLength()>=QApplication::startDragDistance()){
             const auto i=std::ranges::find(library.visible,*press)-library.visible.begin();
@@ -1121,18 +1139,11 @@ private:
         GameMenu(At(e->pos()),e->globalPos());
     }
     void GameMenu(std::optional<size_t> game,QPoint at) {
+        if(!game)return;
         QMenu context(this);
-        QAction* details=nullptr;
-        QAction* visibility=nullptr;
-        if(game) {
-            details=context.addAction(T(L"游戏数据详情"));
-            details->setEnabled(!LauncherCatalogue()[*game].coming_soon);
-            visibility=context.addAction(T(library.Hidden(*game)?L"取消隐藏":L"隐藏游戏"));
-            context.addSeparator();
-        }
-        auto* theme=context.addAction(T(L"深色主题"));
-        theme->setCheckable(true);
-        theme->setChecked(renderer.IsDark());
+        auto* details=context.addAction(T(L"游戏数据详情"));
+        details->setEnabled(!LauncherCatalogue()[*game].coming_soon);
+        auto* visibility=context.addAction(T(library.Hidden(*game)?L"取消隐藏":L"隐藏游戏"));
         const auto* chosen=context.exec(at);
         if(!chosen)return;
         if(chosen==details)Guard([&]{
@@ -1146,13 +1157,6 @@ private:
             next.SetHidden(*game,!library.Hidden(*game));
             Write("hidden_games",GameLibrary::Encode(next.hidden));
             library=std::move(next);RepairSelection();Reflow();RevealSelection();
-        });
-        else if(chosen==theme)Guard([&]{
-            Write("theme",theme->isChecked()?"dark":"light");
-            preferences=Ini::Load(EnsureConfig(options.root));
-            renderer.SetDesktopTheme(preferences);
-            StyleControls();
-            update();
         });
     }
 };
