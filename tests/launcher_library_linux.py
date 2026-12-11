@@ -85,12 +85,27 @@ class LibraryTest(unittest.TestCase):
         x11("key", "Home", *(["Tab"] * 7), "Left", "Return")
         self.expect("collection", "launcher_big_picture", "true")
         x11("key", "F11", "End", "Return")
-        self.wait_for_dialog("Set up DoDonPachi", True)
+        self.wait_for_dialog("Set up ESP Ra.De. Recomp", True)
         x11("key", "Escape")
-        self.wait_for_dialog("Set up DoDonPachi", False)
+        self.wait_for_dialog("Set up ESP Ra.De. Recomp", False)
         # The missing arcade program has an enabled setup action in the Launch position.
         x11("key", "End", *(["Tab"] * 7), "space")
-        self.wait_for_dialog("Set up DoDonPachi", True)
+        self.wait_for_dialog("Set up ESP Ra.De. Recomp", True)
+
+    def test_optional_spelunkomp_launcher(self):
+        self.open("futari")
+        root = self.config.parents[1]
+        player = root / "external/Spelunkomp/spelunkomp-launcher"
+        player.parent.mkdir(parents=True)
+        player.write_text('#!/bin/sh\npwd > launched.txt\n')
+        player.chmod(0o755)
+        x11("key", "F5", "sleep", "0.3", "mousemove", "--window", self.window, "300", "29", "click", "1")
+        marker = player.parent / "launched.txt"
+        for _ in range(50):
+            if marker.is_file() and marker.stat().st_size:
+                break
+            time.sleep(.04)
+        self.assertEqual(marker.read_text().strip(), str(player.parent))
 
     def test_reorder_and_hide(self):
         self.open("futari")
@@ -99,11 +114,11 @@ class LibraryTest(unittest.TestCase):
         gap = ("mousemove", "--window", self.window, "260", "205")
         x11(*first, "mousedown", "1", *gap, "mouseup", "1")
         order = ("espgaluda2,futari,sdoj,guwange,ketsui,daioujou,esprade,feveron,garegga,"
-                 "espgaluda,ibara,daioujou-ps2,rtype-final,donpachi,dodonpachi")
+                 "espgaluda,ibara,daioujou-ps2,rtype-final,donpachi,dodonpachi,esprade-arcade")
         self.expect("collection", "game_order", order)
         x11(*first, "mousedown", "1", *gap, "key", "Escape", "mouseup", "1")
         x11("key", "End", "shift+F10", "Down", "Down", "Return")
-        self.expect("collection", "hidden_games", "dodonpachi")
+        self.expect("collection", "hidden_games", "esprade-arcade")
         self.expect("collection", "game_order", order)
 
     def test_dragging_eandis_switch_does_not_reorder_card(self):
@@ -188,10 +203,10 @@ class LibraryTest(unittest.TestCase):
     def test_navigation_in_both_modes(self):
         self.open("futari")
         x11("key", "End", "F11")
-        self.expect("collection", "selected_game", "dodonpachi")
+        self.expect("collection", "selected_game", "esprade-arcade")
         x11("click", "4")
         x11("key", "F11")
-        self.expect("collection", "selected_game", "donpachi")
+        self.expect("collection", "selected_game", "dodonpachi")
         x11("key", "Home", "F11")
         self.expect("collection", "selected_game", "futari")
         # A second Down stays on Quit; Right chooses Quit as well.

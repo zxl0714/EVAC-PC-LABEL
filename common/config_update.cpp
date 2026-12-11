@@ -135,7 +135,7 @@ void UpdateConfig(const fs::path& root, std::string_view before, std::span<const
 }
 bool IsArcadeRomFile(std::string_view game,const fs::path& file) {
   const bool named=game=="donpachi" ? Lower(Utf8(file.filename()))=="donpachi.zip"
-                                    : game=="dodonpachi" && Lower(Utf8(file.extension()))==".zip";
+                                    : (game=="dodonpachi" || game=="esprade-arcade") && Lower(Utf8(file.extension()))==".zip";
   return named && fs::is_regular_file(file);
 }
 void SetDataDirectory(const fs::path& root,const Game& game,const fs::path& requested) {

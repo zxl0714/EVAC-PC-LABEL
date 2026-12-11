@@ -1,5 +1,6 @@
 #include "configured_input.h"
 #include "input_state.h"
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <deque>
@@ -24,6 +25,31 @@ uint64_t InputTraceClock() {
     return std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }
+
+// Measure the guest's input sampling cadence independently of host presentation.
+// Never record the player's keys. Report only irregular windows, once per two seconds.
+struct PollTiming {
+    uint64_t start{},last{},maxGap{},maxRead{},missed{},frame{};
+    void Sample(unsigned user,uint64_t readStart) {
+        const auto now=InputTraceClock();
+        const auto current=GuestInputFrame();
+        if(!last || now-last>2000000 || current<frame) {
+            *this={now,now,0,0,0,current};
+            return;
+        }
+        maxGap=std::max(maxGap,now-last);
+        maxRead=std::max(maxRead,now-readStart);
+        if(current>frame+1)missed+=current-frame-1;
+        last=now;
+        frame=current;
+        if(now-start<2000000)return;
+        if(maxGap>25000 || maxRead>3000 || missed)
+            REXLOG_INFO("INPUT_TIMING slot={} frame={} max_gap_us={} max_poll_us={} skipped_vblanks={}",
+                        user,frame,maxGap,maxRead,missed);
+        start=now;
+        maxGap=maxRead=missed=0;
+    }
+};
 
 class KeyboardDriver final : public InputDriver, public ui::WindowInputListener, public ui::WindowListener {
 public:
@@ -167,7 +193,9 @@ public:
         return inner_.GetCapabilities(user,flags,caps);
     }
     X_RESULT GetState(uint32_t user,X_INPUT_STATE* state) override {
+        const auto begin=InputTraceClock();
         auto result=inner_.GetState(user,state);
+        if(user<timing_.size())timing_[user].Sample(user,begin);
         if (result==X_ERROR_SUCCESS && state) {
             auto [lx,ly]=ApplyDeadzone(state->gamepad.thumb_lx,state->gamepad.thumb_ly,deadzone_);
             auto [rx,ry]=ApplyDeadzone(state->gamepad.thumb_rx,state->gamepad.thumb_ry,deadzone_);
@@ -182,6 +210,7 @@ public:
     }
 private:
     sdl::SDLInputDriver inner_;
+    std::array<PollTiming,4> timing_{}; // Serialized by InputSystem::GetState.
     double deadzone_;
 };
 }

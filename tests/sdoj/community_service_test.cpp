@@ -110,6 +110,23 @@ void Units() {
 nlohmann::json Probe(std::string endpoint) {
   Require(endpoint.starts_with("http://127.0.0.1:"),"Authored probe requires isolated loopback service");
   SdojCommunity player(endpoint,"SdojTransportTest","authored-test"),rival(endpoint,"SdojRival","authored-test");
+  auto personal = Board(35);
+  personal.type = 0;
+  personal.pivot = kNativeCommunityLocalXuid;
+  personal.count = 1;
+  auto personalRow = [&](SdojCommunity& client, int64_t rating, uint32_t total) {
+    auto result = Read(client, personal);
+    Require(!result.error && result.views.size() == 1 && result.views[0].total == total &&
+            result.views[0].rows.size() == 1, "Personal best needs a first row");
+    const auto& row = result.views[0].rows[0];
+    Require(row.xuid == kNativeCommunityLocalXuid && row.rating == rating &&
+            row.rank == (rating ? 1 : 0), "Personal best returned a different player's score");
+  };
+  personalRow(player, 0, 0);
+  Require(Read(player, Board(35)).views[0].rows.empty(), "Personal best changed empty public board");
+  Require(Write(rival, {Score(35)}) == 0, "Rival score on board 35");
+  personalRow(player, 0, 1);
+  personalRow(rival, 12345, 1);
   auto own=Board();own.xuids={kNativeCommunityLocalXuid};
   auto unranked=Read(player,own);
   Require(!unranked.error && unranked.views[0].total==0 && unranked.views[0].rows.size()==1 && unranked.views[0].rows[0].rank==0 && Column(unranked.views[0].rows[0],1,2)==0 && Column(unranked.views[0].rows[0],2,1)==0,"Unranked native local row");

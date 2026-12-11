@@ -1,5 +1,5 @@
 #include "launcher/reports_linux.h"
-#include "launcher/arcade_recomp.h"
+#include "launcher/data_report.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
@@ -137,6 +137,11 @@ private:
 
 void ShowUpload(QWidget* owner,const fs::path& root,Language language,std::string_view preferred,bool files) {
     auto sessions=files ? std::vector<LogSession>{} : RecentSessions(root);
+    if(!files && !preferred.empty() &&
+       std::ranges::none_of(sessions,[&](const auto& run){return run.game==preferred;})) {
+        RecordLaunchFailure(root,preferred,DataReport(root,preferred));
+        sessions=RecentSessions(root);
+    }
     if (!files && sessions.empty()) {
         QMessageBox::information(owner,QString::fromWCharArray(Translate(language,L"上传日志")),
                                  QString::fromWCharArray(Translate(language,L"还没有游玩日志")));

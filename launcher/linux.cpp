@@ -13,6 +13,7 @@
 #include <algorithm>
 #include "common/settings.h"
 #include "arcade_recomp.h"
+#include "ps2_save.h"
 #include "big_picture.h"
 #include "game_library.h"
 #include "preferences.h"
@@ -140,7 +141,7 @@ void StartProcess(QProcess& child,const Command& command) {
     auto env=QProcessEnvironment::systemEnvironment();
     if(!command.controllerConfig.empty())
         env.insert("SDL_GAMECONTROLLERCONFIG",QString::fromStdString(command.controllerConfig));
-    // The two SDL2 arcade ports can use XWayland for their window on a Wayland desktop.
+    // The SDL2 arcade ports can use XWayland for their window on a Wayland desktop.
     if(command.externalExit && !command.externalSdoj && env.contains("WAYLAND_DISPLAY") && !env.contains("SDL_VIDEODRIVER"))
         env.insert("SDL_VIDEODRIVER","x11");
     child.setProcessEnvironment(env);
@@ -505,6 +506,7 @@ private:
     }
     void Refresh() {
         if(inspecting){rescanRequested=true;return;}
+        renderer.ScanSpelunkomp(options.root);
         inspecting=true;
         inspections.setFuture(QtConcurrent::run(InspectLibrary,options.root));
     }
@@ -845,10 +847,25 @@ private:
         if(game.backend=="ps4" && rows[selected].inspection.state!="not_built")pkg=chooser.addAction(T(L"导入 PS4 PKG…"));
         QAction* copy=nullptr;
         if(game.integrated && !FindArcadeRecomp(game.id))copy=chooser.addAction(T(L"复制到合集…"));
+        QAction* save=nullptr;
+        if(game.backend=="ps2") {
+            chooser.addSeparator();
+            save=chooser.addAction(T(L"导入记忆卡存档…"));
+        }
         const auto* choice=chooser.exec(mapToGlobal(QPoint(qRound(layout.data().left),qRound(layout.data().top))));
         if(!choice)return;
         const auto initial=QString::fromStdString((fs::is_regular_file(folder)?folder.parent_path():folder).string());
         if(choice==pkg){ImportPackages(game,initial);return;}
+        if(choice==save) {
+            const auto fileName=QFileDialog::getOpenFileName(this,save->text(),initial,"PSU (*.psu *.PSU)");
+            if(fileName.isEmpty() || QMessageBox::question(this,save->text(),
+                T(L"导入到当前玩家的记忆卡？同名存档会先备份。"),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+            const auto backup=ImportPs2Save(Paths(options.root,game.id,folder,options.profile),game.id,fileName.toStdString());
+            auto message=T(L"已导入记忆卡存档。");
+            if(!backup.empty())message+="\n\n"+T(L"旧档备份")+"\n"+QString::fromStdString(backup.string());
+            QMessageBox::information(this,save->text(),message);
+            return;
+        }
         QString path;
         if(choice==directory || choice==copy)path=QFileDialog::getExistingDirectory(this,
             choice==copy?T(L"选择要复制到合集的游戏原始数据目录"):directory->text(),initial);
@@ -930,6 +947,7 @@ private:
             if(!link.url.empty()){QDesktopServices::openUrl(QUrl(Label(link.url)));return;}
             if(hit(layout.hidden_games())){library.show_hidden=!library.show_hidden;library.Rebuild();RepairSelection();Reflow();return;}
             if(hit(layout.theme_button())){ToggleTheme();return;}
+            if(renderer.HasSpelunkomp(layout) && hit(layout.spelunkomp())){renderer.OpenSpelunkomp();return;}
             for(size_t i=0;i<3;++i)if(hit(layout.language_choice(i))){
                 language=std::array{Language::Chinese,Language::English,Language::Japanese}[i];
                 Write("language",LanguageCode(language));StyleControls();update();return;
@@ -977,6 +995,7 @@ private:
         const bool hasGame=!library.visible.empty();
         switch(slot) {
         case 15:return updater && updater->Visible();
+        case kSpelunkompFocus:return renderer.HasSpelunkomp(layout);
         case kProjectLinkFocus:return hasGame && !RecompProject(GameAtSelection(),eandis).empty();
         default:return FooterActions(hasGame?&GameAtSelection():nullptr,rows[selected].inspection,eandis,false).AllowsFocus(slot);
         }
@@ -987,7 +1006,7 @@ private:
         if(display.hasFocus())slot=1;
         else if(nickname.hasFocus())slot=2;
         else if(save.hasFocus())slot=3;
-        constexpr int count=kThemeFocus+1;
+        constexpr int count=kSpelunkompFocus+1;
         do {
             slot=(slot+(next?1:count-1))%count;
             QWidget* target=this;
@@ -1097,7 +1116,9 @@ private:
         const auto p=e->position();
         const auto next=At(p);
         hover=next?int(*next):-1;
-        buttonHover=Inside(layout.theme_button(),p.x(),p.y())?kThemeFocus:layout.footer_button_at(p.x(),p.y());
+        buttonHover=Inside(layout.theme_button(),p.x(),p.y())?kThemeFocus:
+            renderer.HasSpelunkomp(layout) && Inside(layout.spelunkomp(),p.x(),p.y())?
+                kSpelunkompFocus:layout.footer_button_at(p.x(),p.y());
         externalHover=LinkAt(p);
         if(!big && press && (e->buttons()&Qt::LeftButton) && (p-*origin).manhattanLength()>=QApplication::startDragDistance()){
             const auto i=std::ranges::find(library.visible,*press)-library.visible.begin();

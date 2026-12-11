@@ -56,13 +56,22 @@ namespace ps2x::iop::detail
             const auto now = std::chrono::steady_clock::now();
             using std::chrono::duration_cast;
             using std::chrono::microseconds;
-            std::osyncstream(std::cerr) << "[ps2-audio-window] phase=" << phase
+            std::osyncstream line(std::cerr);
+            line << "[ps2-audio-window] phase=" << phase
                 << " first_source_frame=" << windowStart << " end_source_frame=" << frames
                 << " end_qpc_us=" << duration_cast<microseconds>(now.time_since_epoch()).count()
                 << " elapsed_us=" << duration_cast<microseconds>(now - windowBegan).count()
                 << " late_frames=" << late - previousLate
                 << " dropped_frames=" << dropped - previousDrops
-                << " missing_frames=" << missing - previousMissing << '\n';
+                << " missing_frames=" << missing - previousMissing;
+            for(unsigned core=0;core<2;++core) {
+                const auto stream=spu.TakeStreamStats(core);
+                line << " pcm" << core << "_bytes=" << stream.bytes
+                     << " active_block_bytes=" << stream.nonSilentBytes
+                     << " partial_transfers=" << stream.blocked
+                     << " mode=" << stream.mode << " volume=" << stream.left << ',' << stream.right;
+            }
+            line << '\n';
             windowStart = frames;
             windowBegan = now;
             previousLate = late;

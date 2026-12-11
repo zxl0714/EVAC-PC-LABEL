@@ -3,7 +3,7 @@
 #include "report_transfer.h"
 #include "log_archive.h"
 #include "windows_fault_event.h"
-#include "launcher/arcade_recomp.h"
+#include "launcher/data_report.h"
 #include "common/launch.h"
 #include "common/settings.h"
 #include "common/crash_details.h"
@@ -139,8 +139,7 @@ std::string Version(const fs::path& root) {
 }
 }
 
-void RecordRuntimeFailure(const fs::path& root, std::string_view game) {
-  const auto diagnostic = RuntimeDiagnostic(FindGame(game), root);
+static void RecordInspection(const fs::path& root, std::string_view game, const std::string& diagnostic) {
   static std::mutex gate; static std::map<fs::path, std::string> recorded;
   std::lock_guard lock(gate);
   const auto base = DataChild(root, "logs/" + std::string(game));
@@ -151,6 +150,9 @@ void RecordRuntimeFailure(const fs::path& root, std::string_view game) {
   const auto directory = base / name; fs::create_directories(directory);
   Write(directory/L"runtime-check.txt", diagnostic);
   recorded[base] = diagnostic;
+}
+void RecordRuntimeFailure(const fs::path& root, std::string_view game) {
+  RecordInspection(root,game,RuntimeDiagnostic(FindGame(game),root));
 }
 std::vector<Session> Recent(const fs::path& root) {
   const auto logs=DataChild(root,"logs");std::vector<Session> result;
@@ -422,6 +424,10 @@ static void ShowDialog(HWND owner,const fs::path& root,Language language,std::st
   if(files)dialog.game=game;
   else {
     dialog.sessions=Recent(root);
+    if(!game.empty() && std::ranges::none_of(dialog.sessions,[&](const auto& run){return run.game==game;})) {
+      RecordInspection(root,game,DataReport(root,game));
+      dialog.sessions=Recent(root);
+    }
     if(dialog.sessions.empty()){MessageBoxW(owner,dialog.T(L"还没有游玩日志"),dialog.Title(),MB_OK);return;}
   }
   const auto instance=GetModuleHandleW(nullptr);

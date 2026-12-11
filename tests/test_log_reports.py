@@ -25,7 +25,7 @@ class LogReportTests(unittest.TestCase):
     def test_service_accepts_every_launcher_game(self):
         source = Path(__file__).resolve().parents[1] / 'games/catalogue.json'
         games = {game['id'] for game in json.loads(source.read_text(encoding='utf-8'))['games']}
-        self.assertEqual(reports.GAMES, games | {'donpachi', 'dodonpachi'})
+        self.assertEqual(reports.GAMES, games | {'donpachi', 'dodonpachi', 'esprade-arcade'})
 
     @unittest.skipUnless(os.environ.get('EVAC_REPORT_TEST_EXE') and os.environ.get('EVAC_TEST_WINDOWS_FAULT') == '1',
                          'requires the opt-in Windows Error Reporting crash fixture')

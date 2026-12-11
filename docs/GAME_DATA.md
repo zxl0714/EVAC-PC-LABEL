@@ -148,6 +148,8 @@ game-data/espgaluda2/
 
 ### 怒首領蜂最大往生（sdoj）
 
+Windows 下 eandis 版手柄无响应时，右键游戏卡片，选择「eandis 手柄输入 → XInput」。使用街机摇杆时可以尝试 SDL。选择「跟随 eandis 设置」即可恢复。
+
 ```text
 game-data/sdoj/
   default.xex
@@ -323,7 +325,16 @@ game-data/garegga/
 2. 在「游戏数据」中选择国际版、日版或合并版的 ZIP。也可以将压缩包放入 `game-data/dodonpachi/`。如果日版拆分包里只有两颗程序 ROM，请把国际版母包 `ddonpach.zip` 放在旁边。
 3. 使用合并包时，在游戏菜单的 **VERSION** 中切换国际版与日版。设置与 EEPROM 保存在 `user-data/dodonpachi/default/`。如果已经用上游程序导入过数据，启动器也能识别其程序目录中的数据文件。
 
+<a id="esprade-arcade"></a>
+
+### ESP Ra.De.（街机版）
+
+1. 将 [CapsLock4284 的 ESP Ra.De. Recomp](https://github.com/CapsLock4284/ESPRaDe-Recomp/releases/latest) 解压到 `external/ESPRaDe-Recomp/`。Windows 下请将 `esprade.exe`、`SDL2.dll` 与 `EVAC-Setup.txt` 放在同一层。Linux 需要 SDL2。上游 v0.3.1 需要 glibc 2.43，较旧的发行版请自行编译上游程序。
+2. 在「游戏数据」中选择 ZIP，或将国际版／合并包 `esprade.zip`、日版 `espradej.zip` 放入 `game-data/esprade-arcade/`。日版拆分包需要同目录下的国际版母包。PS4 版使用独立的数据目录。
+
 ## PS2 游戏
+
+选中游戏，点击「游戏数据 → 导入记忆卡存档…」，选择同一游戏、同一地区的 `.psu` 文件。存档会写入当前玩家的 `mc0` 目录。如有同名存档，启动器会先备份并显示备份路径。请在游戏内读取记忆卡，即时存档不受影响。
 
 在“游戏数据…”→“选择光盘镜像…”中选择 ISO 或由同一张盘制作的 CHD。四款 PS2 游戏都可直接读取 CHD。也可将镜像放入对应的数据目录，文件名不限。ZIP 或 7z 需要先解压。如果同一个目录里同时有两种格式，用文件选择器指定其中一份。
 

@@ -525,10 +525,10 @@ void GameLibraryChecks() {
   using cave::launcher::GameLibrary;
   const GameLibrary defaults(Ini::Parse(""));
   Require(GameLibrary::Encode(defaults.visible)==
-          "futari,espgaluda2,sdoj,guwange,ketsui,daioujou,esprade,feveron,garegga,espgaluda,ibara,daioujou-ps2,rtype-final,donpachi,dodonpachi",
+          "futari,espgaluda2,sdoj,guwange,ketsui,daioujou,esprade,feveron,garegga,espgaluda,ibara,daioujou-ps2,rtype-final,donpachi,dodonpachi,esprade-arcade",
           "The default launcher order must start with Futari and group games by platform");
   Require(GameLibrary::Encode(GameLibrary(Ini::Parse("[collection]\ngame_order=ketsui,espgaluda2\n")).order)==
-          "ketsui,espgaluda2,futari,sdoj,guwange,daioujou,esprade,feveron,garegga,espgaluda,ibara,daioujou-ps2,rtype-final,donpachi,dodonpachi",
+          "ketsui,espgaluda2,futari,sdoj,guwange,daioujou,esprade,feveron,garegga,espgaluda,ibara,daioujou-ps2,rtype-final,donpachi,dodonpachi,esprade-arcade",
           "An existing custom prefix must take precedence over the default order");
   Fixture fixture;
   Write(ConfigPath(fixture.root),"[collection]\ncheck_for_updates=false\ngame_order=futari,espgaluda2,ketsui\n");
@@ -611,6 +611,14 @@ void ExternalLauncherControlsChecks() {
   const auto launch=cave::launcher::PrepareSdojRecomp(fixture.root,Ini::Load(ConfigPath(fixture.root)),{},96);
   Require(std::ranges::find(launch.arguments,L"--input_backend=sdl")!=launch.arguments.end(),
           "The eandis launch must enable SDL support for HID controllers");
+  for(const auto backend:{"sdl","xinput","unknown"}) {
+    const auto config=Ini::Parse(std::string("[game.sdoj]\neandis_input_backend=")+backend+"\n");
+    const auto spec=PrepareSdojRecomp(fixture.root,config,{},96);
+    const auto expected=std::string_view(backend)=="xinput"?L"--input_backend=xinput":L"--input_backend=sdl";
+    Require(std::ranges::count(spec.arguments,expected)==1 &&
+            std::ranges::count_if(spec.arguments,[](const auto& a){return a.starts_with(L"--input_backend=");})==1,
+            "External controller backend override was ignored or duplicated");
+  }
   Require(std::ranges::find(launch.arguments,L"--keyboard_p2_shot=B")!=launch.arguments.end() &&
           std::ranges::find(launch.arguments,L"--keyboard_p2_right=")!=launch.arguments.end() &&
           std::ranges::none_of(launch.arguments,[](const auto& arg){return arg.starts_with(L"--keyboard_p2_left=");}),
@@ -707,6 +715,25 @@ void ExternalLauncherControlsChecks() {
     cave::launcher::SetArcadeFullscreen(arcade,ResolveSharedSettings(Ini::Load(ConfigPath(fixture.root))).fullscreen);
     Require(Ini::ReadText(arcade.configuration)=="[window]\r\nscale = 3\r\nfullscreen = false\r\nfullscreen_type = exclusive\r\n[video]\r\nrenderer = direct3d12\r\n",
             "Changing DonPachi display mode altered upstream settings");
+    const auto& esp = *FindArcadeRecomp("esprade-arcade");
+    const auto engine = DataChild(fixture.root,esp.game.executable);
+    Write(engine,"fixture");
+    Write(fixture.root/"game-data/esprade/esprade.zip","PS4 data");
+    Require(InspectArcadeRecomp(esp,fixture.root,arcade_ini.DataDirectory(esp.game)).state=="arcade_rom_missing",
+            "Arcade must not use the PS4 folder");
+    Write(fixture.root/"game-data/esprade-arcade/espradej.zip","Japan");
+    auto regional=PrepareArcadeRecomp(esp,fixture.root,arcade_ini,"default");
+    Require(Ini::Load(regional.configuration).Get("game","version")->text=="japan" &&
+            regional.arguments.front()==L"--rom","Japanese ESP Ra.De. was not selected");
+    Write(fixture.root/"game-data/esprade-arcade/esprade.zip","World");
+    regional=PrepareArcadeRecomp(esp,fixture.root,arcade_ini,"default");
+    Require(Ini::Load(regional.configuration).Get("game","version")->text=="world" &&
+            regional.arguments.front()==L"--rom","World ESP Ra.De. was not selected");
+    regional=PrepareArcadeRecomp(esp,fixture.root,arcade_ini,"default");
+    Require(regional.arguments.front()==L"--settings","ESP Ra.De. should reuse cached data");
+    Write(engine.parent_path()/"esprade_jpn.dat","Japan");
+    regional=PrepareArcadeRecomp(esp,fixture.root,arcade_ini,"cached",fixture.root/"empty-roms");
+    Require(Ini::Load(regional.configuration).Get("game","version")->text=="japan","Cached ESP Ra.De. region failed");
     const auto& ddp = *FindArcadeRecomp("dodonpachi");
     const auto ddp_engine = DataChild(fixture.root, ddp.game.executable);
     Write(ddp_engine, "fixture engine");
@@ -1264,7 +1291,7 @@ void MainChecks() {
     Require(controls_opened==2,"Controls are not accessible by both mouse and keyboard");
     static fs::path reports_root;
     app.show_reports=[](HWND,const fs::path& root,Language lang,std::string_view preferred){
-      Require(lang==Language::Japanese && preferred.empty(),"Unexpected upload dialog language or filter");
+      Require(lang==Language::Japanese && preferred=="futari","Unexpected upload dialog language or filter");
       reports_root=root;
     };
     frame.Click(app.layout.logs());Require(reports_root==fixture.root,"Upload logs opened for the wrong collection");

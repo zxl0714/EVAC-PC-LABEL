@@ -1,0 +1,15 @@
+ESP Ra.De. Recomp · CapsLock4284
+https://github.com/CapsLock4284/ESPRaDe-Recomp/releases/latest
+
+Extract the Windows release here with esprade.exe and SDL2.dll next to this guide.
+On Linux, install SDL2 and extract the Linux x64 release here. You can keep the wrapper folder.
+The upstream Linux v0.3.1 binary requires glibc 2.43. On older systems, build the upstream project locally.
+Place the arcade ZIP in game-data/esprade-arcade or select it in Game data.
+
+Windows 版解压至此目录，确认 esprade.exe 和 SDL2.dll 与本说明同层。
+Linux 版需安装 SDL2，解压至此目录，可保留外层文件夹。上游 v0.3.1 需要 glibc 2.43，旧系统请自行编译上游程序。
+将街机 ZIP 放在 game-data/esprade-arcade，或在「游戏数据」中选择。
+
+Windows 版の esprade.exe と SDL2.dll をこの説明書と同じ場所に展開してください。
+Linux 版は SDL2 が必要です。v0.3.1 は glibc 2.43 が必要なため、旧環境ではソースからビルドしてください。
+アーケード版 ZIP を game-data/esprade-arcade に置くか、「ゲームデータ」で選択してください。

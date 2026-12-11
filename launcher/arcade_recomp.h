@@ -30,7 +30,14 @@ inline constexpr std::array kArcadeRecomps{
      .files={}, .runtime_files={}, .community_supported=false, .name_japanese="怒首領蜂"},
     L"https://github.com/CapsLock4284/DoDonPachi-Recomp", L"DoDonPachi Recomp",
     "ddonpach.zip","ddonpach.ini","ddonpach.eeprom",
-    L"安装怒首領蜂",L"请选择国际版或日版 ROM（ZIP）",L"街机国际版／日版 · 1997"}
+    L"安装怒首領蜂",L"请选择国际版或日版 ROM（ZIP）",L"街机国际版／日版 · 1997"},
+  ArcadeRecomp{
+    {.id="esprade-arcade", .name="ESP Ra.De.", .backend="arcade", .data_dir="game-data/esprade-arcade",
+     .executable="external/ESPRaDe-Recomp/esprade.exe", .integrated=false, .coming_soon=false,
+     .files={}, .runtime_files={}, .community_supported=false, .name_japanese="エスプレイド"},
+    L"https://github.com/CapsLock4284/ESPRaDe-Recomp", L"ESP Ra.De. Recomp",
+    "esprade.zip","esprade.ini","esprade.eeprom",
+    L"安装街机版 ESP Ra.De.",L"请选择国际版或日版 ROM（ZIP）",L"街机国际版／日版 · 1998"}
 };
 
 inline const ArcadeRecomp* FindArcadeRecomp(std::string_view id) {
@@ -63,10 +70,11 @@ inline Inspection InspectArcadeRecomp(const ArcadeRecomp& arcade,const fs::path&
   result.game=arcade.game.id;
   result.data_dir=Resolve(root,data);
   const auto program=ArcadeExecutable(arcade,root);
+  const auto stem=fs::path(arcade.rom).stem().string();
   const bool ready=!FindArcadeZip(arcade.game.id,result.data_dir).empty() ||
-      (arcade.game.id=="dodonpachi" && !fs::is_regular_file(result.data_dir) &&
-       (fs::is_regular_file(program.parent_path()/"ddonpach.dat") ||
-        fs::is_regular_file(program.parent_path()/"ddonpach_jpn.dat")));
+      (arcade.game.id!="donpachi" && !fs::is_regular_file(result.data_dir) &&
+       (fs::is_regular_file(program.parent_path()/(stem+".dat")) ||
+        fs::is_regular_file(program.parent_path()/(stem+"_jpn.dat"))));
   result.data_state=ready?DataState::Unverified:DataState::Missing;
   if(!fs::is_regular_file(program))result.state="arcade_program_missing";
   else if(result.data_state==DataState::Missing)result.state="arcade_rom_missing";

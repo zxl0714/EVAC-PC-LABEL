@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "externalGames": ["donpachi", "dodonpachi"],
+  "externalGames": ["donpachi", "dodonpachi", "esprade-arcade"],
   "covers": [
     {
       "game": "futari",
@@ -212,6 +212,20 @@
       "sourceUrl": "https://images.launchbox-app.com/d7d28f43-d83a-44d5-9e87-0a16820e78fb.jpg",
       "copyright": "©1997 ATLUS / CAVE",
       "usage": "Japanese arcade sales flyer front with the collection's arcade header.",
+      "platformMark": true
+    },
+    {
+      "game": "esprade-arcade",
+      "path": "launcher/assets/covers/esprade-arcade.png",
+      "sha256": "9e2f8957ebc1cff06ce74ae033f1238fd37d0240e7589790cd98401e606e7041",
+      "resource": 316,
+      "focusY": 0.5,
+      "fit": "contain",
+      "kicker": "ARCADE · 1998",
+      "sourcePage": "https://backloggd.com/games/esp-ra-dot-de/",
+      "sourceUrl": "https://images.igdb.com/igdb/image/upload/t_cover_big_2x/co231d.jpg",
+      "copyright": "©1998 ATLUS / CAVE",
+      "usage": "AI adaptation of arcade artwork with the collection's arcade header.",
       "platformMark": true
     }
   ]

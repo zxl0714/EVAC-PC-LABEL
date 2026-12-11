@@ -15,7 +15,7 @@ def player_guides(games, name='README.txt'):
         if game in ('ketsui', 'daioujou'):
             guides[f'{folder}/x-arrange/{name}'] = f'config/game-data/current/{game}-x-arrange.txt'
         project = {'sdoj': 'SDOJ-Recomp', 'donpachi': 'DonPachi-Recomp',
-                   'dodonpachi': 'DoDonPachi-Recomp'}.get(game)
+                   'dodonpachi': 'DoDonPachi-Recomp', 'esprade-arcade': 'ESPRaDe-Recomp'}.get(game)
         if project:
             setup = f'external/{project}/EVAC-Setup.txt'
             guides[setup] = setup

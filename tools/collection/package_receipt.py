@@ -20,7 +20,8 @@ PACKAGING = {'cmake/Package.cmake', 'cmake/Install.cmake.in', 'tools/collection/
              'config/README.player-v09.txt', 'external/SDOJ-Recomp/README.txt',
              'external/DonPachi-Recomp/README.txt', 'external/SDOJ-Recomp/EVAC-Setup.txt',
              'external/DonPachi-Recomp/EVAC-Setup.txt', 'config/game-data/donpachi.txt', 'config/game-data/rtype-final.txt',
-             'external/DoDonPachi-Recomp/EVAC-Setup.txt', 'config/game-data/dodonpachi.txt'}
+             'external/DoDonPachi-Recomp/EVAC-Setup.txt', 'config/game-data/dodonpachi.txt',
+             'external/ESPRaDe-Recomp/EVAC-Setup.txt', 'config/game-data/esprade-arcade.txt'}
 ISOLATED_PS2 = ('backends/ps2/', 'third_party/ps2/', 'tools/ps2/', 'tools/ps2-gs/',
                 'tools/collection/ps2_', 'cmake/Ps2.cmake', 'games/espgaluda/', 'games/ibara/', 'games/daioujou-ps2/', 'games/rtype-final/')
 ISOLATED_PS4 = ('backends/ps4/', 'third_party/ps4/', 'tools/collection/ps4/', 'tools/collection/ps4_',

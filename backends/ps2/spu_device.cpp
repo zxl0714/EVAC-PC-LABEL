@@ -21,6 +21,7 @@ public:
     std::array<int16_t,MaxRenderFrames*2> core1Samples{};
     int32_t streamGain=32768,voiceGain=32768;
     unsigned tracedVoices=0;
+    std::array<StreamStats,2> streams{};
     std::array<int64_t,2> lastStreamTrace{-1000,-1000};
 };
 SpuDevice::SpuDevice():impl(std::make_unique<Impl>()) {Reset();}
@@ -29,6 +30,7 @@ void SpuDevice::Reset() {
     std::fill(impl->ram.begin(),impl->ram.end(),uint8_t{});
     impl->cache.Clear();impl->irq.Reset();
     impl->core0.Reset();impl->core1.Reset();impl->registers.Reset();
+    impl->streams={};
     impl->core0.SetDestinationSamplingRate(SampleRate);
     impl->core1.SetDestinationSamplingRate(SampleRate);
 }
@@ -97,7 +99,26 @@ size_t SpuDevice::Transfer(unsigned core,std::span<uint8_t> bytes,bool toSpu) {
         offset+=size_t(done)*4u;
         if(done<words)break;
     }
+    // Count only accepted auto-DMA PCM blocks, not sample-bank uploads or retries.
+    const auto mode=spu.GetTransferMode();
+    if(toSpu && (mode==Iop::CSpuBase::TRANSFER_MODE_BLOCK_CORE0IN ||
+                 mode==Iop::CSpuBase::TRANSFER_MODE_BLOCK_CORE1IN)) {
+        auto& stats=impl->streams[core];
+        stats.bytes+=offset;
+        if(offset && std::ranges::any_of(bytes.first(offset),[](uint8_t b){return b!=0;}))
+            stats.nonSilentBytes+=offset;
+        if(offset<bytes.size())++stats.blocked;
+    }
     return offset;
+}
+SpuDevice::StreamStats SpuDevice::TakeStreamStats(unsigned core) {
+    auto stats=impl->streams.at(core);
+    impl->streams[core]={};
+    const auto& spu=core?impl->core1:impl->core0;
+    stats.mode=spu.GetTransferMode();
+    stats.left=spu.m_inputVolL;
+    stats.right=spu.m_inputVolR;
+    return stats;
 }
 void SpuDevice::Render(std::span<int16_t> stereo) {
     if(stereo.size()%2 || stereo.size()>MaxRenderFrames*2)

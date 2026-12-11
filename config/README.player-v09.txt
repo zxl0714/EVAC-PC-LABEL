@@ -1,4 +1,4 @@
-EVAC PC LABEL v0.11.2
+EVAC PC LABEL v0.11.3
 
 开始游玩
 运行 EVAC PC LABEL.exe，选择游戏，点击 Launch game。右上角的 CN 可切换为简体中文。
@@ -33,6 +33,10 @@ PS2 直接放 ISO 或 CHD，文件名不限；首次启动自动准备缓存。�
 首领蜂通过 DonPachi Recomp 启动。按 external/DonPachi-Recomp/EVAC-Setup.txt 安装程序，
 再把美版 donpachi.zip 放入 game-data/donpachi/，或在启动器中选择 ZIP。
 怒首领蜂支持国际版、日版和合并 ZIP。程序安装说明见 external/DoDonPachi-Recomp/EVAC-Setup.txt。
+Spelunkomp 可另行安装到 external/Spelunkomp/，按 F5 后在桌面启动器顶部打开。
+街机版 ESP Ra.De. 请按 external/ESPRaDe-Recomp/EVAC-Setup.txt 安装，ZIP 放在 game-data/esprade-arcade/。
+Windows 下 eandis 版手柄无响应时，右键最大往生卡片，在「eandis 手柄输入」中尝试 XInput 或 SDL。
+PS2 记忆卡存档可通过「游戏数据 → 导入记忆卡存档」导入 .psu 文件。同名旧档会自动备份。
 
 解包
 ZIP／RAR 用常规工具解压。PS2 的 ISO 或 CHD 可直接放入对应目录。
@@ -135,6 +139,10 @@ With both editions of DaiOuJou installed, select DEATH LABEL in the PS4 edition'
 DIRECT MENU to play the PS2 mode. The Korean Battle Garegga release uses English menus.
 For arcade DoDonPachi, install the program as described in external/DoDonPachi-Recomp/EVAC-Setup.txt.
 Select the World, Japan or merged ZIP in the launcher.
+To show the Spelunkomp link, install its launcher in external/Spelunkomp/ and press F5.
+For arcade ESP Ra.De., follow external/ESPRaDe-Recomp/EVAC-Setup.txt and place your ZIP in game-data/esprade-arcade/.
+On Windows, if controllers do not respond in the eandis edition, right-click SaiDaiOuJou and choose XInput or SDL under eandis controller input.
+For PS2 saves, select Game data > Import memory card save and choose a .psu file. Existing saves are backed up before replacement.
 
 Extraction
 Unpack ZIP/RAR normally. PS2 ISO images are ready to use.

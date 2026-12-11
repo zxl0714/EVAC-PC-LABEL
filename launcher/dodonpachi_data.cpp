@@ -1,4 +1,4 @@
-#include "dodonpachi_data.h"
+#include "arcade_recomp.h"
 #include "common/config_update.h"
 #include <algorithm>
 #ifdef _WIN32
@@ -26,10 +26,11 @@ fs::path FindNamedZip(const fs::path& directory, std::string_view filename) {
 }
 fs::path FindArcadeZip(std::string_view game, const fs::path& data) {
     if (!fs::is_directory(data)) return IsArcadeRomFile(game, data) ? data : fs::path{};
-    if (game == "donpachi") return FindNamedZip(data, "donpachi.zip");
-    if (game != "dodonpachi") return {};
-    const auto world = FindNamedZip(data, "ddonpach.zip");
-    return world.empty() ? FindNamedZip(data, "ddonpachj.zip") : world;
+    const auto* entry = FindArcadeRecomp(game);
+    if (!entry) return {};
+    const auto world = FindNamedZip(data, entry->rom);
+    if (!world.empty() || game == "donpachi") return world;
+    return FindNamedZip(data, fs::path(entry->rom).stem().string() + "j.zip");
 }
 
 namespace {
@@ -80,7 +81,8 @@ fs::path ArcadeRomArgument(const LaunchSpec& launch, const fs::path& rom) {
     return argument;
 }
 
-void ConfigureDoDonPachi(LaunchSpec& launch, const fs::path& zip, const fs::path& argument) {
+void ConfigureRegionalRom(LaunchSpec& launch, const fs::path& zip, const fs::path& argument) {
+    const auto stem = fs::path(FindArcadeRecomp(launch.game)->rom).stem().string();
     const auto program = launch.executable.parent_path();
     std::optional<std::string> before;
     if (fs::exists(launch.configuration)) before = Ini::ReadText(launch.configuration);
@@ -97,12 +99,12 @@ void ConfigureDoDonPachi(LaunchSpec& launch, const fs::path& zip, const fs::path
         // the region the player chose in the upstream menu.
         if (!previous || previous->text != Utf8(zip)) {
             launch.arguments = {fs::path("--rom").native(), argument.native()};
-            const bool japanese = EqualAscii(Utf8(zip.filename()), "ddonpachj.zip");
+            const bool japanese = EqualAscii(Utf8(zip.filename()), stem + "j.zip");
             edits.push_back({"game", "version", japanese ? "japan" : "world"});
         }
     } else {
-        const bool world = fs::is_regular_file(program / "ddonpach.dat");
-        const bool japan = fs::is_regular_file(program / "ddonpach_jpn.dat");
+        const bool world = fs::is_regular_file(program / (stem + ".dat"));
+        const bool japan = fs::is_regular_file(program / (stem + "_jpn.dat"));
         if (world == japan) return;
         const auto* version = ini.Get("game", "version");
         const bool selected_japan = version && EqualAscii(version->text, "japan");
@@ -116,8 +118,8 @@ void ConfigureDoDonPachi(LaunchSpec& launch, const fs::path& zip, const fs::path
 void ConfigureArcadeFiles(LaunchSpec& launch, const fs::path& eeprom) {
     const auto zip = FindArcadeZip(launch.game, launch.paths.data);
     const auto rom = ArcadeRomArgument(launch, zip);
-    if (launch.game == "dodonpachi") {
-        ConfigureDoDonPachi(launch, zip, rom);
+    if (launch.game != "donpachi") {
+        ConfigureRegionalRom(launch, zip, rom);
     } else {
         if (zip.empty()) throw std::runtime_error("Missing donpachi.zip");
         launch.arguments = {fs::path("--usa").native(), fs::path("--rom").native(), rom.native()};

@@ -158,6 +158,8 @@ Use the complete extracted Xbox 360 disc. For **TU 1.01**, unzip the update and 
 
 When the launcher opens, it extracts `default.xexp`, `CA022100.binp`, and `CA022110.binp` into the same folder. The folder must be writable for the first extraction. The launcher and game then use those three files directly. You can also place the three extracted patches there yourself.
 
+On Windows, if a controller does not respond in the eandis edition, right-click the SaiDaiOuJou card and choose **eandis controller input → XInput**. Try **SDL** for arcade sticks. **Use eandis settings** restores the upstream choice.
+
 Coins, the shop, and unlockable content follow the original game's progression.
 
 <a id="guwange"></a>
@@ -325,7 +327,16 @@ Extract your PKG with `tools/Extract-PS4.exe` or use your unpacked console expor
 2. In **Game data**, select your World, Japan or merged ZIP. You can also place the archive in `game-data/dodonpachi/`. If your Japanese set contains just the two Japanese program chips, place the parent `ddonpach.zip` beside it.
 3. With a merged set, choose **VERSION** in the game menu to switch between World and Japan. Settings and EEPROM use `user-data/dodonpachi/default/`. The launcher also recognizes data already imported by the upstream game beside its executable.
 
+<a id="esprade-arcade"></a>
+
+### ESP Ra.De. (Arcade)
+
+1. Extract [CapsLock4284’s ESP Ra.De. Recomp](https://github.com/CapsLock4284/ESPRaDe-Recomp/releases/latest) to `external/ESPRaDe-Recomp/`. On Windows, place `esprade.exe` and `SDL2.dll` beside `EVAC-Setup.txt`. Linux needs SDL2. The upstream Linux v0.3.1 executable requires glibc 2.43. Build it from source on older distributions.
+2. Select the ZIP in **Game data**, or put `esprade.zip` (World or merged) or `espradej.zip` (Japan) in `game-data/esprade-arcade/`. A split Japanese set needs the parent ZIP beside it. The PS4 version uses a separate folder.
+
 ## PS2 games
+
+To import a memory card save, select the game and choose **Game data → Import memory card save…**. Choose a `.psu` for the same game and region. The launcher writes to the current profile’s `mc0` folder and shows the backup location if a save was replaced. Load it from the game’s own menu. This does not change quick saves.
 
 Under **Game data… → Choose disc image…**, select an ISO or a CHD made from the supported disc. All four games read CHD directly. You can also keep one matching image in the game's data folder. Extract ZIP or 7z archives first. If you keep both formats together, use the file picker to choose one.
 

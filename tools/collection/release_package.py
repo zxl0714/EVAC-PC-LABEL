@@ -161,8 +161,10 @@ def placement_sources(version, name=PLACEMENT_NAME):
         return {}
     games = release_games(version)
     if tuple(map(int, version.split('-', 1)[0].split('.')[:2])) >= (0, 11):
-        return {target: ROOT / source for target, source in player_guides(
-            (*games, 'donpachi', 'dodonpachi'), name).items()}
+        titles = (*games, 'donpachi', 'dodonpachi')
+        if tuple(map(int, version.split('-', 1)[0].split('.'))) >= (0, 11, 3):
+            titles += ('esprade-arcade',)
+        return {target: ROOT / source for target, source in player_guides(titles, name).items()}
     # Old v0.4/v0.6 packages included the six established placement folders.
     # Adding a title must not invalidate their frozen inventories.
     placement = (V0104_GAMES if 'rtype-final' in games else V010_GAMES if 'daioujou-ps2' in games

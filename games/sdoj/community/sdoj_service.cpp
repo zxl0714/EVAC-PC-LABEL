@@ -98,4 +98,13 @@ std::vector<CommunityColumn> DecodeCommunityColumns(const Json& properties,uint3
 }
 SdojCommunity::SdojCommunity(std::string endpoint,std::string nickname,std::string build)
     :NativeService(Schema(),std::move(endpoint),std::move(nickname),std::move(build)) {}
+
+void SdojCommunity::Read(CommunityRead request, ReadCompletion completion) {
+  // The personal best panel reads pRows[0].pColumns without checking cRows
+  // (TU 1.01, 82157A8C). An explicit XUID lookup supplies the unranked row
+  // even on an empty board. Keep around-user paging for the public list.
+  if (request.type == 0 && request.count == 1 && request.xuids.empty())
+    request.xuids.push_back(request.pivot);
+  NativeService::Read(std::move(request), std::move(completion));
+}
 }

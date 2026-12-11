@@ -24,6 +24,13 @@ public:
     // Returns transferred bytes. A block-mode stream can apply backpressure.
     size_t Transfer(unsigned core,std::span<uint8_t> bytes,bool toSpu);
     void Render(std::span<int16_t> stereo);
+    struct StreamStats {
+        size_t bytes{}, nonSilentBytes{};
+        uint32_t blocked{};
+        int left{}, right{};
+        unsigned mode{};
+    };
+    StreamStats TakeStreamStats(unsigned core);
     bool IrqPending() const;
     // Call on the IOP owner thread at a quiescent boundary.
     std::vector<uint8_t> SaveState() const;

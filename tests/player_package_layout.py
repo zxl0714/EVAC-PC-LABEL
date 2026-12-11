@@ -8,11 +8,11 @@ GAMES = json.loads((ROOT / 'games/catalogue.json').read_text(encoding='utf-8'))[
 
 
 def verify(root, *, platform, included, source_commit=None):
-    titles = [game['id'] for game in GAMES] + ['donpachi', 'dodonpachi']
+    titles = [game['id'] for game in GAMES] + ['donpachi', 'dodonpachi', 'esprade-arcade']
     guides = {f'game-data/{title}/README.txt' for title in titles}
     guides.update(f'game-data/{title}/x-arrange/README.txt' for title in ('ketsui', 'daioujou'))
     guides.update(f'external/{project}/EVAC-Setup.txt'
-                  for project in ('SDOJ-Recomp', 'DonPachi-Recomp', 'DoDonPachi-Recomp'))
+                  for project in ('SDOJ-Recomp', 'DonPachi-Recomp', 'DoDonPachi-Recomp', 'ESPRaDe-Recomp'))
     actual = {path.relative_to(root).as_posix()
               for folder in ('game-data', 'external') for path in (root / folder).rglob('*')
               if path.is_file() or path.is_symlink()}

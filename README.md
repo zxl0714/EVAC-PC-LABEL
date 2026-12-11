@@ -12,7 +12,7 @@ EVAC PC LABEL is an open-source project that ports classic shooters to PC with a
   <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/latest"><strong>Downloads</strong></a> ·
   <a href="docs/GAME_DATA.en.md">Game data</a> ·
   <a href="docs/SETTINGS.en.md">Settings & controls</a> ·
-  <a href="docs/RELEASE_NOTES_v0.11.2.md#english">v0.11.2 release notes</a>
+  <a href="docs/RELEASE_NOTES_v0.11.3.md#english">v0.11.3 release notes</a>
 </p>
 
 <p align="center">
@@ -61,9 +61,11 @@ Latency runs from input reaching the PC to the Windows display event. Device rep
 | Xbox 360 | [Mushihimesama Futari](docs/GAME_DATA.en.md#futari) · [ESPGaluda II](docs/GAME_DATA.en.md#espgaluda2) · [DoDonPachi SaiDaiOuJou](docs/GAME_DATA.en.md#sdoj) (also available as [SDOJ-Recomp by eandis](https://github.com/eandis/SDOJ-Recomp)) · [Guwange](docs/GAME_DATA.en.md#guwange) |
 | PS4 | [Ketsui Deathtiny](docs/GAME_DATA.en.md#ketsui) · [DaiOuJou Re:Incarnation](docs/GAME_DATA.en.md#daioujou) · [ESP Ra.De. Ψ](docs/GAME_DATA.en.md#esprade) · [Dangun Feveron](docs/GAME_DATA.en.md#feveron) · [Battle Garegga Rev.2016](docs/GAME_DATA.en.md#garegga) |
 | PS2 | [ESPGaluda](docs/GAME_DATA.en.md#espgaluda) · [Ibara](docs/GAME_DATA.en.md#ibara) · [DaiOuJou (PS2)](docs/GAME_DATA.en.md#daioujou-ps2) · [R-Type Final](docs/GAME_DATA.en.md#rtype-final) |
-| Arcade | [DonPachi](docs/GAME_DATA.en.md#donpachi) ([DonPachi Recomp by CapsLock4284](https://github.com/CapsLock4284/DonPachi-Recomp)) · [DoDonPachi](docs/GAME_DATA.en.md#dodonpachi) ([DoDonPachi Recomp by CapsLock4284](https://github.com/CapsLock4284/DoDonPachi-Recomp)) |
+| Arcade | [DonPachi](docs/GAME_DATA.en.md#donpachi) ([DonPachi Recomp by CapsLock4284](https://github.com/CapsLock4284/DonPachi-Recomp)) · [DoDonPachi](docs/GAME_DATA.en.md#dodonpachi) ([DoDonPachi Recomp by CapsLock4284](https://github.com/CapsLock4284/DoDonPachi-Recomp)) · [ESP Ra.De.](docs/GAME_DATA.en.md#esprade-arcade) ([ESP Ra.De. Recomp by CapsLock4284](https://github.com/CapsLock4284/ESPRaDe-Recomp)) |
 
 Select a title for supported versions, extraction steps and folder examples. Prepare data only for the games you want to play.
+
+To open [Spelunkomp](https://github.com/tmcleroy/spelunkomp/releases/latest) from the desktop launcher, extract the upstream archive into `external/` so that `spelunkomp-launcher` (or `spelunkomp-launcher.exe`) is in `external/Spelunkomp/`. Press F5. A Spelunkomp link appears beside the logo. Manage ROMs and controls in Spelunkomp.
 
 ## Getting started
 

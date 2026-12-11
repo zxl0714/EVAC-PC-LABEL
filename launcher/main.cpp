@@ -1,4 +1,5 @@
 #include "launcher/log_retention.h"
+#include "launcher/ps2_save.h"
 #include "common/catalogue.h"
 #include "common/verification_cache.h"
 #include "common/ini.h"
@@ -1030,7 +1031,7 @@ class App : public RunningGame {
         const auto actions=FooterActions(library.visible.empty()?nullptr:&LauncherCatalogue()[selected],
                                          rows[selected].inspection,sdoj_external,busy||child);
         int slot=current==fullscreen_control?1:(current==nickname_control?2:(current==save_control?3:focus));
-        constexpr int slots=kThemeFocus+1;
+        constexpr int slots=kSpelunkompFocus+1;
         for(int step=0;step<slots;++step) {
           slot=(slot+((GetKeyState(VK_SHIFT)&0x8000)?slots-1:1))%slots;
           const auto control=slot==1?fullscreen_control:(slot==2?nickname_control:(slot==3?save_control:hwnd));
@@ -1038,6 +1039,7 @@ class App : public RunningGame {
           if(!actions.AllowsFocus(slot))continue;
           if(slot>=10 && (busy||child||!preferences_available))continue;
           if(slot==15 && !UpdateVisible())continue;
+          if(slot==kSpelunkompFocus && !renderer.HasSpelunkomp(layout))continue;
           if(slot==kProjectLinkFocus && SelectedProjectUrl().empty())continue;
           focus=slot;SetFocus(control);InvalidateRect(hwnd,nullptr,FALSE);break;
         }
@@ -1058,6 +1060,7 @@ class App : public RunningGame {
   void Refresh(bool launch=false,const fs::path& copy_source={}) {
     if (busy || child) return;
     if (worker.joinable()) worker.join();
+    if(!launch)renderer.ScanSpelunkomp(options.root);
     busy=true;EnablePreferences();work=std::make_shared<Work>();work->starting=launch;
     work->copying=!copy_source.empty();
     work->external=launch&&(ExternalSelected()||SelectedArcade());
@@ -1169,17 +1172,21 @@ class App : public RunningGame {
         game_focus_pending=GetForegroundWindow()==hwnd && !SetForegroundWindow(game);
     }
   }
-  void Choose(bool copy=false,bool disc_file=false) {
+  void Choose(bool copy=false,bool disc_file=false,bool save_file=false) {
     if(busy||child||LauncherCatalogue()[selected].coming_soon)return;
     const auto* arcade=SelectedArcade();
     ComPtr<IFileOpenDialog> dialog;Check(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&dialog)),"Create data directory picker");
     DWORD flags{};Check(dialog->GetOptions(&flags),"Read directory picker options");
-    Check(dialog->SetOptions(flags|((arcade || disc_file)?FOS_FILEMUSTEXIST:FOS_PICKFOLDERS)|FOS_FORCEFILESYSTEM|FOS_PATHMUSTEXIST),"Configure game data picker");
+    Check(dialog->SetOptions(flags|((arcade || disc_file || save_file)?FOS_FILEMUSTEXIST:FOS_PICKFOLDERS)|FOS_FORCEFILESYSTEM|FOS_PATHMUSTEXIST),"Configure game data picker");
     if(arcade) {
-      const auto pattern=arcade->game.id=="dodonpachi"?std::wstring(L"*.zip"):Wide(arcade->rom);
+      const auto pattern=arcade->game.id!="donpachi"?std::wstring(L"*.zip"):Wide(arcade->rom);
       const COMDLG_FILTERSPEC filter[]{{pattern.c_str(),pattern.c_str()}};
       Check(dialog->SetFileTypes(1,filter),"Set arcade ROM filter");
       dialog->SetTitle(T(L"选择 ROM…"));
+    } else if(save_file) {
+      const COMDLG_FILTERSPEC filter[]{{L"PSU",L"*.psu"}};
+      Check(dialog->SetFileTypes(1,filter),"Set PS2 save filter");
+      dialog->SetTitle(T(L"导入记忆卡存档…"));
     } else if(disc_file) {
       const COMDLG_FILTERSPEC filter[]{ {L"ISO / CHD", L"*.iso;*.chd"} };
       Check(dialog->SetFileTypes(1,filter),"Set PS2 disc image filter");
@@ -1191,6 +1198,17 @@ class App : public RunningGame {
     ComPtr<IShellItem> item;Check(dialog->GetResult(&item),"Read selected directory");
     PWSTR value{};Check(item->GetDisplayName(SIGDN_FILESYSPATH,&value),"Read selected directory path");
     fs::path path(value);CoTaskMemFree(value);
+    if(save_file) {
+      const auto& game=LauncherCatalogue()[selected];
+      if(MessageBoxW(hwnd,T(L"导入到当前玩家的记忆卡？同名存档会先备份。"),kWindowTitle,
+                     MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)return;
+      const auto data=Ini::Load(ConfigPath(options.root)).DataDirectory(game);
+      const auto backup=ImportPs2Save(Paths(options.root,game.id,data,options.profile),game.id,path);
+      std::wstring resultText=T(L"已导入记忆卡存档。");
+      if(!backup.empty())resultText+=std::wstring(L"\n\n")+T(L"旧档备份")+L"\n"+backup.native();
+      MessageBoxW(hwnd,resultText.c_str(),kWindowTitle,MB_OK|MB_ICONINFORMATION);
+      return;
+    }
     if(arcade) {
       if(!IsArcadeRomFile(arcade->game.id,path)) {
         MessageBoxW(hwnd,T(arcade->rom_hint),kWindowTitle,MB_OK|MB_ICONWARNING);
@@ -1221,11 +1239,15 @@ class App : public RunningGame {
     if(LauncherCatalogue()[selected].backend=="ps2")AppendMenuW(menu,MF_STRING,3,T(L"选择光盘镜像…"));
     AppendMenuW(menu,MF_STRING,1,T(L"选择数据目录…"));
     AppendMenuW(menu,LauncherCatalogue()[selected].integrated?MF_STRING:MF_GRAYED,2,T(L"复制到合集…"));
+    if(LauncherCatalogue()[selected].backend=="ps2") {
+      AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+      AppendMenuW(menu,MF_STRING,4,T(L"导入记忆卡存档…"));
+    }
     const auto rectangle=layout.data();const auto scale=float(GetDpiForWindow(hwnd))/96;
     POINT anchor{LONG(rectangle.left*scale),LONG(rectangle.top*scale)};ClientToScreen(hwnd,&anchor);
     const auto selection=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_LEFTALIGN|TPM_BOTTOMALIGN,anchor.x,anchor.y,0,hwnd,nullptr);
     DestroyMenu(menu);
-    if(selection)Choose(selection==2,selection==3);
+    if(selection)Choose(selection==2,selection==3,selection==4);
   }
   std::optional<size_t> VisiblePosition() const {
     const auto found=std::ranges::find(library.visible,selected);
@@ -1342,11 +1364,27 @@ class App : public RunningGame {
     const auto menu=CreatePopupMenu();
     if(!menu)throw std::runtime_error("Cannot create game menu");
     AppendMenuW(menu,MF_STRING|(LauncherCatalogue()[*game].coming_soon?MF_GRAYED:0),2,T(L"游戏数据详情"));
+    if(LauncherCatalogue()[*game].id=="sdoj" && preferences_available) {
+      const auto backend=SdojInputBackend(Ini::Parse(preferences_text));
+      const auto input=CreatePopupMenu();
+      if(input) {
+        AppendMenuW(input,MF_STRING,3,T(L"跟随 eandis 设置"));
+        AppendMenuW(input,MF_STRING,4,L"XInput");
+        AppendMenuW(input,MF_STRING,5,L"SDL");
+        CheckMenuRadioItem(input,3,5,backend=="xinput"?4:backend=="sdl"?5:3,MF_BYCOMMAND);
+        AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(input),T(L"eandis 手柄输入"));
+      }
+    }
     AppendMenuW(menu,MF_STRING,1,T(library.Hidden(*game)?L"取消隐藏":L"隐藏游戏"));
     const auto action=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,screen.x,screen.y,0,hwnd,nullptr);
     DestroyMenu(menu);
     if(action==1)ToggleGameHidden(*game);
     else if(action==2)ShowDetails(*game);
+    else if(action>=3 && action<=5 && SavePreferences()) {
+      const std::array edits{IniEdit{"game.sdoj","eandis_input_backend",action==4?"xinput":"sdl",action==3}};
+      UpdateConfig(options.root,preferences_text,edits);
+      ReloadPreferences();
+    }
   }
   void ApplyDesktopTheme(const Ini& ini) {
     renderer.SetDesktopTheme(ini);
@@ -1475,7 +1513,15 @@ class App : public RunningGame {
     if(UpdateVisible() && Inside(layout.update_badge(),x,y)){ShowUpdate();return;}
     if(Inside(layout.hidden_games(),x,y)){ToggleHiddenGames();return;}
     if(Inside(layout.theme_button(),x,y)){ToggleTheme();return;}
-    if(Inside(layout.logs(),x,y)) {if(!busy&&!child&&!GameIsRunning(options.root))show_reports(hwnd,options.root,language,{});return;}
+    if(renderer.HasSpelunkomp(layout) && Inside(layout.spelunkomp(),x,y)) {
+      if(!busy&&!child)renderer.OpenSpelunkomp();
+      return;
+    }
+    if(Inside(layout.logs(),x,y)) {
+      if(!busy&&!child&&!GameIsRunning(options.root))
+        show_reports(hwnd,options.root,language,library.visible.empty()?std::string_view{}:LauncherCatalogue()[selected].id);
+      return;
+    }
     for(size_t index=0;index<3;++index)
       if(Inside(layout.language_choice(index),x,y)) {SelectLanguage(index);return;}
     if(Inside(layout.data(),x,y)) {DataMenu();return;}
@@ -1616,7 +1662,9 @@ class App : public RunningGame {
               return 0;
             }
           }
-          app->SetButtonHover(Inside(app->layout.theme_button(),x,y)?kThemeFocus:app->layout.footer_button_at(x,y));
+          app->SetButtonHover(Inside(app->layout.theme_button(),x,y)?kThemeFocus:
+            app->renderer.HasSpelunkomp(app->layout) && Inside(app->layout.spelunkomp(),x,y)?
+              kSpelunkompFocus:app->layout.footer_button_at(x,y));
           const auto hit=app->ExternalControlAt(x,y);
           app->SetExternalHover(hit.control==ExternalControl::SdojToggle && (app->busy||app->child)?ExternalHit{}:hit);
           const auto game=app->GameAt(x,y);
@@ -1652,6 +1700,7 @@ class App : public RunningGame {
           else if(first==VK_END && !visible.empty())app->Select(visible.back());
           else if(first==VK_APPS || (first==VK_F10 && (GetKeyState(VK_SHIFT)&0x8000)))app->GameContextMenu({-1,-1});
           else if(first==VK_RETURN || first==VK_SPACE) {
+            if(app->focus==kSpelunkompFocus && (second&(1L<<30)))return 0;
             if(app->focus==kThemeFocus) {
               if(!(second&(1L<<30)))app->ToggleTheme();
             } else if(app->focus==kProjectLinkFocus) {

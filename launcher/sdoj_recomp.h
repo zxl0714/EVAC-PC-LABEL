@@ -11,6 +11,14 @@
 namespace cave::launcher {
 bool SdojRecompHasInputBackend(const fs::path& directory);
 
+#ifdef _WIN32
+inline std::string SdojInputBackend(const Ini& ini) {
+  const auto* choice=ini.Get("game.sdoj","eandis_input_backend");
+  if(choice && (choice->text=="xinput" || choice->text=="sdl"))return choice->text;
+  return {};
+}
+#endif
+
 inline fs::path SdojRecompExecutable(const fs::path& root) {
   return ExternalProgram(root,std::string(kSdojRecompDirectory)+"/DoDonPachi SaiDaiOuJou.exe");
 }
@@ -48,7 +56,12 @@ inline LaunchSpec PrepareSdojRecomp(const fs::path& root,const Ini& ini,const fs
   const auto dpi=display_dpi?display_dpi:96u;
   const auto logical=[dpi](unsigned pixels) {return (pixels*96u+dpi/2)/dpi;};
   const auto add=[&](std::string argument){launch.arguments.push_back(FromUtf8(argument).native());};
-  // Use SDL for unconfigured arcade sticks. An explicit choice belongs to the player.
+  // Only an explicit launcher override takes precedence over upstream settings.
+#ifdef _WIN32
+  const auto backend=SdojInputBackend(ini);
+  if(!backend.empty())add("--input_backend="+backend);
+  else
+#endif
   if(!SdojRecompHasInputBackend(launch.executable.parent_path()))add("--input_backend=sdl");
   add(settings.fullscreen?"--fullscreen=true":"--fullscreen=false");
   add("--window_width="+std::to_string(logical(settings.window_width)));

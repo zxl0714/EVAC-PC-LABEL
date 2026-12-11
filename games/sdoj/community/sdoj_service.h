@@ -7,5 +7,6 @@ std::vector<rex::system::xam::CommunityColumn> DecodeCommunityColumns(const nloh
 class SdojCommunity final : public cave::community::NativeService {
  public:
   SdojCommunity(std::string endpoint,std::string nickname,std::string build);
+  void Read(rex::system::xam::CommunityRead request, ReadCompletion completion) override;
 };
 }

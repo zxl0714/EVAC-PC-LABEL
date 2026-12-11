@@ -4,15 +4,32 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <stdexcept>
+#include <cerrno>
+#include <system_error>
 namespace cave {
 int LockLinuxDirectory(const fs::path& directory) {
-    const int fd=open(directory.c_str(),O_CLOEXEC|O_RDONLY|O_DIRECTORY);
-    if(fd<0)throw std::runtime_error("Cannot open "+Utf8(directory));
-    if(flock(fd,LOCK_EX|LOCK_NB)) {
+    int fd=open(directory.c_str(),O_CLOEXEC|O_RDONLY|O_DIRECTORY);
+    if(fd<0)throw std::system_error(errno,std::generic_category(),"Cannot open "+Utf8(directory));
+    bool fallback=false;
+    for(;;) {
+        if(flock(fd,LOCK_EX|LOCK_NB)==0)return fd;
+        const int error=errno;
+        if(error==EINTR)continue;
+        // Some network/removable mounts require a writable regular file for an exclusive lock.
+        // Never switch lock targets on contention with another game.
+        if(!fallback && (error==EBADF || error==ENOTSUP || error==ENOSYS || error==EINVAL)) {
+            const int file=openat(fd,".evac-game.lock",O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK,0600);
+            const int open_error=errno;
+            close(fd);
+            if(file<0)throw std::system_error(open_error,std::generic_category(),"Cannot open game lock in "+Utf8(directory));
+            fd=file;
+            fallback=true;
+            continue;
+        }
         close(fd);
-        throw std::runtime_error("A game is already running in "+Utf8(directory));
+        if(error==EWOULDBLOCK)throw std::runtime_error("A game is already running in "+Utf8(directory));
+        throw std::system_error(error,std::generic_category(),"Cannot lock "+Utf8(directory));
     }
-    return fd;
 }
 GameSession::GameSession(const fs::path& root) {
     auto fd=std::make_unique<int>(-1);
