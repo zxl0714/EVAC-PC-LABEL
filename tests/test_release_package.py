@@ -926,7 +926,7 @@ class ReleaseTests(unittest.TestCase):
             text['config/game-data/'+key+'.txt']=(release.ROOT/'config/game-data'/ (key+'.txt')).read_text(encoding='utf-8')
         text['config/game-data/daioujou-x-arrange.txt']=(release.ROOT/'config/game-data/daioujou-x-arrange.txt').read_text(encoding='utf-8')
         text['config/game-data/ketsui-x-arrange.txt']=(release.ROOT/'config/game-data/ketsui-x-arrange.txt').read_text(encoding='utf-8')
-        if version == '0.11.0':
+        if version.startswith('0.11.'):
             for source in release.placement_sources(version).values():
                 text[source.relative_to(release.ROOT).as_posix()] = source.read_text(encoding='utf-8')
         for name, value in text.items():
