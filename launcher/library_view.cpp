@@ -2,7 +2,6 @@
 #include "launcher/nickname.h"
 #include "artwork.h"
 #include <QCoreApplication>
-#include <QProcess>
 #include <QFontDatabase>
 #include <QPainterPath>
 #ifdef _WIN32
@@ -290,22 +289,6 @@ DesktopFooterActions FooterActions(const Game* game,const Inspection& inspection
     .launch=selected && (external || CanPlay(inspection) || ArcadeNeedsSetup(inspection))
   };
 }
-// Spelunkomp has its own library, ROM picker and settings. Only show its
-// launcher when the player has installed the upstream collection.
-void LibraryRenderer::ScanSpelunkomp(const fs::path& root) {
-  spelunkomp.clear();
-  try {
-    auto program=ExternalProgram(root,"external/Spelunkomp/spelunkomp-launcher.exe");
-    if(fs::is_regular_file(program))spelunkomp=program;
-  } catch(const std::exception&) {} // An unavailable optional folder must not block the library.
-}
-void LibraryRenderer::OpenSpelunkomp() const {
-  if(spelunkomp.empty())return;
-  if(!QProcess::startDetached(QString::fromStdString(Utf8(spelunkomp)),{},
-       QString::fromStdString(Utf8(spelunkomp.parent_path()))))
-    throw std::runtime_error("Cannot open Spelunkomp.");
-}
-
 bool DesktopFooterActions::AllowsFocus(int slot) const {
   switch(slot) {
   case 5:return upload_logs;
@@ -486,16 +469,8 @@ void LibraryRenderer::Draw(QPainter& canvas,const Layout& layout,const std::vect
         Text(canvas,L"/",{rectangle.right,rectangle.top+4,rectangle.right+10,rectangle.bottom},12,colors.hover_border,Qt::AlignHCenter);
     }
     ThemeButton(canvas,colors,layout.theme_button(),dark,button_hover==kThemeFocus);
-    auto hint=layout.theme_hint();
-    if(HasSpelunkomp(layout)) {
-      auto link=layout.spelunkomp();
-      hint.left=link.right+4;
-      link.top+=4;
-      Text(canvas,L"Spelunkomp ↗",link,12,
-           focus==kSpelunkompFocus || button_hover==kSpelunkompFocus?colors.accent:colors.muted_text,Qt::AlignHCenter);
-    }
-    if((button_hover==kThemeFocus || focus==kThemeFocus) && hint.right>hint.left)
-      Text(canvas,T(dark?L"切换到浅色主题":L"切换到深色主题"),hint,11,colors.muted_text,Qt::AlignRight);
+    if(button_hover==kThemeFocus || focus==kThemeFocus)
+      Text(canvas,T(dark?L"切换到浅色主题":L"切换到深色主题"),layout.theme_hint(),11,colors.muted_text,Qt::AlignRight);
     if(library) {
       const auto eye=layout.hidden_games();
       const QPointF center=Rect(eye).center();
@@ -570,7 +545,7 @@ void LibraryRenderer::Draw(QPainter& canvas,const Layout& layout,const std::vect
     Button(canvas,colors,layout.config(),T(L"配置文件"),false,false,button_hover==4);
     Button(canvas,colors,layout.logs(),T(L"上传日志"),false,!actions.upload_logs,button_hover==5);
     Button(canvas,colors,layout.big_picture_button(),T(L"大屏模式"),false,!actions.big_picture,button_hover==9);
-    if ((focus>=4 && focus<10) || focus==13 || focus==14 || focus==kThemeFocus || (focus==kSpelunkompFocus && HasSpelunkomp(layout)) || (focus==15 && update_ready) ||
+    if ((focus>=4 && focus<10) || focus==13 || focus==14 || focus==kThemeFocus || (focus==15 && update_ready) ||
         (focus==kProjectLinkFocus && show_project)) {
       const auto rectangle=focus==kProjectLinkFocus?project_link:layout.focus_button(focus);
       Outline(canvas,{rectangle.left-3,rectangle.top-3,rectangle.right+3,rectangle.bottom+3},colors.selection,10,2);

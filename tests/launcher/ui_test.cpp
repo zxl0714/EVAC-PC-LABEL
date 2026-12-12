@@ -605,20 +605,48 @@ void GameLibraryChecks() {
   }
 }
 void ExternalLauncherControlsChecks() {
+  SdojControllers pads;
+  Require(pads.Backend()=="sdl","An empty controller list should allow SDL hotplug");
+  pads.AddXInput(true);
+  pads.AddHid(L"HID#VID_045E&PID_028E&IG_00#1");
+  Require(pads.Backend()=="xinput","An XInput pad was counted twice");
+  pads.AddXInput(true);
+  pads.AddHid(L"HID#VID_045E&PID_028E&IG_00#2");
+  Require(pads.Backend()=="xinput","Two XInput pads did not select XInput");
+  auto stick=pads;
+  stick.AddXInput(false);
+  Require(stick.Backend()=="sdl","Arcade stick subtype did not select SDL");
+  auto mixed=pads;
+  mixed.AddHid(L"HID#VID_1234&PID_0001#3");
+  Require(mixed.Backend()=="sdl","A mixed HID and XInput set lost the HID pad");
+  pads.AddHid(L"HID#VID_045E&PID_028E&IG_00#3");
+  Require(pads.Backend()=="sdl","An unaccounted-for HID device should keep SDL");
   Fixture fixture;
+  _putenv_s("REX_INPUT_BACKEND","");
   Write(ConfigPath(fixture.root),"[collection]\ncheck_for_updates=false\n[keyboard_p2]\nsouth=B\nright=none\n");
   Write(cave::launcher::SdojRecompExecutable(fixture.root),"");
   const auto launch=cave::launcher::PrepareSdojRecomp(fixture.root,Ini::Load(ConfigPath(fixture.root)),{},96);
-  Require(std::ranges::find(launch.arguments,L"--input_backend=sdl")!=launch.arguments.end(),
-          "The eandis launch must enable SDL support for HID controllers");
-  for(const auto backend:{"sdl","xinput","unknown"}) {
+  const auto is_backend=[](const auto& a){return a.starts_with(L"--input_backend=");};
+  Require(std::ranges::count_if(launch.arguments,is_backend)==1 &&
+          (std::ranges::count(launch.arguments,L"--input_backend=xinput") ||
+           std::ranges::count(launch.arguments,L"--input_backend=sdl")),
+          "Automatic input should supply exactly one supported backend");
+  const auto toml=launch.executable.parent_path()/"saidaioujou_recomp_tu1.toml";
+  Write(toml,"[input]\nbackend=\"sdl\"\n");
+  for(const auto backend:{"auto","unknown","sdl","xinput"}) {
     const auto config=Ini::Parse(std::string("[game.sdoj]\neandis_input_backend=")+backend+"\n");
     const auto spec=PrepareSdojRecomp(fixture.root,config,{},96);
+    if(std::string_view(backend)=="auto" || std::string_view(backend)=="unknown") {
+      Require(std::ranges::none_of(spec.arguments,is_backend),"Automatic input replaced eandis settings");
+      continue;
+    }
     const auto expected=std::string_view(backend)=="xinput"?L"--input_backend=xinput":L"--input_backend=sdl";
     Require(std::ranges::count(spec.arguments,expected)==1 &&
-            std::ranges::count_if(spec.arguments,[](const auto& a){return a.starts_with(L"--input_backend=");})==1,
+            std::ranges::count_if(spec.arguments,is_backend)==1,
             "External controller backend override was ignored or duplicated");
   }
+  Require(Ini::ReadText(toml)=="[input]\nbackend=\"sdl\"\n","Overriding a backend changed the eandis config");
+  fs::remove(toml);
   Require(std::ranges::find(launch.arguments,L"--keyboard_p2_shot=B")!=launch.arguments.end() &&
           std::ranges::find(launch.arguments,L"--keyboard_p2_right=")!=launch.arguments.end() &&
           std::ranges::none_of(launch.arguments,[](const auto& arg){return arg.starts_with(L"--keyboard_p2_left=");}),

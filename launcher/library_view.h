@@ -41,11 +41,6 @@ class LibraryRenderer {
  public:
   explicit LibraryRenderer(const Language& language,LauncherFeatures features={}):language(language),features(features) {}
   void SetDesktopTheme(const Ini& ini) { dark=DarkDesktop(ini); }
-  void ScanSpelunkomp(const fs::path& root);
-  bool HasSpelunkomp(const Layout& layout) const {
-    return !spelunkomp.empty() && layout.spelunkomp().right<=layout.update_badge().left;
-  }
-  void OpenSpelunkomp() const;
   bool IsDark() const { return dark; }
   const DesktopPalette& Colors() const {return dark?kDarkDesktop:kLightDesktop;}
   void Draw(QPainter& canvas,const Layout& layout,const std::vector<Row>& rows,size_t selected,int hover,bool busy,
@@ -60,7 +55,6 @@ class LibraryRenderer {
   LauncherFeatures features;
   const wchar_t* T(std::wstring_view key) const {return Translate(language,key);}
   bool dark=false;
-  fs::path spelunkomp;
   QImage logo, dark_logo;
   std::vector<QImage> covers{LauncherCatalogue().size()}, grey_covers{LauncherCatalogue().size()};
   void Card(QPainter& canvas,const std::vector<Row>& rows,size_t index,ViewRect rectangle,size_t selected,int hover,

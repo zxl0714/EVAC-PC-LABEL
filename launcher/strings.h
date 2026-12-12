@@ -174,7 +174,7 @@ inline constexpr std::array kTranslations{
   Translation{L"已导入记忆卡存档。",L"セーブデータを取り込みました。",L"Memory card save imported."},
   Translation{L"旧档备份",L"バックアップ",L"Previous save backup"},
   Translation{L"eandis 手柄输入",L"eandis のコントローラー入力",L"eandis controller input"},
-  Translation{L"跟随 eandis 设置",L"eandis の設定に従う",L"Use eandis settings"},
+  Translation{L"自动",L"自動",L"Automatic"},
   Translation{L"选择光盘镜像…",L"ディスクイメージを選択…",L"Choose disc image…"},
   Translation{L"导入 PS4 PKG…",L"PS4 PKG をインポート…",L"Import PS4 PKG…"},
   Translation{L"选择游戏本体 PKG，可同时选择更新包",L"ゲーム本体の PKG を選択（更新 PKG も選択可）",L"Select the base game PKG and optionally its update"},

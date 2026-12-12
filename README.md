@@ -65,8 +65,6 @@ Latency runs from input reaching the PC to the Windows display event. Device rep
 
 Select a title for supported versions, extraction steps and folder examples. Prepare data only for the games you want to play.
 
-To open [Spelunkomp](https://github.com/tmcleroy/spelunkomp/releases/latest) from the desktop launcher, extract the upstream archive into `external/` so that `spelunkomp-launcher` (or `spelunkomp-launcher.exe`) is in `external/Spelunkomp/`. Press F5. A Spelunkomp link appears beside the logo. Manage ROMs and controls in Spelunkomp.
-
 ## Getting started
 
 On Windows x64, Xbox 360 games use Direct3D 12 or Vulkan. On Linux x86-64 they use Vulkan. PS4 and PS2 games require Vulkan 1.3. [Linux system requirements](docs/LINUX.md#run)

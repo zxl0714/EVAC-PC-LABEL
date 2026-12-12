@@ -1031,7 +1031,7 @@ class App : public RunningGame {
         const auto actions=FooterActions(library.visible.empty()?nullptr:&LauncherCatalogue()[selected],
                                          rows[selected].inspection,sdoj_external,busy||child);
         int slot=current==fullscreen_control?1:(current==nickname_control?2:(current==save_control?3:focus));
-        constexpr int slots=kSpelunkompFocus+1;
+        constexpr int slots=kThemeFocus+1;
         for(int step=0;step<slots;++step) {
           slot=(slot+((GetKeyState(VK_SHIFT)&0x8000)?slots-1:1))%slots;
           const auto control=slot==1?fullscreen_control:(slot==2?nickname_control:(slot==3?save_control:hwnd));
@@ -1039,7 +1039,6 @@ class App : public RunningGame {
           if(!actions.AllowsFocus(slot))continue;
           if(slot>=10 && (busy||child||!preferences_available))continue;
           if(slot==15 && !UpdateVisible())continue;
-          if(slot==kSpelunkompFocus && !renderer.HasSpelunkomp(layout))continue;
           if(slot==kProjectLinkFocus && SelectedProjectUrl().empty())continue;
           focus=slot;SetFocus(control);InvalidateRect(hwnd,nullptr,FALSE);break;
         }
@@ -1060,7 +1059,6 @@ class App : public RunningGame {
   void Refresh(bool launch=false,const fs::path& copy_source={}) {
     if (busy || child) return;
     if (worker.joinable()) worker.join();
-    if(!launch)renderer.ScanSpelunkomp(options.root);
     busy=true;EnablePreferences();work=std::make_shared<Work>();work->starting=launch;
     work->copying=!copy_source.empty();
     work->external=launch&&(ExternalSelected()||SelectedArcade());
@@ -1368,7 +1366,7 @@ class App : public RunningGame {
       const auto backend=SdojInputBackend(Ini::Parse(preferences_text));
       const auto input=CreatePopupMenu();
       if(input) {
-        AppendMenuW(input,MF_STRING,3,T(L"跟随 eandis 设置"));
+        AppendMenuW(input,MF_STRING,3,T(L"自动"));
         AppendMenuW(input,MF_STRING,4,L"XInput");
         AppendMenuW(input,MF_STRING,5,L"SDL");
         CheckMenuRadioItem(input,3,5,backend=="xinput"?4:backend=="sdl"?5:3,MF_BYCOMMAND);
@@ -1513,10 +1511,6 @@ class App : public RunningGame {
     if(UpdateVisible() && Inside(layout.update_badge(),x,y)){ShowUpdate();return;}
     if(Inside(layout.hidden_games(),x,y)){ToggleHiddenGames();return;}
     if(Inside(layout.theme_button(),x,y)){ToggleTheme();return;}
-    if(renderer.HasSpelunkomp(layout) && Inside(layout.spelunkomp(),x,y)) {
-      if(!busy&&!child)renderer.OpenSpelunkomp();
-      return;
-    }
     if(Inside(layout.logs(),x,y)) {
       if(!busy&&!child&&!GameIsRunning(options.root))
         show_reports(hwnd,options.root,language,library.visible.empty()?std::string_view{}:LauncherCatalogue()[selected].id);
@@ -1662,9 +1656,7 @@ class App : public RunningGame {
               return 0;
             }
           }
-          app->SetButtonHover(Inside(app->layout.theme_button(),x,y)?kThemeFocus:
-            app->renderer.HasSpelunkomp(app->layout) && Inside(app->layout.spelunkomp(),x,y)?
-              kSpelunkompFocus:app->layout.footer_button_at(x,y));
+          app->SetButtonHover(Inside(app->layout.theme_button(),x,y)?kThemeFocus:app->layout.footer_button_at(x,y));
           const auto hit=app->ExternalControlAt(x,y);
           app->SetExternalHover(hit.control==ExternalControl::SdojToggle && (app->busy||app->child)?ExternalHit{}:hit);
           const auto game=app->GameAt(x,y);
@@ -1700,7 +1692,6 @@ class App : public RunningGame {
           else if(first==VK_END && !visible.empty())app->Select(visible.back());
           else if(first==VK_APPS || (first==VK_F10 && (GetKeyState(VK_SHIFT)&0x8000)))app->GameContextMenu({-1,-1});
           else if(first==VK_RETURN || first==VK_SPACE) {
-            if(app->focus==kSpelunkompFocus && (second&(1L<<30)))return 0;
             if(app->focus==kThemeFocus) {
               if(!(second&(1L<<30)))app->ToggleTheme();
             } else if(app->focus==kProjectLinkFocus) {

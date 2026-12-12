@@ -506,7 +506,6 @@ private:
     }
     void Refresh() {
         if(inspecting){rescanRequested=true;return;}
-        renderer.ScanSpelunkomp(options.root);
         inspecting=true;
         inspections.setFuture(QtConcurrent::run(InspectLibrary,options.root));
     }
@@ -947,7 +946,6 @@ private:
             if(!link.url.empty()){QDesktopServices::openUrl(QUrl(Label(link.url)));return;}
             if(hit(layout.hidden_games())){library.show_hidden=!library.show_hidden;library.Rebuild();RepairSelection();Reflow();return;}
             if(hit(layout.theme_button())){ToggleTheme();return;}
-            if(renderer.HasSpelunkomp(layout) && hit(layout.spelunkomp())){renderer.OpenSpelunkomp();return;}
             for(size_t i=0;i<3;++i)if(hit(layout.language_choice(i))){
                 language=std::array{Language::Chinese,Language::English,Language::Japanese}[i];
                 Write("language",LanguageCode(language));StyleControls();update();return;
@@ -995,7 +993,6 @@ private:
         const bool hasGame=!library.visible.empty();
         switch(slot) {
         case 15:return updater && updater->Visible();
-        case kSpelunkompFocus:return renderer.HasSpelunkomp(layout);
         case kProjectLinkFocus:return hasGame && !RecompProject(GameAtSelection(),eandis).empty();
         default:return FooterActions(hasGame?&GameAtSelection():nullptr,rows[selected].inspection,eandis,false).AllowsFocus(slot);
         }
@@ -1006,7 +1003,7 @@ private:
         if(display.hasFocus())slot=1;
         else if(nickname.hasFocus())slot=2;
         else if(save.hasFocus())slot=3;
-        constexpr int count=kSpelunkompFocus+1;
+        constexpr int count=kThemeFocus+1;
         do {
             slot=(slot+(next?1:count-1))%count;
             QWidget* target=this;
@@ -1116,9 +1113,7 @@ private:
         const auto p=e->position();
         const auto next=At(p);
         hover=next?int(*next):-1;
-        buttonHover=Inside(layout.theme_button(),p.x(),p.y())?kThemeFocus:
-            renderer.HasSpelunkomp(layout) && Inside(layout.spelunkomp(),p.x(),p.y())?
-                kSpelunkompFocus:layout.footer_button_at(p.x(),p.y());
+        buttonHover=Inside(layout.theme_button(),p.x(),p.y())?kThemeFocus:layout.footer_button_at(p.x(),p.y());
         externalHover=LinkAt(p);
         if(!big && press && (e->buttons()&Qt::LeftButton) && (p-*origin).manhattanLength()>=QApplication::startDragDistance()){
             const auto i=std::ranges::find(library.visible,*press)-library.visible.begin();

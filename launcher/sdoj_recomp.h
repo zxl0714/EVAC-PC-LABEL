@@ -10,8 +10,26 @@
 
 namespace cave::launcher {
 bool SdojRecompHasInputBackend(const fs::path& directory);
+std::string DetectSdojInputBackend();
 
 #ifdef _WIN32
+// Windows can expose the same controller through XInput and Raw Input.
+struct SdojControllers {
+  unsigned xinput_pads{},hid_pads{};
+  bool needs_sdl{};
+  void AddXInput(bool gamepad) {
+    if(gamepad)++xinput_pads;
+    else needs_sdl=true;
+  }
+  void AddHid(std::wstring_view path) {
+    ++hid_pads;
+    if(!path.contains(L"IG_"))needs_sdl=true;
+  }
+  std::string Backend() const {
+    return !needs_sdl && xinput_pads && hid_pads<=xinput_pads?"xinput":"sdl";
+  }
+};
+
 inline std::string SdojInputBackend(const Ini& ini) {
   const auto* choice=ini.Get("game.sdoj","eandis_input_backend");
   if(choice && (choice->text=="xinput" || choice->text=="sdl"))return choice->text;
@@ -62,7 +80,8 @@ inline LaunchSpec PrepareSdojRecomp(const fs::path& root,const Ini& ini,const fs
   if(!backend.empty())add("--input_backend="+backend);
   else
 #endif
-  if(!SdojRecompHasInputBackend(launch.executable.parent_path()))add("--input_backend=sdl");
+  if(!SdojRecompHasInputBackend(launch.executable.parent_path()))
+    add("--input_backend="+DetectSdojInputBackend());
   add(settings.fullscreen?"--fullscreen=true":"--fullscreen=false");
   add("--window_width="+std::to_string(logical(settings.window_width)));
   add("--window_height="+std::to_string(logical(settings.window_height)));

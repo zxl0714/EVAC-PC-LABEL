@@ -92,21 +92,6 @@ class LibraryTest(unittest.TestCase):
         x11("key", "End", *(["Tab"] * 7), "space")
         self.wait_for_dialog("Set up ESP Ra.De. Recomp", True)
 
-    def test_optional_spelunkomp_launcher(self):
-        self.open("futari")
-        root = self.config.parents[1]
-        player = root / "external/Spelunkomp/spelunkomp-launcher"
-        player.parent.mkdir(parents=True)
-        player.write_text('#!/bin/sh\npwd > launched.txt\n')
-        player.chmod(0o755)
-        x11("key", "F5", "sleep", "0.3", "mousemove", "--window", self.window, "300", "29", "click", "1")
-        marker = player.parent / "launched.txt"
-        for _ in range(50):
-            if marker.is_file() and marker.stat().st_size:
-                break
-            time.sleep(.04)
-        self.assertEqual(marker.read_text().strip(), str(player.parent))
-
     def test_reorder_and_hide(self):
         self.open("futari")
         first = ("mousemove", "--window", self.window, "95", "205")

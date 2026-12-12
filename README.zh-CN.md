@@ -65,8 +65,6 @@ EVAC PC LABEL 是将经典射击游戏移植到 PC 的开源项目，提供统�
 
 点击游戏名查看支持的版本、解包方法和目录示例。只需准备想玩的游戏数据。
 
-如需从桌面启动器打开 [Spelunkomp](https://github.com/tmcleroy/spelunkomp/releases/latest)，将上游压缩包解压到 `external/`，确认 `spelunkomp-launcher.exe` 或 `spelunkomp-launcher` 位于 `external/Spelunkomp/`。按 F5 后，标志旁会出现 Spelunkomp 入口。ROM 和按键在 Spelunkomp 里设置。
-
 ## 开始游玩
 
 Xbox 360 游戏在 Windows x64 上使用 Direct3D 12 或 Vulkan，在 Linux x86-64 上使用 Vulkan。PS4 和 PS2 游戏需要 Vulkan 1.3。[Linux 系统要求（英文）](docs/LINUX.md#run)

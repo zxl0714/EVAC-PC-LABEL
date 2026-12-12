@@ -11,13 +11,12 @@ Game Data 兼容性是当前最高优先级。五款 PS4 游戏的已适配地�
 12 月 12 日核对了 18 个开放 issue 和发版后的回复。反馈服务累计 93 份日志、47 份文件，较上次新增 6 份日志，文件无新增。
 
 - 内置《最大往生》TU 1.01 在第 35 号榜查询个人成绩时闪退。报告 `20261210-1062f914504b4066` 的异常地址对应游戏读取首行数据的指令。验证空榜、只有其他玩家上榜、自己已有成绩三种情况。
-- [#58](https://github.com/zxl0714/EVAC-PC-LABEL/issues/58) 的玩家更新后仍无法在 eandis 版用 Flydigi Apex 6 Pro 和 8BitDo Ultimate 2 Wireless。检查两只 XInput 设备的选择和配置传递，提供可直接切换的输入方式。
+- [#58](https://github.com/zxl0714/EVAC-PC-LABEL/issues/58) 的玩家更新后仍无法在 eandis 版用 Flydigi Apex 6 Pro 和 8BitDo Ultimate 2 Wireless。Windows 启动时自动选择手柄输入方式。仅连接 XInput 手柄时使用 XInput，摇杆或混合设备使用 SDL。保留手动选择和 eandis 已有配置。
 - [#62](https://github.com/zxl0714/EVAC-PC-LABEL/issues/62) 从启动器向 PS2 游戏导入 PSU 记忆卡存档，核对游戏、备份旧档并验证失败恢复。重点验证美版《R-Type Final》。
 - [#61](https://github.com/zxl0714/EVAC-PC-LABEL/issues/61) 接入 CapsLock4284 的 ESP Ra.De. Recomp。使用玩家另行安装的上游程序，验证街机版和 PS4 版数据隔离、启动参数和双平台放置说明。
 - 《虫姬二人》减速时输入延迟增大（`20261210-a4717950990a4ccc`）和 PS2《ESPGaluda》游玩中音乐消失（`20261210-f95d13e24a714a8f`）。核对帧队列、输入采样和音乐流状态，针对可确认的原因修复，缺少现场证据的部分补充诊断。
 - Linux《空战之路》启动时报告目录被占用（`20261211-275ff3b4f6624f77`），检查文件系统加锁失败与实际重复启动。另一份反馈称《虫姬二人》解包后无法识别，所附会话却是 PS4《大往生》（`20261208-90e6677c068e44db`），检查缺少游戏数据时的反馈入口。v0.10.8《ESPGaluda II》日志（`20261209-1661444cad4c41b2`）没有留言和异常退出记录。
-- [#49](https://github.com/zxl0714/EVAC-PC-LABEL/issues/49) 检测另行安装的 Spelunkomp，在桌面启动器里提供入口，由上游程序管理其游戏库和设置。
-- [#57](https://github.com/zxl0714/EVAC-PC-LABEL/issues/57) 等待玩家复测。其余需求涉及新增移植、跨版本音乐资源、翻译、震动和计分仪表，需另行确定资源、范围和验收条件。
+- [#51](https://github.com/zxl0714/EVAC-PC-LABEL/issues/51) 所问的 Linux 支持已在 v0.11.0 实验性提供。[#52](https://github.com/zxl0714/EVAC-PC-LABEL/issues/52) 的玩家确认文件被 Defender 隔离，合并到后续的 #41 调查。[#57](https://github.com/zxl0714/EVAC-PC-LABEL/issues/57) 等待玩家复测。其余需求涉及新增移植、跨版本音乐资源、翻译、震动和计分仪表，需另行确定资源、范围和验收条件。
 
 ## v0.11.2 玩家反馈
 
@@ -213,6 +212,8 @@ Windows 验收后的第一项原生 Linux 检查是在 WSL 用 Linux 工具链�
 - [x] **在实际开启 RTSS 屏显的 Windows 机器上验证《大往生》Death Label。** RTX 4080 上同时开启 RTSS 和 Bandicam，已从 PS4 菜单完成选机、一面 Boss 战和返回菜单，确认首张游戏画面通过 DXGI 呈现。RTX 3060 Laptop 报告 `20261123-cb7cd93ec81f471e` 中的故障未在本机复现。[实机验收](TEST_MATRIX.md#rtss-屏显开启时进入-death-label)
 
 ## 后续版本（待排期）
+
+- [ ] [#49](https://github.com/zxl0714/EVAC-PC-LABEL/issues/49) 评估 Spelunkomp 与游戏库的集成方式，暂缓添加独立启动器入口。
 
 - [ ] **排查 Windows Defender 隔离 v0.10.6 启动器的问题。** 玩家报告 `EVAC PC LABEL.exe` 被隔离。本机静态扫描未报警，已备好 Win11 镜像、正式包和日志采集工具。待从同一干净系统检查点分别验证首次下载、解压并启动 v0.10.6，以及从 v0.10.5 自动更新到 v0.10.6。记录每轮结果和 Defender 安全情报版本；若复现，保留触发步骤、受影响文件及对应的检测事件，以便定位原因。[#41](https://github.com/zxl0714/EVAC-PC-LABEL/issues/41)
   - 11 月 26 日，最初遇到报警的两位玩家都反馈已恢复。回帖没有记录复测时的启动器哈希、Defender 安全情报版本或检测事件，具体原因仍待核实。[首报玩家的回帖](https://github.com/zxl0714/EVAC-PC-LABEL/issues/41#issuecomment-7179669554) · [第二位玩家的回帖](https://github.com/zxl0714/EVAC-PC-LABEL/issues/41#issuecomment-7186911100)

@@ -8,7 +8,6 @@
 
 namespace cave::launcher {
 inline constexpr int kThemeFocus=17;
-inline constexpr int kSpelunkompFocus=18;
 struct Layout {
   float width{},height{},scroll{};
   size_t game_count=LauncherCatalogue().size();
@@ -72,10 +71,6 @@ struct Layout {
     const auto right=theme_button().left-6;
     return {right-24,16,right,44};
   }
-  ViewRect spelunkomp() const {
-    const auto left=brand().right+12;
-    return {left,16,left+102,44};
-  }
   ViewRect theme_hint() const {
     return {brand().right+6,20,update_badge().left-4,44};
   }
@@ -91,7 +86,6 @@ struct Layout {
     switch(slot) {
     case 4:return config(); case 5:return logs(); case 6:return data();
     case kThemeFocus:return theme_button();
-    case kSpelunkompFocus:return spelunkomp();
     case 7:return file_upload(); case 8:return play(); case 13:return controls(); case 14:return hidden_games(); case 15:return update_badge();
     default:return big_picture_button();
     }
