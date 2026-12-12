@@ -247,7 +247,10 @@ struct Dialog final : QDialog {
             if(slot<0)break;
             seats[slot]=device.id;
         }
-        swap.setEnabled(swapped || (seats[0] && seats[1]));
+        // Ibara chooses the ship by the side that starts. Keep solo swaps local
+        // to this game so they cannot move another title's player off 1P.
+        const bool solo=game_only && game.id=="ibara" && (seats[0] || seats[1]);
+        swap.setEnabled(swapped || (seats[0] && seats[1]) || solo);
         int choice=-1;
         const QSignalBlocker block(device_control);
         device_control.clear();

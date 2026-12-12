@@ -16,10 +16,13 @@ void DaiOuJouPlayfield() {
     namespace screen = cave::daioujou_ps2::screen;
     using cave::ps2::GsViewport;
     const auto near=[](float a,float b){return std::abs(a-b)<0.001f;};
-    for (unsigned w : {366u,512u,427u,640u}) {
-        const bool rotated=w==427 || w==640, wide=w==512 || w==640;
+    for (unsigned w : {366u,512u,427u,448u,640u}) {
+        const bool rotated=w==427 || w==448 || w==640, wide=w==512 || w==640;
         const unsigned h=rotated?224:448;
         const auto field=screen::Field(w,h);
+        Require(field.turns==unsigned(rotated) && field.height==h &&
+                (w!=448 || (field.x==17 && field.width==416)),
+                "DaiOuJou raw 4:3 TATE scanout lost the arcade field or its rotation");
         const GsViewport tv{wide?0.0f:240.0f,0,wide?1920.0f:1440.0f,1080,0};
         const auto full=screen::Standalone(tv,w,h);
         Require(near((full.width*field.width/w)/full.height,rotated?4.0f/3:3.0f/4),

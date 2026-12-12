@@ -155,6 +155,16 @@ void FutariStorageEnumResult(PPCRegister& status, PPCRegister& object, PPCRegist
       Read32(stack.u32 + 80), Read32(object.u32));
 }
 void FutariInputTraceBegin(PPCRegister& user, PPCRegister& state) {
+  // 82187EE0 copies the game's Frame Delay option here for the frame tail.
+  // Report changes only, independently of the opt-in raw button trace.
+  if (user.u32 == 0) {
+    static thread_local uint32_t last_delay = UINT32_MAX;
+    const auto requested = Read32(0x821F8558);
+    if (requested <= 3 && requested != last_delay) {
+      last_delay = requested;
+      REXLOG_INFO("FUTARI_TIMING frame_delay_request={}V", requested);
+    }
+  }
   if (!InputTraceEnabled()) return;
   input_user = user.u32;
   input_state = state.u32;

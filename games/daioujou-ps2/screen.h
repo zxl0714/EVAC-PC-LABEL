@@ -18,8 +18,13 @@ struct ArcadeField {
     unsigned x, width, height, turns;
 };
 constexpr ArcadeField Field(unsigned width, unsigned height) {
-    if (height == 224 && (width == 427 || width == 640))
-        return {width == 427 ? 1u : 113u,416,224,1};
+    if (height == 224) {
+        // The 4:3 TATE signal carries 416 samples starting at x=17. The
+        // cropped NTSC scanout drops 16 leading samples, the raw one keeps them.
+        if (width == 448) return {17,416,224,1};
+        if (width == 427) return {1,416,224,1};
+        if (width == 640) return {113,416,224,1};
+    }
     if (height == 448 && (width == 366 || width == 512))
         return {width == 366 ? 68u : 145u,224,448,0};
     return {};

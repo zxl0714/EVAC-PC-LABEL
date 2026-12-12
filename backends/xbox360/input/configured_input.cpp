@@ -29,7 +29,7 @@ uint64_t InputTraceClock() {
 // Measure the guest's input sampling cadence independently of host presentation.
 // Never record the player's keys. Report only irregular windows, once per two seconds.
 struct PollTiming {
-    uint64_t start{},last{},maxGap{},maxRead{},missed{},frame{};
+    uint64_t start{},last{},maxGap{},maxRead{},missed{},frame{},gapEnd{};
     void Sample(unsigned user,uint64_t readStart) {
         const auto now=InputTraceClock();
         const auto current=GuestInputFrame();
@@ -37,24 +37,31 @@ struct PollTiming {
             *this={now,now,0,0,0,current};
             return;
         }
-        maxGap=std::max(maxGap,now-last);
+        if(now-last>maxGap) {maxGap=now-last;gapEnd=now;}
         maxRead=std::max(maxRead,now-readStart);
         if(current>frame+1)missed+=current-frame-1;
         last=now;
         frame=current;
         if(now-start<2000000)return;
         if(maxGap>25000 || maxRead>3000 || missed)
-            REXLOG_INFO("INPUT_TIMING slot={} frame={} max_gap_us={} max_poll_us={} skipped_vblanks={}",
-                        user,frame,maxGap,maxRead,missed);
+            REXLOG_INFO("INPUT_TIMING slot={} frame={} max_gap_us={} max_poll_us={} skipped_vblanks={} gap_end_us={}",
+                        user,frame,maxGap,maxRead,missed,gapEnd);
         start=now;
         maxGap=maxRead=missed=0;
     }
 };
 
+void ObservePoll(uint32_t user,uint64_t begin) {
+    // Futari's main and gameplay threads both sample the same slot. A regular
+    // main-thread poll must not hide a gap on the thread updating the ship.
+    thread_local std::array<PollTiming,4> timing{};
+    if(user<timing.size())timing[user].Sample(user,begin);
+}
+
 class KeyboardDriver final : public InputDriver, public ui::WindowInputListener, public ui::WindowListener {
 public:
     KeyboardDriver(const Settings& settings,uint32_t slot) : InputDriver(nullptr,127), slot_(slot),
-        state_(settings,slot==1), trace_(REXCVAR_GET(input_diagnostics)) {
+        state_(settings,slot==1), trace_(REXCVAR_GET(input_diagnostics)), keyboard_only_(!settings.gamepad_enabled) {
         for (const auto& binding:settings.KeyboardRightStick(slot==1)) right_stick_enabled_|=!binding.keys.empty();
     }
     ~KeyboardDriver() override { Detach(); }
@@ -85,6 +92,7 @@ public:
     X_RESULT GetState(uint32_t user, X_INPUT_STATE* output) override {
         if (user!=slot_) return X_ERROR_DEVICE_NOT_CONNECTED;
         if (!output) return X_ERROR_BAD_ARGUMENTS;
+        const auto begin=keyboard_only_?InputTraceClock():0;
         const auto active=is_active();
         std::lock_guard lock(mutex_);
         if (!active) {state_.ClearKeys();events_.clear();}
@@ -102,6 +110,7 @@ public:
         output->gamepad.right_trigger=snapshot.right_trigger;
         output->gamepad.thumb_rx=snapshot.thumb_rx;
         output->gamepad.thumb_ry=snapshot.thumb_ry;
+        if(keyboard_only_)ObservePoll(user,begin);
         return X_ERROR_SUCCESS;
     }
     X_RESULT SetState(uint32_t user,X_INPUT_VIBRATION*) override {
@@ -176,6 +185,7 @@ private:
     uint32_t packet_{};
     std::deque<X_INPUT_KEYSTROKE> events_;
     bool trace_{};
+    const bool keyboard_only_;
     bool right_stick_enabled_{};
     uint32_t trace_remaining_{256};
     uint64_t polls_{};
@@ -195,7 +205,7 @@ public:
     X_RESULT GetState(uint32_t user,X_INPUT_STATE* state) override {
         const auto begin=InputTraceClock();
         auto result=inner_.GetState(user,state);
-        if(user<timing_.size())timing_[user].Sample(user,begin);
+        ObservePoll(user,begin);
         if (result==X_ERROR_SUCCESS && state) {
             auto [lx,ly]=ApplyDeadzone(state->gamepad.thumb_lx,state->gamepad.thumb_ly,deadzone_);
             auto [rx,ry]=ApplyDeadzone(state->gamepad.thumb_rx,state->gamepad.thumb_ry,deadzone_);
@@ -210,7 +220,6 @@ public:
     }
 private:
     sdl::SDLInputDriver inner_;
-    std::array<PollTiming,4> timing_{}; // Serialized by InputSystem::GetState.
     double deadzone_;
 };
 }

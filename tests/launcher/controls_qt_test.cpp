@@ -61,7 +61,7 @@ void Key(QDialog& dialog,int key,bool down,Qt::KeyboardModifiers modifiers={}) {
     QKeyEvent event(down?QEvent::KeyPress:QEvent::KeyRelease,key,modifiers);
     QApplication::sendEvent(&dialog,&event);
 }
-template<class Action> bool Open(const fs::path& root,Action action) {
+template<class Action> bool Open(const fs::path& root,Action action,const Game& game=FindGame("futari")) {
     std::exception_ptr failure;
     QTimer::singleShot(0,[&] {
         auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
@@ -78,7 +78,7 @@ template<class Action> bool Open(const fs::path& root,Action action) {
 #else
     auto* parent=&owner;
 #endif
-    const bool saved=controls::Show(parent,root,FindGame("futari"),Language::English);
+    const bool saved=controls::Show(parent,root,game,Language::English);
     if(failure)std::rethrow_exception(failure);
     return saved;
 }
@@ -135,6 +135,25 @@ void Test(const fs::path& root) {
         Click(dlg,"Reset to defaults");Click(dlg,"Cancel");
     }),"Cancelled edits were accepted");
     Check(Ini::ReadText(ConfigPath(root))==before,"Cancel modified configuration");
+    SDL_DetachVirtualJoystick(id);
+    desc.type=SDL_JOYSTICK_TYPE_GAMEPAD;
+    desc.nbuttons=SDL_GAMEPAD_BUTTON_COUNT;
+    desc.button_mask=(1u<<SDL_GAMEPAD_BUTTON_COUNT)-1;
+    id=SDL_AttachVirtualJoystick(&desc);
+    Check(id!=0,SDL_GetError());
+    for(bool swapped : {true,false}) {
+        Check(Open(root,[&](QDialog& dlg) {
+            Click(dlg,"Controller / stick");
+            Choose(dlg,"Current game");
+            SelectTestStick(dlg);
+            Click(dlg,"Swap 1P / 2P");
+            Click(dlg,"Save");
+        },FindGame("ibara")),"Ibara side selection was not saved");
+        const auto current=Ini::Load(ConfigPath(root));
+        Check(ResolveSettings(current,"ibara").swap_players==swapped &&
+              !ResolveSharedSettings(current).swap_players && !ResolveSettings(current,"futari").swap_players,
+              "Solo swap did not stay local to Ibara");
+    }
     SDL_DetachVirtualJoystick(id);
     SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
 }
