@@ -10,7 +10,10 @@ another historical narrative or one-off input script.
 
 ## Current objective
 
-Prepare v0.11.3 for Windows and Linux using the [player reports and acceptance cases](docs/IMPLEMENTATION_PLAN.md#v0113-玩家反馈).
+[v0.11.3](https://github.com/zxl0714/EVAC-PC-LABEL/releases/tag/v0.11.3) is available for Windows and Linux.
+Both packages in `releases/v0113-ff877cc/` were built from the tagged commit `ff877cc`.
+The public update feed returned v0.11.3, both download links returned HTTP 200, and both asset sizes and SHA-256 digests matched the local packages.
+See [player reports](docs/IMPLEMENTATION_PLAN.md#v0113-玩家反馈) and [test results](docs/TEST_MATRIX.md#v0113-玩家反馈).
 
 ### v0.10.8 native Linux test baseline
 
