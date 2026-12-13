@@ -117,8 +117,15 @@ void Test(const fs::path& root) {
         SDL_DetachVirtualJoystick(id);Wait(350);
         Check(SelectBinding(dlg,"Exit game")->text()=="—","Removed device still selected");
         id=SDL_AttachVirtualJoystick(&desc);Check(id!=0,SDL_GetError());Wait(350);
+        stick.reset(SDL_OpenJoystick(id));Check(bool(stick),SDL_GetError());
         SelectTestStick(dlg);
         Check(SelectBinding(dlg,"Exit game")->text()=="Button 0 + Button 2","Reconnect lost the binding");
+        Choose(dlg,"Current game");
+        SelectBinding(dlg,"Up");Click(dlg,"Bind");
+        SDL_SetJoystickVirtualButton(stick.get(),1,true);Wait(80);
+        SDL_SetJoystickVirtualButton(stick.get(),1,false);Wait(50);
+        Click(dlg,"Swap 1P / 2P");
+        Click(dlg,"Swap 1P / 2P");
         Click(dlg,"Save");
     }),"Save was not accepted");
     const auto ini=Ini::Load(ConfigPath(root));
@@ -135,24 +142,26 @@ void Test(const fs::path& root) {
         Click(dlg,"Reset to defaults");Click(dlg,"Cancel");
     }),"Cancelled edits were accepted");
     Check(Ini::ReadText(ConfigPath(root))==before,"Cancel modified configuration");
+    stick.reset();
     SDL_DetachVirtualJoystick(id);
     desc.type=SDL_JOYSTICK_TYPE_GAMEPAD;
     desc.nbuttons=SDL_GAMEPAD_BUTTON_COUNT;
     desc.button_mask=(1u<<SDL_GAMEPAD_BUTTON_COUNT)-1;
     id=SDL_AttachVirtualJoystick(&desc);
     Check(id!=0,SDL_GetError());
-    for(bool swapped : {true,false}) {
+    for(const auto& game:Catalogue())for(bool swapped : {true,false}) {
         Check(Open(root,[&](QDialog& dlg) {
             Click(dlg,"Controller / stick");
             Choose(dlg,"Current game");
             SelectTestStick(dlg);
             Click(dlg,"Swap 1P / 2P");
             Click(dlg,"Save");
-        },FindGame("ibara")),"Ibara side selection was not saved");
+        },game),"Controller side selection was not saved");
         const auto current=Ini::Load(ConfigPath(root));
-        Check(ResolveSettings(current,"ibara").swap_players==swapped &&
-              !ResolveSharedSettings(current).swap_players && !ResolveSettings(current,"futari").swap_players,
-              "Solo swap did not stay local to Ibara");
+        Check(!ResolveSharedSettings(current).swap_players,"Solo swap changed shared settings");
+        for(const auto& title:Catalogue())
+            Check(ResolveSettings(current,title.id).swap_players==(swapped && title.id==game.id),
+                  "Solo swap did not stay local to the selected game");
     }
     SDL_DetachVirtualJoystick(id);
     SDL_QuitSubSystem(SDL_INIT_GAMEPAD);

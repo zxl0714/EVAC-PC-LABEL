@@ -18,7 +18,9 @@ Open **Controls** and choose Keyboard or Controller / stick. Double-click a bind
 
 For two players on one keyboard or arcade keyboard encoder in Xbox 360, PS4 and PS2 games, choose **Player 1** or **Player 2** on the Keyboard tab to bind directions, action buttons and Start. Player 2 starts unassigned. In games with local co-op, press the second player's Start to join. Direct launches with `--game` read the same bindings. In the eandis version of SaiDaiOuJou, Player 2 uses `2` to start.
 
-With two controllers or arcade sticks connected, **Controller / stick** shows which device controls 1P and 2P. To reverse the seats, select **Swap 1P / 2P** and **Save**. The choice applies the next time you start a built-in game. A dual-gamepad arcade encoder works the same way.
+With one controller or arcade stick connected, choose **Controller / stick → Current game → Swap 1P / 2P** and **Save**. The device switches sides the next time you start that built-in game. Whether you can start solo as 2P depends on the game and mode. In Ibara, for example, starting as 2P lets you play as Dyne.
+
+With two controllers or arcade sticks, the device list shows which one controls 1P and 2P. You can swap them for **All games** or just the **Current game**. This also works with a dual-gamepad arcade encoder.
 
 **Config file** opens `user-data/config.ini` for audio, deadzone and online settings. See the [default configuration template](../config/default.ini) for available options.
 

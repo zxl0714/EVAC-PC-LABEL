@@ -247,10 +247,9 @@ struct Dialog final : QDialog {
             if(slot<0)break;
             seats[slot]=device.id;
         }
-        // Ibara chooses the ship by the side that starts. Keep solo swaps local
-        // to this game so they cannot move another title's player off 1P.
-        const bool solo=game_only && game.id=="ibara" && (seats[0] || seats[1]);
-        swap.setEnabled(swapped || (seats[0] && seats[1]) || solo);
+        // A single device can change sides per game. Always allow undoing a swap.
+        const bool can_swap=game_only ? (seats[0] || seats[1]) : (seats[0] && seats[1]);
+        swap.setEnabled(swapped || can_swap);
         int choice=-1;
         const QSignalBlocker block(device_control);
         device_control.clear();
@@ -337,6 +336,7 @@ struct Dialog final : QDialog {
         if(source.empty())map.erase(target);else map[target]=source;
         if(map==pad)return;
         draft.Put(Section("controller"),guid,SerializePadMap(map));
+        Scan(true); // The first binding can give a raw arcade stick a player slot.
         Refresh(int(row));
         if(!released.empty())MoveStatus(PadLabel(source),row,released);
     }
