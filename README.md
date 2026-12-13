@@ -95,6 +95,7 @@ Choose fullscreen or a window resolution, edit your leaderboard nickname, and sw
 - **Radeon users** can try Anti-Lag 2 by setting `amd_anti_lag = true` under `[display]`. The standard package defaults to off. [Settings](docs/SETTINGS.en.md#amd-radeon-anti-lag-2)
 - **Low-latency settings:** [NEO](docs/SETTINGS.en.md#neo-mode) · [SDOJ Frame Delay](docs/SETTINGS.en.md#sdoj-frame-delay) · [G2 Frame Delay](docs/SETTINGS.en.md#g2-frame-delay)
 - **Community leaderboards:** enabled by default, with no registration. Change `Player` to your own nickname before playing. [Rankings and replays →](docs/SETTINGS.en.md#community-leaderboards)
+- To import a [PS2 memory card save](docs/GAME_DATA.en.md#ps2-games), select the game, choose **Game data → Import memory card save…**, then select a `.psu` file for the same game and region. Load the save from the in-game menu.
 - **Updates and backups:** click the red dot in the launcher and choose **Restart and update**. To upgrade from a v0.10.8 Linux test build, close the launcher and games, then extract the new archive into the folder containing `evac-pc-label`. Back up the entire `user-data/` folder for settings, saves and replays. [Update options →](docs/SETTINGS.en.md#updating-and-backups)
 
 ## Troubleshooting

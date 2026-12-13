@@ -95,6 +95,7 @@ Windows 包还提供备用启动入口 `Launch.bat`、Xbox 360 ISO 提取工具 
 - **Radeon 玩家**可在 `[display]` 下设 `amd_anti_lag = true` 试用 Anti-Lag 2，标准包默认关闭。[设置说明](docs/SETTINGS.md#amd-radeon-anti-lag-2)
 - **低延迟设置**：[NEO](docs/SETTINGS.md#neo-模式) · [最大往生 Frame Delay](docs/SETTINGS.md#最大往生-frame-delay) · [G2 Frame Delay](docs/SETTINGS.md#g2-frame-delay)
 - **社区排行榜**：默认联网，无须注册。先把默认昵称 `Player` 改为自己的名字。[排行榜与录像 →](docs/SETTINGS.md#社区排行榜)
+- 导入 [PS2 记忆卡存档](docs/GAME_DATA.md#ps2-游戏)时，选中游戏，点击「游戏数据 → 导入记忆卡存档…」，选择同一游戏、同一地区的 `.psu` 文件，再从游戏内菜单读档。
 - **更新与备份**：下载好更新后，点击启动器右上角的红点，选择「重启并更新」。从 v0.10.8 Linux 测试版升级时，先关闭启动器和游戏，再把新包解压到原来放 `evac-pc-label` 的目录，覆盖同名文件。备份时保留整个 `user-data/`，其中包含配置、存档和录像。[更新说明 →](docs/SETTINGS.md#更新与备份)
 
 ## 遇到问题

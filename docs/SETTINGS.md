@@ -121,7 +121,7 @@ Xbox 360、PS4 和 PS2 游戏共用一个开关。在 `user-data/config.ini` 的
 
 虫姬二在游戏内依次选 **Option → Screen Setting → “Maniac” Menu Mode → Extra Setting → FrameDelay → 0V(Tearing)**，选 **EXIT** 保存。如果已经显示 **Screen Setting (Maniac)**，直接进入 **Extra Setting**。狱门山默认使用 `0V`，在 `[game.guwange]` 下配置 `frame_delay`，普通、Blue 和 Arrange 单人模式可减少两帧输入延迟；设为 `2` 可恢复原作时序。
 
-《虫姬二人》Ver.1.5 的街机版和 Xbox 360 版共用 **Extra Setting → Ultra Score Cap**。默认 **Original** 保留 3,999,999,999 分的上限。选 **Extended** 后，Ultra 模式下 1P 和 2P 各自最多可得 9,999,999,999 分。回放旧录像时，游戏会按当前设置重新计分，录像列表里的原始成绩保持不变。
+《虫姬二》Ver.1.5 的街机版和 Xbox 360 版共用 **Extra Setting → Ultra Score Cap**。默认 **Original** 保留 3,999,999,999 分的上限。选 **Extended** 后，Ultra 模式下 1P 和 2P 各自最多可得 9,999,999,999 分。回放旧录像时，游戏会按当前设置重新计分，录像列表里的原始成绩保持不变。
 
 Xbox 360、PS4 和 PS2 游戏默认在支持的 NVIDIA 显卡上自动启用 Reflex。要关闭，在 `[display]` 下设置 `reflex = off`，重启游戏后生效。设回 `auto` 恢复自动探测。
 
