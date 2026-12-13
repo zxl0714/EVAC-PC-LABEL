@@ -1,0 +1,16 @@
+# Ver. 1.5 Ultra. Extra Setting (build, change, restore defaults).
+
+[[midasm_hook]]
+address = 0x821A2A44
+name = "FutariScoreMenu"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x8219F7E8
+name = "FutariScoreOption"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x8219F758
+name = "FutariScoreDefaults"
+registers = ["context", "memory"]

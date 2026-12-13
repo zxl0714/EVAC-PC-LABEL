@@ -2,6 +2,10 @@
 option(CAVE_BUILD_GAME "Build selected games using locally generated code" ON)
 cave_game_metadata(futari)
 
+add_executable(futari_score_tests ${CMAKE_SOURCE_DIR}/tests/futari/score-test.cpp)
+target_include_directories(futari_score_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME futari_ultra_score COMMAND futari_score_tests)
+
 if(WIN32)
 add_executable(futari_qos_startup_tests ${CMAKE_SOURCE_DIR}/tests/futari/qos-startup-test.cpp)
 target_include_directories(futari_qos_startup_tests PRIVATE ${CMAKE_SOURCE_DIR})
@@ -108,7 +112,7 @@ if(CAVE_BUILD_GAME)
         compat/qos_startup.cpp compat/controller_selection.cpp diagnostics/futari_diagnostics.cpp
         diagnostics/storage_diagnostics.cpp community/community_guest_hooks.cpp
         audio/audio_diagnostics.cpp audio/audio_guest_trace.cpp audio/audio_guest_hooks.cpp audio/audio_wait_policy.cpp
-        audio/shot_matrix.cpp
+        audio/shot_matrix.cpp score/options.cpp
         ${GENERATED_SOURCES})
     target_include_directories(futari PRIVATE "${CMAKE_SOURCE_DIR}" "${CAVE_GENERATED_DIR}/futari/default"
         "${CAVE_GAME_METADATA_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/audio" "${CMAKE_CURRENT_SOURCE_DIR}/diagnostics")

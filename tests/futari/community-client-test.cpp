@@ -219,12 +219,16 @@ void ProviderTest(const std::string& endpoint,const std::filesystem::path& direc
       native_views.push_back(family*100+difficulty*10+character);
   }
   Check(native_views.size()==96,"native view coverage changed");
+  const auto view_score=[](uint32_t view) -> int64_t {
+    // Ver.1.5 Ultra, both Arcade and Xbox 360, above the unsigned 32-bit boundary.
+    return (view==120 || view==220) ? 5'234'968'837LL : int64_t(view)*100;
+  };
   for(size_t first=0;first<native_views.size();first+=16) {
     std::vector<CommunityWrite> writes;
     CommunityRead read{1,1,1,{},{}};
     for(size_t i=first;i<std::min(first+16,native_views.size());++i) {
       const auto view=native_views[i];
-      writes.push_back({view,{{0x20000001,2,int64_t(view)*100,0}}});
+      writes.push_back({view,{{0x20000001,2,view_score(view),0}}});
       read.specs.push_back({view,{1,8}});
     }
     std::future<uint32_t> write_future;
@@ -239,7 +243,7 @@ void ProviderTest(const std::string& endpoint,const std::filesystem::path& direc
     for(size_t i=0;i<result.views.size();++i) {
       const auto& view=result.views[i];
       Check(view.view==read.specs[i].view && view.total==1 && view.rows.size()==1
-          && view.rows[0].rating==int64_t(view.view)*100,"native mode/difficulty/character boards were mixed");
+          && view.rows[0].rating==view_score(view.view),"native mode/difficulty/character boards were mixed");
     }
   }
   CommunityWrite write{7001,{{0x20000001,2,2500,0},{0x10000009,1,7,0},

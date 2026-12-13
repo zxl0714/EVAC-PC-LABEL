@@ -1,0 +1,86 @@
+# Ver. 1.5 Ultra. See score/overlay.cpp for the guest register contracts.
+
+[[midasm_hook]]
+address = 0x88137FC0
+name = "FutariScoreSession"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x881346D0
+name = "FutariScoreReset"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x881342A8
+name = "FutariScoreAdd"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x88133E60
+name = "FutariScoreResult"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x88133EA8
+name = "FutariScoreCompare"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x88133EC8
+name = "FutariScoreInsert"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x8810312C
+name = "FutariScorePlayer"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x881034D8
+name = "FutariScoreLeft"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x88103660
+name = "FutariScoreRight"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x88104484
+name = "FutariScoreBest"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x880F9474
+name = "FutariScoreName"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x88100E40
+name = "FutariScoreRank"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x88101564
+name = "FutariScoreRead"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x88102698
+name = "FutariScoreLoad"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x880F1198
+name = "FutariScoreTodayReset"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x880F132C
+name = "FutariScoreAllCompare"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x880F13B8
+name = "FutariScoreAllInsert"
+registers = ["context", "memory"]

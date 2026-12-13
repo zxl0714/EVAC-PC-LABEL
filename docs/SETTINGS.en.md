@@ -121,6 +121,8 @@ The runtime checks the active GPU and driver. Look for `AMD_ANTI_LAG` in the run
 
 In Futari, go to **Option → Screen Setting → “Maniac” Menu Mode → Extra Setting → FrameDelay → 0V(Tearing)**, then choose **EXIT** to save. If the screen already says **Screen Setting (Maniac)**, go straight to **Extra Setting**. Guwange defaults to `frame_delay = 0` under `[game.guwange]`, removing two buffered response frames in Arcade, Blue and Arrange single-player modes. Set it to `2` to restore the original timing.
 
+In Futari Ver.1.5, Arcade and Xbox 360 share **Extra Setting → Ultra Score Cap**. **Original** (default) keeps the 3,999,999,999 limit. **Extended** raises it to 9,999,999,999 per player in Ultra mode. Replays use the current setting during playback. The replay list keeps the score recorded when you saved the run.
+
 Xbox 360, PS4 and PS2 titles automatically enable Reflex on supported NVIDIA hardware. To turn it off, set `reflex = off` under `[display]` and restart the game. Set it back to `auto` to enable detection.
 
 ## Community leaderboards

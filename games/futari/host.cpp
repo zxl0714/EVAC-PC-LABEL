@@ -6,6 +6,7 @@
 #include "audio_diagnostics.h"
 #include "audio_wait_policy.h"
 #include "performance/counter_wait.h"
+#include "score/options.h"
 #include "diagnostics/content_prepare.h"
 #include <rex/system/kernel_state.h>
 #include <rex/system/xam/content_manager.h>
@@ -27,6 +28,7 @@ private:
     }
     std::string NativeNickname(std::string name) override {return FutariNativeNickname(std::move(name));}
     void OnGameSetup() override {
+        futari::score::loadOption(run().profile);
         using Package=rex::system::xam::ContentManager::ReadOnlyPackage;
         std::vector<Package> allowed;
         for (const auto& checked:run().content) {

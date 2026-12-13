@@ -81,6 +81,10 @@ Xbox 360 存档录像的 v0.9.5 测试副本、菜单步骤和结束证据集中
 - PowerShell 下给 `rg` 传目录并用 `-g '*.cpp'` 等筛选，不传 `scripts/ps2*` 这样的字面路径。
   `cmake --build --preset windows --target vulkan-present-bench` 会为微基准准备所需的编译器和 Windows SDK 环境。
 
+## 虫姬二 Ver.1.5
+
+在 Normal Play 选 1P 或 2P 后等 Mode Select 动画结束。默认 Xbox 手柄按下两次选 Ultra，用 X 确定，警告页按右再按 X，选人、选机体仍用 X。外层菜单和录像槽用 A 确定、B 返回。Extra Setting 在 Screen Setting 的 Maniac 菜单里，与游玩难度 Maniac 无关。
+
 ## Ibara：菜单与开局
 
 - **日版确认 X（PS2 ○），返回 Z（PS2 ×）**；方向键正常，Enter 是 Start。
