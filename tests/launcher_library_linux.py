@@ -66,12 +66,14 @@ class LibraryTest(unittest.TestCase):
 
     def test_desktop_tab_reaches_drawn_actions(self):
         self.open("futari")
-        x11("key", "Home", "shift+Tab", "space")
+        x11("key", "Home", *(["shift+Tab"] * 5), "space")
         self.expect("collection", "theme", "dark")
         x11("key", "Return")
         self.expect("collection", "theme", "light")
-        x11("key", "shift+Tab", "shift+Tab", "shift+Tab", "space")
+        x11("key", "Tab", "Tab", "Tab", "space")
         self.expect("collection", "language", "ja")
+        x11("key", "Home", "shift+Tab", "space")
+        self.expect("collection", "language", "ko")
         # From the game grid, tab past the display selector into the nickname field.
         x11("key", "Home", "Tab", "Tab", "ctrl+a")
         x11("type", "Tab Pilot")

@@ -55,7 +55,7 @@ void VisualChecks(const fs::path& output,bool initial_covers=false) {
       sizes.push_back({UINT((window.width-frame_width)/scale),UINT((window.height-frame_height)/scale),dpi});
     }
   }
-  for(const auto current:{Language::Chinese,Language::English,Language::Japanese}) {
+  for(const auto current:cave::launcher::kLanguageChoices) {
     language=current;
     for(const auto dimensions:sizes) {
       for(const auto selected:{std::size_t(4),LauncherCatalogue().size()-1}) {
@@ -88,7 +88,7 @@ void VisualChecks(const fs::path& output,bool initial_covers=false) {
           return -1.f;
         };
         const auto brand=first_ink(layout.brand());
-        const auto first=layout.language_choice(0),last=layout.language_choice(2);
+        const auto first=layout.language_choice(0),last=layout.language_choice(cave::launcher::kLanguageChoices.size()-1);
         const auto choices=first_ink({first.left,first.top,last.right,last.bottom});
         Require(brand>=0 && choices>=0 && std::abs(brand-choices)<=3,"Visible logo and language glyphs are not top-aligned");
         Require(first_ink({layout.margin(),layout.brand().bottom+1,layout.width-layout.margin(),layout.header()-2})<0,

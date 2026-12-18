@@ -468,7 +468,7 @@ void NicknameAlignmentChecks() {
 }
 void DisplayDropdownChecks() {
   Fixture fixture;
-  for(const auto lang:std::array{Language::Chinese,Language::English,Language::Japanese}) {
+  for(const auto lang:cave::launcher::kLanguageChoices) {
     Frame frame(fixture.root);auto& app=frame.app;
     language=lang;app.PopulateDisplay(ResolveSharedSettings(Ini::Load(ConfigPath(fixture.root))));
     Require((GetWindowLongPtrW(app.fullscreen_control,GWL_STYLE)&CBS_DROPDOWNLIST)==CBS_DROPDOWNLIST,
@@ -1280,10 +1280,9 @@ void MainChecks() {
       }
       Require(app.layout.language_choice(0).top==brand.top && app.layout.language_choice(1).left-app.layout.language_choice(0).left==40,
               "Language choices are not compact and top-aligned");
-      for(const auto index:{1u,2u,0u}) {
+      for(const auto index:{1u,2u,3u,0u}) {
         frame.Click(app.layout.language_choice(index));
-        const std::array expected{Language::Chinese,Language::English,Language::Japanese};
-        Require(language==expected[index],"Mouse handler selected the wrong language");
+        Require(language==cave::launcher::kLanguageChoices[index],"Mouse handler selected the wrong language");
         Require(cave::launcher::ReadLanguage(Ini::Load(ConfigPath(fixture.root)))==language,"Language choice was not persisted");
         Require(ControlText(app.save_control)==T(L"保存"),"Language did not update native controls");
       }
@@ -1296,7 +1295,7 @@ void MainChecks() {
     const auto saved=Ini::ReadText(ConfigPath(fixture.root));app.busy=true;
     frame.Click(app.layout.language_choice(2));app.busy=false;
     Require(language==Language::English && Ini::ReadText(ConfigPath(fixture.root))==saved,"Busy language switch changed config");
-    app.focus=12;App::Window(app.hwnd,WM_KEYDOWN,VK_RETURN,0);
+    app.focus=kLanguageFocus+2;App::Window(app.hwnd,WM_KEYDOWN,VK_RETURN,0);
     Require(language==Language::Japanese,"Keyboard activation did not select JP");
     const auto display=std::find(app.display_choices.begin(),app.display_choices.end(),DisplaySelection{false,1280,720});
     Require(display!=app.display_choices.end(),"1280x720 display choice is missing");
@@ -1341,9 +1340,9 @@ void MainChecks() {
     Require(data && count==source.size() && std::memcmp(data,source.data(),count)==0,"Embedded SDOJ picture differs from authored asset");
   }
   Restart(fixture.root,L"ja",L"Draft-友人");
-  for(const auto index:{1u,0u}) {
+  for(const auto index:{3u,1u,0u}) {
     {Frame frame(fixture.root);frame.Click(frame.app.layout.language_choice(index));}
-    Restart(fixture.root,index==1?L"en":L"zh",L"Draft-友人");
+    Restart(fixture.root,index==3?L"ko":index==1?L"en":L"zh",L"Draft-友人");
   }
   Require(unexpected_dialogs==0 && opened_paths.size()==1,"Unexpected shell or dialog side effects");
   SelectionChecks();

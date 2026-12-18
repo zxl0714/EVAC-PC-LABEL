@@ -946,8 +946,8 @@ private:
             if(!link.url.empty()){QDesktopServices::openUrl(QUrl(Label(link.url)));return;}
             if(hit(layout.hidden_games())){library.show_hidden=!library.show_hidden;library.Rebuild();RepairSelection();Reflow();return;}
             if(hit(layout.theme_button())){ToggleTheme();return;}
-            for(size_t i=0;i<3;++i)if(hit(layout.language_choice(i))){
-                language=std::array{Language::Chinese,Language::English,Language::Japanese}[i];
+            for(size_t i=0;i<kLanguageChoices.size();++i)if(hit(layout.language_choice(i))){
+                language=kLanguageChoices[i];
                 Write("language",LanguageCode(language));StyleControls();update();return;
             }
             if(hit(layout.config())){QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(EnsureConfig(options.root).string())));return;}
@@ -1003,7 +1003,7 @@ private:
         if(display.hasFocus())slot=1;
         else if(nickname.hasFocus())slot=2;
         else if(save.hasFocus())slot=3;
-        constexpr int count=kThemeFocus+1;
+        constexpr int count=kFocusSlots;
         do {
             slot=(slot+(next?1:count-1))%count;
             QWidget* target=this;
@@ -1051,7 +1051,7 @@ private:
             if(!e->isAutoRepeat() && DesktopActionEnabled(desktopFocus))Guard([this]{
                 if(desktopFocus==kThemeFocus){ToggleTheme();return;}
                 auto button=layout.focus_button(desktopFocus);
-                if(desktopFocus>=10 && desktopFocus<=12)button=layout.language_choice(desktopFocus-10);
+                if(desktopFocus>=kLanguageFocus)button=layout.language_choice(desktopFocus-kLanguageFocus);
                 if(desktopFocus==kProjectLinkFocus)button=layout.project_link(RecompProject(GameAtSelection(),eandis));
                 Click({(button.left+button.right)/2,(button.top+button.bottom)/2});
             });

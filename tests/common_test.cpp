@@ -150,7 +150,7 @@ void ArrangePlacementChecks(Fixture& fixture) {
   Write(data/"x-arrange"/banks[0].name,std::string(static_cast<size_t>(banks[0].bytes),'x'));
   const auto missing=inspect();
   Require(missing.state==ArrangeState::Missing && missing.file==banks[1].name,"Report the missing bank filename");
-  for(const auto language:{launcher::Language::Chinese,launcher::Language::English,launcher::Language::Japanese})
+  for(const auto language:launcher::kLanguageChoices)
     Require(launcher::ArrangeWarning(missing,language).find(FromUtf8(banks[1].name).native())!=std::wstring::npos,
             "Music warning needs a filename in every language");
   Write(data/"x-arrange"/banks[1].name,"wrong wave bank");
@@ -803,7 +803,7 @@ int main() {
     Require(launcher::ReadLanguage(Ini::Parse(""))==Language::English,"Unspecified launcher language must default to English");
     const auto language_config=EnsureConfig(language_fixture.root);
     Require(launcher::ReadLanguage(Ini::Load(language_config))==Language::English,"A fresh launcher configuration must use English");
-    for(const auto lang:{Language::Chinese,Language::Japanese,Language::English}) {
+    for(const auto lang:launcher::kLanguageChoices) {
       Require(launcher::ParseLanguage(launcher::LanguageCode(lang))==lang,"Language code round trip");
       const std::array changes{IniEdit{"collection","language",launcher::LanguageCode(lang)}};
       const auto before=std::string("; retain comment\n[future]\nvalue=keep\n[community]\nnickname=Player\n");
@@ -816,7 +816,7 @@ int main() {
       for(const auto& row:launcher::kTranslations)
         Require(std::wstring_view(launcher::Translate(lang,row.key)).size()>0,"Empty localized UI string");
     }
-    for(const auto value:{"","fr","ZH","zh-CN","ja\nen"})
+    for(const auto value:{"","fr","ZH","zh-CN","kr","ja\nen"})
       Reject([&]{launcher::ParseLanguage(value);},"Invalid UI language accepted");
     Reject([]{launcher::Translate(Language::English,L"missing-key");},"Missing translation silently accepted");
     for(const auto& game:Catalogue())Require(!game.name_japanese.empty() && game.DisplayName()==game.name_japanese,"Missing Japanese display name");

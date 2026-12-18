@@ -878,8 +878,7 @@ class App : public RunningGame {
   }
   void SelectLanguage(size_t index) {
     if(busy||child||!preferences_available)return;
-    const std::array choices{Language::Chinese,Language::English,Language::Japanese};
-    const auto next=choices.at(index);if(next==language)return;
+    const auto next=cave::launcher::kLanguageChoices.at(index);if(next==language)return;
     const std::array changes{IniEdit{"collection","language",cave::launcher::LanguageCode(next)}};
     UpdateConfig(options.root,preferences_text,changes);
     preferences_text=Ini::ReadText(ConfigPath(options.root));
@@ -1031,7 +1030,7 @@ class App : public RunningGame {
         const auto actions=FooterActions(library.visible.empty()?nullptr:&LauncherCatalogue()[selected],
                                          rows[selected].inspection,sdoj_external,busy||child);
         int slot=current==fullscreen_control?1:(current==nickname_control?2:(current==save_control?3:focus));
-        constexpr int slots=kThemeFocus+1;
+        constexpr int slots=kFocusSlots;
         for(int step=0;step<slots;++step) {
           slot=(slot+((GetKeyState(VK_SHIFT)&0x8000)?slots-1:1))%slots;
           const auto control=slot==1?fullscreen_control:(slot==2?nickname_control:(slot==3?save_control:hwnd));
@@ -1516,7 +1515,7 @@ class App : public RunningGame {
         show_reports(hwnd,options.root,language,library.visible.empty()?std::string_view{}:LauncherCatalogue()[selected].id);
       return;
     }
-    for(size_t index=0;index<3;++index)
+    for(size_t index=0;index<cave::launcher::kLanguageChoices.size();++index)
       if(Inside(layout.language_choice(index),x,y)) {SelectLanguage(index);return;}
     if(Inside(layout.data(),x,y)) {DataMenu();return;}
     if(Inside(layout.file_upload(),x,y)) {
@@ -1697,7 +1696,7 @@ class App : public RunningGame {
             } else if(app->focus==kProjectLinkFocus) {
               if(const auto project=app->SelectedProjectUrl();!project.empty())OpenPath(window,project);
             } else if(app->focus>=4) {
-              if(app->focus>=10 && app->focus<=12) {app->SelectLanguage(size_t(app->focus-10));return 0;}
+              if(app->focus>=kLanguageFocus) {app->SelectLanguage(size_t(app->focus-kLanguageFocus));return 0;}
               const auto rectangle=app->layout.focus_button(app->focus);
               app->Click((rectangle.left+rectangle.right)/2,(rectangle.top+rectangle.bottom)/2);
             } else app->LaunchSelected();

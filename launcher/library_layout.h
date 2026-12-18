@@ -5,9 +5,12 @@
 #include <numeric>
 #include <optional>
 #include "launcher/sdoj_project.h"
+#include "launcher/strings.h"
 
 namespace cave::launcher {
 inline constexpr int kThemeFocus=17;
+inline constexpr int kLanguageFocus=18;
+inline constexpr int kFocusSlots=kLanguageFocus+int(kLanguageChoices.size());
 struct Layout {
   float width{},height{},scroll{};
   size_t game_count=LauncherCatalogue().size();
@@ -56,7 +59,7 @@ struct Layout {
   ViewRect big_picture_button() const {return utility_button(5);}
   ViewRect brand() const {return {margin(),16,margin()+216,96};}
   ViewRect language_choice(size_t index) const {
-    const auto left=width-margin()-112+float(index)*40;
+    const auto left=width-margin()-float(kLanguageChoices.size()-index)*40+8;
     return {left,16,left+32,44};
   }
   ViewRect hidden_games() const {

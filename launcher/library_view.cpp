@@ -42,7 +42,7 @@ void Text(QPainter& canvas,std::wstring_view value,ViewRect area,float size,QRgb
           Qt::Alignment align=Qt::AlignLeft,bool wrap=false,bool underline=false) {
   if(value.empty() || area.left>=area.right || area.top>=area.bottom)return;
   QFont font;
-  font.setFamilies({"Segoe UI","Selawik","Microsoft YaHei UI","Yu Gothic UI","Noto Sans CJK JP","sans-serif"});
+  font.setFamilies({"Segoe UI","Selawik","Microsoft YaHei UI","Yu Gothic UI","Malgun Gothic","Noto Sans CJK JP","sans-serif"});
   font.setPixelSize(qRound(size));
   font.setWeight(size>=20?QFont::DemiBold:QFont::Normal);
   font.setUnderline(underline);
@@ -453,19 +453,18 @@ void LibraryRenderer::Draw(QPainter& canvas,const Layout& layout,const std::vect
     const auto brand=layout.brand();
     const auto scale=std::min((brand.right-brand.left)/logo.width(),(brand.bottom-brand.top)/logo.height());
     canvas.drawImage(QRectF(brand.left,brand.top,logo.width()*scale,logo.height()*scale),brand_image);
-    const std::array language_codes{L"CN",L"EN",L"JP"};
-    const std::array language_choices{Language::Chinese,Language::English,Language::Japanese};
-    for(size_t index=0;index<language_choices.size();++index) {
+    const std::array<const wchar_t*,kLanguageChoices.size()> language_codes{L"CN",L"EN",L"JP",L"KR"};
+    for(size_t index=0;index<kLanguageChoices.size();++index) {
       const auto rectangle=layout.language_choice(index);
-      const bool active=language==language_choices[index];
-      const bool focused=focus==10+int(index);
+      const bool active=language==kLanguageChoices[index];
+      const bool focused=focus==kLanguageFocus+int(index);
       Text(canvas,language_codes[index],{rectangle.left,rectangle.top+4,rectangle.right,rectangle.bottom},12,
           active?colors.accent:(busy||running?colors.disabled_text:colors.muted_text),Qt::AlignHCenter);
       if(active||focused) {
         Line(canvas,{rectangle.left+11,rectangle.bottom-3},{rectangle.right-11,rectangle.bottom-3},
              active?colors.accent:colors.muted_text,active?2.f:1.f);
       }
-      if(index+1<language_choices.size())
+      if(index+1<kLanguageChoices.size())
         Text(canvas,L"/",{rectangle.right,rectangle.top+4,rectangle.right+10,rectangle.bottom},12,colors.hover_border,Qt::AlignHCenter);
     }
     ThemeButton(canvas,colors,layout.theme_button(),dark,button_hover==kThemeFocus);
