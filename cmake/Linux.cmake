@@ -298,6 +298,8 @@ if(BUILD_TESTING)
   add_executable(evac_late_sample tests/xbox360/late_sample_test.cpp)
   target_include_directories(evac_late_sample PRIVATE third_party/rexglue/include)
   add_test(NAME linux_late_sample COMMAND evac_late_sample)
+  add_test(NAME linux_process_sample COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_SOURCE_DIR}/tests/xbox360/linux_sample_test.py")
 
   add_executable(evac_guest_video_timing tests/xbox360/guest_video_timing_test.cpp)
   target_include_directories(evac_guest_video_timing PRIVATE third_party/rexglue/include)
