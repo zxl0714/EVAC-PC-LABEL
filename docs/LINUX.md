@@ -47,3 +47,19 @@ To keep WSL build files on the Linux filesystem, configure with `-DEVAC_LINUX_WO
 When sharing a Windows Git checkout with WSL, Windows may have checked out text files with CRLF endings. If dependency verification reports those files as modified, run the build with the Windows checkout’s text conversion setting. For a checkout created with Git for Windows' default conversion, prefix the build command with `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=input`. Source changes still fail verification.
 
 Open `sourceUrl` in the package’s `release.json` for the source. Git builds record the commit and whether the checkout had local changes. Third-party licenses are included under `licenses/`.
+
+## Xbox 360 power regression checks
+
+[Renderer comparison and proposed experiments for issue #69 (Chinese)](LINUX_RENDERING.zh-CN.md)
+
+Run these tests in a Linux checkout with CMake and Python 3.12 or newer. They exercise the guest timing math and probe a real, initially unloaded shared library. They do not need game data.
+
+```sh
+cmake -S . -B .local/linux-wait-tests -DBUILD_TESTING=ON -DCAVE_BUILD_LAUNCHER=OFF
+cmake --build .local/linux-wait-tests -j2 --target evac_guest_video_timing evac_resident_library
+ctest --test-dir .local/linux-wait-tests -R 'linux_(guest_video_timing|resident_library)' --output-on-failure
+```
+
+For gameplay comparisons rebuild the Linux ReXGlue SDK and the Xbox 360 runtimes from each revision. Changing only the launcher leaves the old GPU worker and timer in place. Use the integrated runtime for both runs. Verify `precise_wait=1` in the new VIDEO_CLOCK log. Test with RenderDoc installed but detached, check that `/proc/<game-pid>/maps` lacks `librenderdoc.so`, then launch through RenderDoc separately to check capture.
+
+Match the [issue #69](https://github.com/zxl0714/EVAC-PC-LABEL/issues/69) scenarios on battery at 1280×720 fullscreen with VSync off. Use identical data, controller route, display refresh, brightness, power limit and warmed shader caches. Alternate builds for at least two runs each. Measure ESPGaluda II Black Label stage 1 for 50 seconds and Futari Ver 1.5 Arcade stage 1 for 16 seconds. Record game-process CPU, GPU Commands and GPU VSync thread wakeups, system battery watts and frame-time percentiles. Check that game speed, original slowdown, audio, input response and shutdown remain intact. A VM can check launch behavior but cannot validate handheld battery draw.
