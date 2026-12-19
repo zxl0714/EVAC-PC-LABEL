@@ -16,6 +16,11 @@
 
 #include <rex/dbg.h>
 #include <rex/input/flags.h>
+#ifdef __linux__
+#include <rex/input/late_sample.h>
+#include <rex/graphics/frame_timing.h>
+#include <thread>
+#endif
 #include <rex/input/input_driver.h>
 #include <rex/input/input_system.h>
 #include <rex/input/guest_input_frame.h>
@@ -46,6 +51,34 @@ uint64_t GuestVblankDeadlineMicros() { return guest_vblank_deadline.load(std::me
 void PublishGuestVblankDeadlineMicros(uint64_t deadline) {
   guest_vblank_deadline.store(deadline, std::memory_order_release);
 }
+
+#ifdef __linux__
+namespace {
+std::atomic<bool> late_enabled{};
+std::atomic<uint64_t> swap_end{};
+std::atomic<uint64_t> sampled_frame{UINT64_MAX};
+void DelayFirstPoll() {
+  const auto frame = GuestInputFrame();
+  if (sampled_frame.exchange(frame, std::memory_order_relaxed) == frame) return;
+  thread_local LateSampleBudget budget;
+  const auto now = graphics::FrameTiming::NowMicros();
+  const auto deadline = GuestVblankDeadlineMicros();
+  const auto delay = budget.Begin(frame, now, deadline, swap_end.load(std::memory_order_acquire));
+  if (delay && GuestInputFrame() == frame && GuestVblankDeadlineMicros() == deadline) {
+    std::this_thread::sleep_until(std::chrono::steady_clock::time_point(
+        std::chrono::microseconds(now + delay)));
+  }
+  budget.Sampled(graphics::FrameTiming::NowMicros());
+}
+}
+void EnableLateSampling(bool enabled) {
+  late_enabled.store(enabled, std::memory_order_release);
+}
+void ObserveGuestSwap(uint64_t end_us) {
+  if (late_enabled.load(std::memory_order_relaxed))
+    swap_end.store(end_us, std::memory_order_release);
+}
+#endif
 
 InputSystem::InputSystem(rex::ui::Window* window) : window_(window) {}
 
@@ -120,6 +153,10 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
   if (user_index >= merged_states_.size()) {
     return X_ERROR_BAD_ARGUMENTS;
   }
+#ifdef __linux__
+  // Never sleep with the driver state lock held.
+  if (user_index == 0 && late_enabled.load(std::memory_order_acquire)) DelayFirstPoll();
+#endif
   // Serialize polling and publication. Each guest controller has one packet
   // sequence for its visible merged state, not the max of unrelated devices.
   std::lock_guard state_lock(state_mutex_);

@@ -10,6 +10,8 @@
 #else
 #include "input/game_exit_linux.h"
 #include <clocale>
+#include <cstdlib>
+#include <rex/input/guest_input_frame.h>
 #endif
 #include <chrono>
 #include <rex/cvar.h>
@@ -194,6 +196,13 @@ void CollectionApp::OnPreSetup(rex::RuntimeConfig& config) {
     Flag("amd_anti_lag",run_->settings.amd_anti_lag?"true":"false");
     Flag("xbox360_reflex",run_->settings.xbox360_reflex?"true":"false");
     const auto settings=run_->settings;
+#ifdef __linux__
+    const auto* late=std::getenv("EVAC_LATE_INPUT");
+    const bool enable_late=late && std::string_view(late)=="1" &&
+                           (game_=="futari" || game_=="espgaluda2");
+    rex::input::EnableLateSampling(enable_late);
+    REXLOG_INFO("EVAC_LATE_INPUT active={}",enable_late);
+#endif
     config.input_factory=[settings](bool tools) {return CreateConfiguredInput(settings,tools);};
     OnGamePreSetup(config);
 }
