@@ -31,6 +31,10 @@ class DynamicLibrary {
   DynamicLibrary& operator=(DynamicLibrary&& other) noexcept;
 
   bool Load(const std::filesystem::path& path, SymbolResolution mode = SymbolResolution::kLazy);
+#if REX_PLATFORM_GNU_LINUX
+  // Acquire a reference only if the module is already resident.
+  bool LoadIfPresent(const std::filesystem::path& path);
+#endif
   void Close();
   explicit operator bool() const { return handle_ != nullptr; }
 

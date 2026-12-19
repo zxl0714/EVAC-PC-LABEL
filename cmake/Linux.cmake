@@ -284,6 +284,18 @@ if(BUILD_TESTING AND TARGET cave_common)
   add_test(NAME ps2_data COMMAND cave_ps2_data_tests)
 endif()
 if(BUILD_TESTING)
+  add_executable(evac_guest_video_timing tests/xbox360/guest_video_timing_test.cpp)
+  target_include_directories(evac_guest_video_timing PRIVATE third_party/rexglue/include)
+  add_test(NAME linux_guest_video_timing COMMAND evac_guest_video_timing)
+
+  add_executable(evac_resident_library tests/xbox360/resident_library_linux.cpp
+    third_party/rexglue/src/core/dynlib_posix.cpp)
+  target_include_directories(evac_resident_library PRIVATE third_party/rexglue/include)
+  target_link_libraries(evac_resident_library PRIVATE ${CMAKE_DL_LIBS})
+  add_library(evac_probe_fixture MODULE tests/xbox360/probe_fixture_linux.cpp)
+  add_dependencies(evac_resident_library evac_probe_fixture)
+  add_test(NAME linux_resident_library COMMAND evac_resident_library "$<TARGET_FILE:evac_probe_fixture>")
+
   add_executable(cave_sfo_test tests/ps4/sfo_test.cpp backends/ps4/content/sfo.cpp)
   target_include_directories(cave_sfo_test PRIVATE "${CMAKE_SOURCE_DIR}")
   add_test(NAME ps4_sfo COMMAND cave_sfo_test)
