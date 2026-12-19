@@ -22,9 +22,10 @@ struct DisplaySelection {
     unsigned width{1280}, height{720};
     bool operator==(const DisplaySelection&) const = default;
 };
-inline constexpr std::array<DisplaySelection,5> kWindowSelections{{
+inline constexpr std::array<DisplaySelection,10> kWindowSelections{{
     {false,1280,720},{false,1600,900},{false,1920,1080},
-    {false,2560,1440},{false,3840,2160}}};
+    {false,2560,1440},{false,3840,2160},
+    {false,1280,800},{false,1440,900},{false,1680,1050},{false,1920,1200},{false,2560,1600}}};
 struct Settings {
     bool fullscreen{}, vsync{}, gamepad_enabled{true}, community_enabled{true};
     bool swap_players{};

@@ -75,6 +75,8 @@ Xbox 360 游戏在 Windows x64 上使用 Direct3D 12 或 Vulkan，在 Linux x86-
 
 Windows 包还提供备用启动入口 `Launch.bat`、Xbox 360 ISO 提取工具 `tools/Extract-Xbox360.exe` 和 PS4 PKG 提取工具 `tools/Extract-PS4.exe`。Linux 可在启动器的「游戏数据…」中导入这两种格式。[目录示例、XBLA 和 DLC 说明](docs/GAME_DATA.md)
 
+点击卡片右下角的「详情」，可安装、更新或切换运行版本。卡片上的外链图标可直达第三方项目。查看攻略时，先选游戏版本，再选模式，即可查看对应的得分和奖命规则。切换攻略标签不会改变运行版本。启动器会记住每款游戏的选择。红点表示当前版本有更新，绿点表示其他已安装版本有更新。Linux 下的虫姬二和 ESPGaluda II 还可选择 cerroverb 的原生版本。请单独备份不同版本的存档。[安装目录和第三方项目注册](docs/PROVIDERS.md)
+
 ### 命令行启动
 
 在 Windows 的合集目录打开 PowerShell，可用以下命令直接启动虫姬二。

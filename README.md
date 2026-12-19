@@ -89,6 +89,8 @@ Change the game ID to launch another title. Games use the same data and saves as
 
 ## Settings and saves
 
+Open **Details** on a game card to install, update or select a build. The external link icon opens the project page. In the guide, choose an edition and then a mode to see scoring and extra life rules. Browsing the guide leaves your launch selection unchanged. The launcher remembers your choice for each game. A red dot marks an update for the selected build. A green dot marks an update for another installed build. Back up saves separately for each build.
+
 Choose fullscreen or a window resolution, edit your leaderboard nickname, and switch languages with `CN / EN / JP` in the launcher. Use **Controls** to remap your keyboard, gamepad or arcade stick for all games or just the selected game. Audio and online settings are under **Config file**.
 
 - **Controls:** arrow keys for movement, `Z / X / C / V` for the four controller face buttons, and `Enter` for Start. [All controls and special modes →](docs/SETTINGS.en.md#launcher-and-controls)

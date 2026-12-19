@@ -13,6 +13,7 @@
 #include <algorithm>
 #include "common/settings.h"
 #include "arcade_recomp.h"
+#include "library_scan.h"
 #include "ps2_save.h"
 #include "big_picture.h"
 #include "game_library.h"
@@ -49,6 +50,7 @@
 #include <QScreen>
 #include <QScrollBar>
 #include <QShortcut>
+#include <QScopeGuard>
 #include <QTimer>
 #include <QtConcurrent>
 #include <QUrl>
@@ -89,6 +91,7 @@ struct Command {
     std::vector<std::string> arguments;
     std::string controllerConfig{};
     bool externalSdoj=false;
+    bool arcadeWindow=false;
     std::unique_ptr<launcher::ExternalGameExit> externalExit{};
     std::unique_ptr<GameSession> externalSession{};
     std::vector<char*> Argv() {
@@ -107,9 +110,23 @@ std::string ControllerEnvironment(const Ini& ini,std::string_view game) {
 
 Command LaunchCommand(const fs::path& root,const Game& game,std::string_view profile,const fs::path& data={},unsigned dpi=96) {
     const auto* arcade=launcher::FindArcadeRecomp(game.id);
-    if(!arcade && !PackageIncludesGame(root,game.id))
+    if(!arcade && game.backend!="external" && !PackageIncludesGame(root,game.id))
         throw std::runtime_error("This build does not include this game");
     const auto config=Ini::Load(EnsureConfig(root));
+    if(const auto* provider=launcher::NativeChoice(launcher::nativeRegistry.providers,config,game.id,game.backend=="external")) {
+        if(profile!="default")throw std::runtime_error("External provider uses its own saves, --profile is not supported");
+        Command command;
+        command.externalSession=std::make_unique<GameSession>(root);
+        const auto launch=launcher::InspectNative(*provider,root,data.empty()?config.DataDirectory(game):data,!data.empty());
+        command.directory=launch.program.parent_path();
+        command.arguments.push_back(launch.program.string());
+        command.externalExit=launcher::ExternalGameExit::Create(config,game.id);
+        if(!launch.argument.empty()) {
+            ValidateOutputs(Paths(root,game.id,launch.data,profile));
+            command.arguments.push_back(launch.argument);
+        }
+        return command;
+    }
     const bool eandis=game.id=="sdoj" && launcher::ReadSdojRecomp(config);
     if(arcade || eandis) {
         Command command;
@@ -120,6 +137,7 @@ Command LaunchCommand(const fs::path& root,const Game& game,std::string_view pro
         if(arcade)launcher::SetArcadeFullscreen(spec,ResolveSharedSettings(config).fullscreen);
         else command.controllerConfig=ControllerEnvironment(config,game.id);
         command.externalSdoj=eandis;
+        command.arcadeWindow=arcade!=nullptr;
         command.directory=spec.executable.parent_path();
         command.arguments.push_back(spec.executable.string());
         command.externalExit=launcher::ExternalGameExit::Create(config,game.id);
@@ -142,7 +160,7 @@ void StartProcess(QProcess& child,const Command& command) {
     if(!command.controllerConfig.empty())
         env.insert("SDL_GAMECONTROLLERCONFIG",QString::fromStdString(command.controllerConfig));
     // The SDL2 arcade ports can use XWayland for their window on a Wayland desktop.
-    if(command.externalExit && !command.externalSdoj && env.contains("WAYLAND_DISPLAY") && !env.contains("SDL_VIDEODRIVER"))
+    if(command.externalExit && command.arcadeWindow && env.contains("WAYLAND_DISPLAY") && !env.contains("SDL_VIDEODRIVER"))
         env.insert("SDL_VIDEODRIVER","x11");
     child.setProcessEnvironment(env);
     if(command.externalSession) {
@@ -208,30 +226,6 @@ Options Arguments(int argc,char** argv) {
 
 QString Label(std::wstring_view text) {
     return QString::fromWCharArray(text.data(),qsizetype(text.size()));
-}
-
-std::vector<Row> InspectLibrary(const fs::path& root) {
-    std::vector<Row> rows(LauncherCatalogue().size());
-    const auto ini=Ini::Load(ConfigPath(root));
-    VerificationCache cache(root);
-    for(size_t index=0;index<rows.size();++index) {
-        const auto& game=LauncherCatalogue()[index];
-        auto& row=rows[index];
-        try {
-            const auto data=ini.DataDirectory(game);
-            if(const auto* arcade=FindArcadeRecomp(game.id))
-                row.inspection=InspectArcadeRecomp(*arcade,root,data);
-            else {
-                row.inspection=Inspect(game,root,data,CheckLevel::Quick,&cache);
-                if(game.id=="daioujou")row.arrange=daioujou::InspectArrangeMusic(row.inspection.data_dir,CheckLevel::Quick);
-            }
-        } catch(const std::exception& error) {
-            row.inspection.game=game.id;
-            row.inspection.state="invalid_config";
-            row.inspection.reason=error.what();
-        }
-    }
-    return rows;
 }
 
 class CopyDialog final : public QDialog {
@@ -332,11 +326,13 @@ public:
             setFocus();
         });});
         connect(&scroll,&QScrollBar::valueChanged,this,[this](int value){layout.scroll=float(value);update();});
-        connect(&inspections,&QFutureWatcher<std::vector<Row>>::finished,this,[this]{
-            Guard([this]{rows=inspections.result();});
-            inspecting=false;
-            if(rescanRequested){rescanRequested=false;Refresh();}
-            update();
+        connect(&inspections,&QFutureWatcher<Row>::finished,this,[this]{
+            if(const auto index=scanQueue.Finish()) {
+                Guard([&]{rows[*index]=inspections.result();});
+                display.setEnabled(!rows[selected].provider);
+                update();
+            }
+            StartNextInspection();
         });
         child.setStandardOutputFile(QProcess::nullDevice());
         connect(&child,&QProcess::readyReadStandardError,this,[this]{
@@ -372,10 +368,11 @@ public:
         });
         auto* toggle=new QShortcut(QKeySequence(Qt::Key_F11),this);
         toggle->setAutoRepeat(false);
-        connect(toggle,&QShortcut::activated,this,[this]{Guard([this]{SetBig(!big);});});
+        connect(toggle,&QShortcut::activated,this,[this]{if(!renderer.pageView)Guard([this]{SetBig(!big);});});
         auto* refresh=new QShortcut(QKeySequence(Qt::Key_F5),this);
         refresh->setAutoRepeat(false);
         connect(refresh,&QShortcut::activated,this,[this]{Guard([this]{
+            if(renderer.pageView)return;
             const auto action=BigPictureKey(menu_keys,cave::key::F1+4);
             if(big && action!=MenuKey::None)Navigate(action);
             else ReloadPreferences();
@@ -390,18 +387,42 @@ public:
                     Guard([this]{Navigate(controller->Poll());});
             });
             poll.start(16);
+            renderer.providers.Check(options.root,update::Enabled(preferences));
+            connect(&providerTimer,&QTimer::timeout,this,[this] {
+                auto& providers=renderer.providers;
+                if(providers.Poll())update();
+                if(!providers.install) {
+                    if(providers.checks.empty())providerTimer.stop();
+                    return;
+                }
+                if(auto result=providers.FinishInstall()) {
+                    if(result->okay) {
+                        RefreshCard(installCard);
+                    } else {
+                        QMessageBox::warning(this,T(L"运行版本"),QString::fromStdString(result->error));
+                    }
+                    update();
+                }
+            });
+            providerTimer.start(500);
+            connect(&providerRefresh,&QTimer::timeout,this,[this]{
+                if(renderer.providers.install)return;
+                renderer.providers.Check(options.root,update::Enabled(preferences));
+                providerTimer.start(500);
+            });
+            providerRefresh.start(6*60*60*1000);
             connect(qApp,&QGuiApplication::applicationStateChanged,this,[this](Qt::ApplicationState state){
                 // Keep the library focused until the game actually takes over. A loader
                 // failure can exit before mapping any window, even on the first event loop.
                 if(state==Qt::ApplicationInactive && child.state()==QProcess::Running && !activeCommand.externalSdoj)
                     hide();
                 if(state==Qt::ApplicationActive && isVisible() && child.state()==QProcess::NotRunning)
-                    Refresh();
+                    RefreshCard(selected);
             });
             Refresh();
             if(options.root==fs::canonical("/proc/self/exe").parent_path() && fs::is_regular_file(options.root/"release.json")) {
                 updater=std::make_unique<update::LinuxUpdater>(this,options.root,language,[this]{
-                    return !big && !inspecting && child.state()==QProcess::NotRunning && nickname.text()==savedName;
+                    return !big && !renderer.providers.install && !scanQueue.Active() && child.state()==QProcess::NotRunning && nickname.text()==savedName;
                 });
             }
         }
@@ -411,7 +432,7 @@ public:
     void Preview() {
         const auto& path=options.preview;
         if(fs::exists(path))throw std::runtime_error("Preserve the existing launcher preview");
-        rows=InspectLibrary(options.root);
+        rows=PreviewRows(options.root);
         const bool portrait=big && mode==BigPictureMode::Vertical;
         resize(portrait?720:1080,portrait?1280:900);
         layout={float(width()),float(height()),0,library.visible.size()};
@@ -447,7 +468,8 @@ private:
     QString savedName;
     std::array<Binding,16> menu_keys;
     std::unique_ptr<MenuController> controller;
-    QTimer poll;
+    QTimer poll,providerTimer,providerRefresh;
+    size_t installCard{};
     enum class AfterStop { None, Launch, Close };
     AfterStop afterStop=AfterStop::None;
     Command activeCommand;
@@ -457,8 +479,9 @@ private:
     std::string launchGame;
     std::wstring bigLaunchError;
     fs::file_time_type launchTime;
-    QFutureWatcher<std::vector<Row>> inspections;
-    bool inspecting{},rescanRequested{};
+    QFutureWatcher<Row> inspections;
+    InspectionQueue scanQueue{LauncherCatalogue().size()};
+    std::shared_ptr<LibraryScan> scan;
     int hover=-1,buttonHover=-1,desktopFocus{};
     ExternalHit externalHover{},pressedExternal{};
     std::optional<size_t> press;
@@ -504,10 +527,24 @@ private:
         save.setEnabled(false);
         return true;
     }
+    void StartNextInspection() {
+        if(child.state()!=QProcess::NotRunning)return;
+        const auto index=scanQueue.Take(selected);
+        if(!index)return;
+        if(!scan)scan=std::make_shared<LibraryScan>(options.root);
+        inspections.setFuture(QtConcurrent::run([batch=scan,index=*index]{return batch->Read(index);}));
+    }
+    void RefreshCard(size_t index) {
+        scan.reset();
+        scanQueue.RefreshOne(index);
+        rows[index].inspection.state="checking";
+        StartNextInspection();
+        update();
+    }
     void Refresh() {
-        if(inspecting){rescanRequested=true;return;}
-        inspecting=true;
-        inspections.setFuture(QtConcurrent::run(InspectLibrary,options.root));
+        scan.reset();
+        scanQueue.RefreshAll();
+        StartNextInspection();
     }
     void ReloadPreferences() {
         if(child.state()!=QProcess::NotRunning)return;
@@ -524,6 +561,7 @@ private:
         const auto settings=ResolveSharedSettings(preferences);
         renderer.SetDesktopTheme(preferences);
         language=options.language.value_or(ReadLanguage(preferences));
+        ApplyLauncherFont(language);
         mode=ReadBigPictureMode(preferences);
         eandis=ReadSdojRecomp(preferences);
         menu_keys=settings.keyboard;
@@ -547,8 +585,7 @@ private:
         display.setCurrentIndex(int(std::ranges::find(choices,currentDisplay)-choices.begin()));
     }
     void StyleControls() {
-        QFont font;
-        font.setFamilies({"Segoe UI","Selawik","Noto Sans CJK JP","sans-serif"});
+        auto font=LauncherFont(language);
         font.setPixelSize(13);
         nickname.setFont(font);save.setFont(font);display.setFont(font);
         const auto& colors=renderer.Colors();
@@ -566,19 +603,13 @@ private:
                                    hex(colors.disabled_text),hex(colors.disabled),hex(colors.selection),
                                    hex(colors.hover_border),hex(colors.action)).arg(hex(colors.action_text));
         nickname.setStyleSheet(sheet);save.setStyleSheet(sheet);display.setStyleSheet(sheet);
-        scroll.setStyleSheet(renderer.IsDark()?QStringLiteral(
-            "QScrollBar:vertical{width:14px;background:%1;}"
-            "QScrollBar::handle:vertical{min-height:24px;margin:2px 4px;border-radius:3px;background:%2;}"
-            "QScrollBar::handle:vertical:hover{background:%3;}"
-            "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}"
-            "QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;}"
-        ).arg(hex(colors.background),hex(colors.hover_border),hex(colors.muted_text)):QString{});
+        scroll.setStyleSheet(ScrollBarStyle(colors));
         save.setText(T(L"保存"));
         PopulateDisplay();
     }
     void Reflow() {
         layout={float(width()),float(height()),float(scroll.value()),library.visible.size()};
-        const bool needsScroll=!big && layout.max_scroll()>0;
+        const bool needsScroll=!big && !renderer.pageView && layout.max_scroll()>0;
         const auto extent=scroll.sizeHint().width();
         if(needsScroll)layout.width-=extent;
         scroll.setRange(0,qCeil(layout.max_scroll()));
@@ -587,14 +618,15 @@ private:
         scroll.setVisible(needsScroll);
         const auto place=[this](QWidget& widget,ViewRect r){
             widget.setGeometry(qRound(r.left),qRound(r.top),qRound(r.right-r.left),qRound(r.bottom-r.top));
-            widget.setVisible(!big);
+            widget.setVisible(!big && !renderer.pageView);
         };
-        place(nickname,layout.nickname());place(save,layout.save());place(display,layout.fullscreen());
+        place(nickname,layout.nickname());place(save,layout.save());display.hide();
         update();
     }
     void RepairSelection() {
         if(!library.visible.empty() && std::ranges::find(library.visible,selected)==library.visible.end())selected=library.visible.front();
         if(!choices.empty() && (choices.size()==2)!=ArcadeSelected())PopulateDisplay();
+        display.setEnabled(!rows[selected].provider);
     }
     void RevealSelection() {
         if(big || library.visible.empty())return;
@@ -607,6 +639,7 @@ private:
         desktopFocus=0;
         if(index!=selected)bigLaunchError.clear();
         selected=index;
+        display.setEnabled(!rows[selected].provider);
         if(wasArcade!=ArcadeSelected())PopulateDisplay();
         RevealSelection();setFocus();update();
     }
@@ -633,7 +666,7 @@ private:
     void Return(){
         Open();raise();activateWindow();
         if(controller)controller->Reset();
-        Refresh();
+        RefreshCard(selected);
     }
     void LaunchFailed(const QString& reason) {
         const auto& id=launchGame;
@@ -651,12 +684,7 @@ private:
             update();
             return;
         }
-        QMessageBox prompt(QMessageBox::Warning,windowTitle(),reason+"\n\n"+T(L"现在上传日志？"),
-                           QMessageBox::Yes|QMessageBox::No,this);
-        prompt.setTextFormat(Qt::PlainText);
-        prompt.setDefaultButton(QMessageBox::No);
-        if (RunPrompt(prompt,prompt.button(QMessageBox::No))==prompt.button(QMessageBox::Yes))
-            Guard([&]{reports::ShowUpload(this,options.root,language,id,false);});
+        Guard([&]{OpenSettings(reason);});
     }
     QAbstractButton* RunPrompt(QMessageBox& prompt,QAbstractButton* cancel) {
         // The normal library poll pauses while a modal dialog owns the input.
@@ -707,7 +735,20 @@ private:
         if(!IsArcadeRomFile(arcade.game.id,path))throw std::runtime_error(T(arcade.rom_hint).toStdString());
         if(!SaveNickname())return;
         SetDataDirectory(options.root,arcade.game,path);
-        Refresh();
+        RefreshCard(selected);
+    }
+    void ShowNativeSetup(const Provider& provider,const std::string& reason) {
+        QMessageBox box(this);
+        box.setWindowTitle(QString::fromStdString(provider.repository));
+        box.setTextFormat(Qt::PlainText);
+        box.setText(QString::fromStdString(reason)+"\n\n"+
+            T(L"请完整解压到以下目录，第三方版本使用独立存档。")+"\n"+
+            QString::fromStdString((options.root/provider.directory).string())+"\n"+
+            QString::fromStdString(provider.builds.at(kLinuxTarget)+" · "+provider.data+"/"));
+        auto* release=box.addButton(T(L"打开官方发布页"),QMessageBox::ActionRole);
+        auto* close=box.addButton(QMessageBox::Close);
+        box.setDefaultButton(close);
+        if(RunPrompt(box,close)==release)QDesktopServices::openUrl(QUrl(Label(provider.project)+"/releases/latest"));
     }
     void ShowRecompSetup(const ArcadeRecomp* arcade=nullptr) {
         QMessageBox box(this);
@@ -738,13 +779,17 @@ private:
             arcade?Label(arcade->project)+"/releases/latest":Label(kSdojRecompRelease)));
     }
     void Launch(){
-        if(library.visible.empty())return;
+        if(library.visible.empty() || (renderer.providers.install && selected==installCard))return;
         if(child.state()!=QProcess::NotRunning) {
             if(activeCommand.externalSdoj)StopExternalFor(AfterStop::Launch);
             return;
         }
         const auto& game=GameAtSelection();
         if(rows[selected].inspection.state=="not_built")return;
+        if(rows[selected].inspection.state=="provider_setup") {
+            ShowNativeSetup(*rows[selected].provider,rows[selected].inspection.reason);
+            return;
+        }
         if(const auto* arcade=FindArcadeRecomp(game.id)) {
             const auto data=Ini::Load(ConfigPath(options.root)).DataDirectory(game);
             rows[selected].inspection=InspectArcadeRecomp(*arcade,options.root,data);
@@ -770,6 +815,7 @@ private:
     }
     void Navigate(MenuKey key) {
         if(key==MenuKey::None)return;
+        if(renderer.pageView){renderer.PageInput(key);return;}
         if(big && menu) {
             if(key==MenuKey::Up || key==MenuKey::Left)menuItem=0;
             if(key==MenuKey::Down || key==MenuKey::Right)menuItem=1;
@@ -779,6 +825,7 @@ private:
         }
         if(big && key==MenuKey::Back){menu=true;menuItem=0;update();return;}
         if(library.visible.empty())return;
+        if(key==MenuKey::Details){if(big)GameMenu(selected,{},true);return;}
         if(key==MenuKey::Confirm){Launch();return;}
         const auto current=Position();
         const auto next=big?View().Move(key):MoveDesktopCard(layout,current,key);
@@ -827,14 +874,19 @@ private:
         CopyDialog(this,language).Run([&](const CopyProgress& report,const std::atomic_bool& cancelled) {
             ImportPs4Game(options.root,game,inputs,report,cancelled);
         });
-        Refresh();
+        RefreshCard(selected);
     }
 
     void Data() {
         if(library.visible.empty())return;
         const auto& game=GameAtSelection();
+        if(rows[selected].provider && !rows[selected].provider->acceptsDataRoot) {
+            ShowNativeSetup(*rows[selected].provider,rows[selected].inspection.reason);
+            return;
+        }
         const auto folder=Resolve(options.root,Ini::Load(EnsureConfig(options.root)).DataDirectory(game));
         QMenu chooser(this);
+        chooser.setStyleSheet(renderer.SettingsStyle());
         auto* directory=chooser.addAction(T(L"选择数据目录…"));
         QAction* file=nullptr;
         if(game.backend=="ps2" || game.backend=="arcade")
@@ -851,7 +903,7 @@ private:
             chooser.addSeparator();
             save=chooser.addAction(T(L"导入记忆卡存档…"));
         }
-        const auto* choice=chooser.exec(mapToGlobal(QPoint(qRound(layout.data().left),qRound(layout.data().top))));
+        const auto* choice=chooser.exec(QCursor::pos());
         if(!choice)return;
         const auto initial=QString::fromStdString((fs::is_regular_file(folder)?folder.parent_path():folder).string());
         if(choice==pkg){ImportPackages(game,initial);return;}
@@ -890,7 +942,7 @@ private:
             if(!SaveNickname())return;
             SetDataDirectory(options.root,game,data);
         }
-        Refresh();
+        RefreshCard(selected);
     }
 
 
@@ -907,17 +959,38 @@ private:
     }
     ExternalHit LinkAt(const QPointF& p) const {
         if(big || library.visible.empty())return {};
-        const auto selectedUrl=RecompProject(GameAtSelection(),eandis);
+        const auto selectedUrl=CardProject(GameAtSelection(),rows[selected],eandis);
         if(!selectedUrl.empty() && Inside(layout.project_link(selectedUrl),p.x(),p.y()))
             return {ExternalControl::ProjectLink,selectedUrl};
         if(const auto game=At(p)) {
             const auto pos=std::ranges::find(library.visible,*game)-library.visible.begin();
-            const auto url=RecompProject(LauncherCatalogue()[*game],eandis);
-            if(LauncherCatalogue()[*game].id=="sdoj" && rows[*game].inspection.state!="not_built" && Inside(LayoutSdojSwitch(layout.card(pos)),p.x(),p.y()))
-                return {ExternalControl::SdojToggle,{}};
-            if(!url.empty() && Inside(LayoutProjectIcon(layout.card(pos)),p.x(),p.y()))return {ExternalControl::ProjectIcon,url};
+            return CardControlAt(*game,rows[*game],eandis,layout.card(pos),p.x(),p.y());
         }
         return {};
+    }
+    void OpenSettings(QString failure={}) {
+        if(renderer.pageView || child.state()!=QProcess::NotRunning)return;
+        const bool resume=poll.isActive();
+        poll.stop();
+        nickname.hide();save.hide();display.hide();scroll.hide();
+        const auto restore=qScopeGuard([&]{
+            if(controller)controller->Reset();
+            if(resume)poll.start(16);
+            Reflow();update();
+        });
+        const auto result=renderer.SettingsPage(this,0,options.root,selected,rows[selected].provider ||
+            ArcadeSelected() || (GameAtSelection().id=="sdoj" && eandis),failure);
+        using Result=LibraryRenderer::SettingsResult;
+        if(result==Result::Config)QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(EnsureConfig(options.root).string())));
+        if(result==Result::Data && !library.visible.empty())Data();
+        if(result==Result::Saved) {
+            preferences=Ini::Load(EnsureConfig(options.root));
+            const auto shared=ResolveSharedSettings(preferences);
+            currentDisplay={shared.fullscreen,shared.window_width,shared.window_height};
+            PopulateDisplay();
+            menu_keys=shared.keyboard;
+            if(controller)controller->SetMappings(ControllerMappings(preferences));
+        }
     }
     void Click(const QPointF& p) {
         desktopFocus=0;
@@ -936,37 +1009,25 @@ private:
             if(updater && updater->Visible() && hit(layout.update_badge())){updater->Show();return;}
             if(hit(layout.big_picture_button())){SetBig(true);return;}
             const auto link=LinkAt(p);
-            if(link.control==ExternalControl::SdojToggle){
-                const auto program=SdojRecompExecutable(options.root);
-                if(!eandis && !fs::is_regular_file(program)){ShowRecompSetup();return;}
-                const IniEdit change{"game.sdoj","eandis",eandis?"false":"true"};
-                UpdateConfig(options.root,Ini::ReadText(EnsureConfig(options.root)),{&change,1});
-                eandis=!eandis;update();return;
+            if(link.control==ExternalControl::Details){
+                if(child.state()==QProcess::NotRunning)GameMenu(link.game,mapToGlobal(p.toPoint()),true);
+                return;
             }
             if(!link.url.empty()){QDesktopServices::openUrl(QUrl(Label(link.url)));return;}
             if(hit(layout.hidden_games())){library.show_hidden=!library.show_hidden;library.Rebuild();RepairSelection();Reflow();return;}
             if(hit(layout.theme_button())){ToggleTheme();return;}
-            for(size_t i=0;i<3;++i)if(hit(layout.language_choice(i))){
-                language=std::array{Language::Chinese,Language::English,Language::Japanese}[i];
-                Write("language",LanguageCode(language));StyleControls();update();return;
-            }
-            if(hit(layout.config())){QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(EnsureConfig(options.root).string())));return;}
-            if(hit(layout.logs()) || (hit(layout.file_upload()) && !library.visible.empty())) {
-                reports::ShowUpload(this,options.root,language,library.visible.empty() ? std::string_view{} : GameAtSelection().id,
-                                    hit(layout.file_upload()));
+            if(hit(layout.language_button())){
+                const auto r=layout.language_button();
+                const auto i=renderer.LanguageMenu(mapToGlobal(QPoint(qRound(r.right),qRound(r.bottom))));
+                if(i>=0) {
+                    language=std::array{Language::Chinese,Language::English,Language::Japanese}[i];
+                    ApplyLauncherFont(language);
+                    Write("language",LanguageCode(language));StyleControls();update();
+                }
                 return;
             }
             if(hit(layout.play())){Launch();return;}
-            if(hit(layout.data())){Data();return;}
-            if(hit(layout.controls()) && !library.visible.empty() && !FindArcadeRecomp(GameAtSelection().id)) {
-                if(controls::Show(this,options.root,GameAtSelection(),language)) {
-                    const auto ini=Ini::Load(EnsureConfig(options.root));
-                    menu_keys=ResolveSharedSettings(ini).keyboard;
-                    if(controller)controller->SetMappings(ControllerMappings(ini));
-                }
-                if(controller)controller->Reset();
-                return;
-            }
+            if(hit(layout.settings_button())){OpenSettings();return;}
         }
         if(const auto i=At(p))Select(*i);
     }
@@ -982,22 +1043,29 @@ private:
             GameAtSelection().id==launchGame?std::wstring_view(bigLaunchError):std::wstring_view{},
             false,menu,menuItem,eandis);
         else {
-            const auto hint=library.visible.empty()?std::wstring_view{}:GameSettingsHint(GameAtSelection(),preferences);
+            std::wstring_view hint;
+            if(!library.visible.empty()) {
+                const auto& game=GameAtSelection();
+                hint=GameSettingsHint(game,preferences);
+                if(rows[selected].provider)hint=L"请在游戏内设置按键";
+            }
             const std::wstring_view translated=hint.empty()?L"":Translate(language,hint);
             renderer.Draw(canvas,layout,rows,selected,hover,false,{}, {},false,hasFocus()?desktopFocus:0,translated,&library,updater && updater->Visible(),
                           drag?&*drag:nullptr,buttonHover,eandis,externalHover);
         }
     }
-    void resizeEvent(QResizeEvent*) override {Reflow();}
+    void resizeEvent(QResizeEvent*) override {Reflow();if(renderer.pageView)renderer.pageView->setGeometry(rect());}
     bool DesktopActionEnabled(int slot) const {
         const bool hasGame=!library.visible.empty();
         switch(slot) {
         case 15:return updater && updater->Visible();
-        case kProjectLinkFocus:return hasGame && !RecompProject(GameAtSelection(),eandis).empty();
-        default:return FooterActions(hasGame?&GameAtSelection():nullptr,rows[selected].inspection,eandis,false).AllowsFocus(slot);
+        case kProjectLinkFocus:return hasGame && !CardProject(GameAtSelection(),rows[selected],eandis).empty();
+        default:return FooterActions(hasGame?&GameAtSelection():nullptr,rows[selected].inspection,eandis,false,
+                                     {!rows[selected].provider,true}).AllowsFocus(slot);
         }
     }
     bool focusNextPrevChild(bool next) override {
+        if(renderer.pageView){renderer.PageInput(MenuKey::Details);return true;}
         if(big || origin)return true;
         int slot=desktopFocus;
         if(display.hasFocus())slot=1;
@@ -1020,6 +1088,8 @@ private:
         return true;
     }
     void closeEvent(QCloseEvent* e) override {
+        if(renderer.pageView)renderer.PageInput(MenuKey::Back);
+        if(renderer.providers.install){e->ignore();QMessageBox::information(this,T(L"运行版本"),T(L"正在安装…"));return;}
         if(activeCommand.externalSdoj && child.state()!=QProcess::NotRunning) {
             e->ignore();
             StopExternalFor(AfterStop::Close);
@@ -1029,6 +1099,7 @@ private:
         e->accept();
     }
     void keyPressEvent(QKeyEvent* e) override {
+        if(renderer.pageView){e->accept();return;}
         if(origin) {
             if(e->key()==Qt::Key_Escape){CancelPress();update();}
             return;
@@ -1036,7 +1107,7 @@ private:
         if(big) {
             const auto action=BigPictureKey(menu_keys,QtBindingKey(*e));
             if(action!=MenuKey::None) {
-                if(!e->isAutoRepeat() || (action!=MenuKey::Confirm && action!=MenuKey::Back))
+                if(!e->isAutoRepeat() || (action!=MenuKey::Confirm && action!=MenuKey::Back && action!=MenuKey::Details))
                     Guard([&]{Navigate(action);});
                 return;
             }
@@ -1051,8 +1122,7 @@ private:
             if(!e->isAutoRepeat() && DesktopActionEnabled(desktopFocus))Guard([this]{
                 if(desktopFocus==kThemeFocus){ToggleTheme();return;}
                 auto button=layout.focus_button(desktopFocus);
-                if(desktopFocus>=10 && desktopFocus<=12)button=layout.language_choice(desktopFocus-10);
-                if(desktopFocus==kProjectLinkFocus)button=layout.project_link(RecompProject(GameAtSelection(),eandis));
+                if(desktopFocus==kProjectLinkFocus)button=layout.project_link(CardProject(GameAtSelection(),rows[selected],eandis));
                 Click({(button.left+button.right)/2,(button.top+button.bottom)/2});
             });
             return;
@@ -1154,15 +1224,59 @@ private:
         if(big)return;
         GameMenu(At(e->pos()),e->globalPos());
     }
-    void GameMenu(std::optional<size_t> game,QPoint at) {
+    void GameMenu(std::optional<size_t> game,QPoint at,bool direct=false) {
         if(!game)return;
         QMenu context(this);
-        auto* details=context.addAction(T(L"游戏数据详情"));
-        details->setEnabled(!LauncherCatalogue()[*game].coming_soon);
-        auto* visibility=context.addAction(T(library.Hidden(*game)?L"取消隐藏":L"隐藏游戏"));
-        const auto* chosen=context.exec(at);
-        if(!chosen)return;
-        if(chosen==details)Guard([&]{
+        context.setStyleSheet(renderer.SettingsStyle());
+        const auto& edition=LauncherCatalogue()[*game];
+        const auto& row=rows[*game];
+        auto* details=direct?nullptr:context.addAction(T(L"游戏数据详情"));
+        if(details)details->setEnabled(!edition.coming_soon);
+        auto* visibility=direct?nullptr:context.addAction(T(library.Hidden(*game)?L"取消隐藏":L"隐藏游戏"));
+        auto* page=direct?nullptr:context.addAction(T(L"游戏详情"));
+        auto* chosen=direct?nullptr:context.exec(at);
+        if(!direct && !chosen)return;
+        if(direct || chosen==page)Guard([&]{
+            if(renderer.pageView)return;
+            const bool resume=poll.isActive();
+            poll.stop();
+            nickname.hide();save.hide();display.hide();scroll.hide();
+            const auto restore=qScopeGuard([&]{
+                if(controller)controller->Reset();
+                if(resume)poll.start(16);
+                Reflow();
+            });
+            QTimer pagePoll;
+            connect(&pagePoll,&QTimer::timeout,this,[this]{
+                if(controller && isActiveWindow())renderer.PageInput(controller->Poll());
+            });
+            if(controller)pagePoll.start(16);
+            const auto result=renderer.GamePage(this,0,*game,row,eandis,big);
+            pagePoll.stop();
+            if(!result || child.state()!=QProcess::NotRunning || renderer.providers.install)return;
+            const auto& action=*result;
+            if(action.install) {
+                renderer.providers.Install(options.root,*action.provider);
+                installCard=*game;
+                providerTimer.start(500);
+                update();
+                return;
+            }
+            const bool sdoj=edition.id=="sdoj";
+            const auto id=action.provider?action.provider->id:"evac";
+            const IniEdit edit=sdoj?IniEdit{"game.sdoj","eandis",action.provider?"true":"false"}:
+                IniEdit{"game."+std::string(edition.id),"linux_provider",id,id=="evac"};
+            UpdateConfig(options.root,Ini::ReadText(EnsureConfig(options.root)),{&edit,1});
+            if(sdoj)eandis=action.provider!=nullptr;
+            else {
+                rows[*game].provider=action.provider;
+                rows[*game].configuredProvider=action.provider!=nullptr;
+                if(*game==selected)display.setEnabled(!action.provider);
+                RefreshCard(*game);
+            }
+            update();
+        });
+        else if(chosen==details)Guard([&]{
             const auto body=GameDataDetails(options.root,LauncherCatalogue()[*game],rows[*game],language);
             QMessageBox dialog(QMessageBox::Information,T(L"游戏数据详情"),Label(body),QMessageBox::Ok,this);
             dialog.setTextFormat(Qt::PlainText);
@@ -1181,6 +1295,12 @@ private:
 int main(int argc,char** argv) {
     try {
         const auto options=Arguments(argc,argv);
+        try {
+            nativeRegistry=ReadRegistry(options.root,Catalogue());
+        } catch(const std::exception& error) {
+            std::fprintf(stderr,"Ignoring user-data/providers.json: %s\n",error.what());
+            for(const auto& p:BundledProviders())if(p.adapter==Adapter::Native)nativeRegistry.providers.push_back(p);
+        }
         if(options.preview.empty()) {
             cave::launcher::update::RecoverProgram(options.root);
             if(options.data.empty()) cave::launcher::reports::PruneLogs(options.root);
@@ -1203,8 +1323,7 @@ int main(int argc,char** argv) {
         }
         QApplication app(argc,argv);
         const auto fonts=QCoreApplication::applicationDirPath()+"/share/fonts/";
-        for(const auto* file:{"selawk.ttf","selawksb.ttf","NotoSansCJK-Regular.ttc"})
-            QFontDatabase::addApplicationFont(fonts+file);
+        QFontDatabase::addApplicationFont(fonts+"NotoSansCJK-Regular.ttc");
         Library library(options,Ini::Load(EnsureConfig(options.root)));
         if(!options.preview.empty()){library.Preview();return 0;}
         library.Open();

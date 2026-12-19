@@ -283,6 +283,15 @@ fs::path Package(const fs::path& root,const Session& session,std::string_view me
   return archive;
 }
 
+std::string SendMessageOnly(const fs::path& root,std::string_view game,const fs::path& text,std::string_view message) {
+    if(message.empty() || message.size()>8000 || !ValidUtf8(message))throw std::runtime_error("Invalid feedback");
+    const auto settings=ResolveSharedSettings(Ini::Load(ConfigPath(root)));
+    const auto body=BuildLogArchive(text, {{"schema",1},{"game",game},{"run","run-feedback"},
+        {"nickname",settings.nickname},{"message",message},{"version",Version(root)},});
+    ReportClient client(settings.endpoint,"/reports");
+    return Receipt(client.Request(L"POST",L"",L"Content-Type: application/zip\r\n",body,201));
+}
+
 std::string Upload(std::string endpoint,const fs::path& archive) {
   ReportClient client(std::move(endpoint),"/reports");
   const auto body=Read(archive,ZipLimit);

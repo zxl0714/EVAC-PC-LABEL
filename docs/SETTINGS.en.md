@@ -4,9 +4,11 @@
 
 ## Launcher and controls
 
-Choose fullscreen or a 1280×720, 1600×900, 1920×1080, 2560×1440 or 3840×2160 window above the launch button. The launcher remembers your selection. Edit your leaderboard nickname at the top right. The launcher defaults to English. Select `CN / EN / JP` to change its language. If a game cannot display characters in your nickname, saving shows the affected games and the names passed to them. In-game languages depend on the original game.
+Open the gear at the top right. **Display** offers borderless fullscreen and 16:9 or 16:10 windows. Scroll down to set resolution, VSync and PS4 NEO mode per game. **Game settings** lists title-specific options such as frame delay. Choose **Save settings** to apply changes on the next launch. Edit your leaderboard nickname at the top right. Use the globe to switch between English, Simplified Chinese and Japanese. If a game cannot display characters in your nickname, saving shows the affected games and the names passed to them. In-game languages depend on the original game.
 
 For DonPachi Recomp and DoDonPachi Recomp, the display selector offers **Windowed** and **Fullscreen**. Each game sets its own window size. After editing `config.ini`, press **F5** in the launcher to reload the settings and check the game data again.
+
+The launcher checks the selected game first and updates each card as its background check finishes. Selecting an unchecked game moves it to the next slot. You can launch a ready game while other checks are pending. Switching between checked games does not rescan the library. Press **F5** after changing game files outside the launcher. Built-in runtimes still verify the selected game at launch and reuse cached SHA-256 results for unchanged files.
 
 The launcher remembers its window size when closed and fits it within the available screen area when the display resolution or scaling changes.
 
@@ -14,7 +16,7 @@ To play PS4 DoDonPachi DaiOuJou in TATE mode, turn your monitor on its side and 
 
 Drag game cards to reorder the library, or right-click to hide a game. Use the eye icon to show hidden games and restore them. Cover and banner layouts share the same order and hidden games.
 
-Open **Controls** and choose Keyboard or Controller / stick. Double-click a binding, press a key or move the stick, then select **Save**. Choose **All games** or **Current game** for the scope. Assigning an input that is already in use moves it to the new binding. **Reset to defaults** restores all shared keyboard and controller bindings. **Use shared bindings** removes all overrides for the selected game. Changes apply the next time you start a game.
+Open the gear, select **Input**, and choose Keyboard or Controller / stick. Double-click a binding, press a key or move the stick, then select **Save settings**. Choose **All games** or **Current game** for the scope. Assigning an input that is already in use moves it to the new binding. **Reset to defaults** restores all shared keyboard and controller bindings. **Use shared bindings** removes all overrides for the selected game. Changes apply the next time you start a game.
 
 For two players on one keyboard or arcade keyboard encoder in Xbox 360, PS4 and PS2 games, choose **Player 1** or **Player 2** on the Keyboard tab to bind directions, action buttons and Start. Player 2 starts unassigned. In games with local co-op, press the second player's Start to join. Direct launches with `--game` read the same bindings. In the eandis version of SaiDaiOuJou, Player 2 uses `2` to start.
 
@@ -72,7 +74,7 @@ Place the two music banks from the extracted Xbox 360 Black Label Extra game in 
 
 PS4 games enable NEO (PS4 Pro) mode by default, using 1080p composition. It brings Dangun Feveron's first response forward by about one frame. Matched-scene latency is essentially unchanged in Ketsui, DaiOuJou and ESP Ra.De., with slightly higher GPU cost.
 
-To disable NEO, click **Config file** at the bottom of the launcher and add or change `neo=false` in the game's existing section in `user-data/config.ini`, then restart the game. For Ketsui:
+To disable NEO, find the title under **Display**, turn off NEO mode and save. Alternatively, set `neo=false` in the game's existing section in `user-data/config.ini`, then restart the game. For Ketsui:
 
 ```ini
 [game.ketsui]
@@ -173,7 +175,7 @@ An older root-level `config.ini` is automatically migrated to `user-data/config.
 
 ## Logs and startup problems
 
-After closing the game, click **Upload logs**. It selects your latest session; you can choose another run. Describe the mode, character and what happened, then click **Upload**. Include the resulting report ID when reporting the issue. **Open local logs** opens the selected session folder.
+Open the gear and select **Feedback / Bug**. Enter a description. The latest log for the current game is selected when available. You may switch or remove the log, attach a file, or submit just the description. Check for private information before sending. Logs and attachments get separate receipts.
 
 Logs can also be uploaded when a game cannot start. If the runtime is unavailable, click **Details** for the affected files and how to restore them. For missing data or unsupported versions, see the [data guide](GAME_DATA.en.md#troubleshooting).
 
@@ -188,4 +190,4 @@ $env:VK_LOADER_DEBUG = 'error,warn,driver'
 & '.\EVAC PC LABEL.exe'
 ```
 
-Start the affected game once. In **Upload logs**, select that session and include the report ID in your issue. The temporary setting ends when you close this launcher and PowerShell window.
+Start the affected game once. In **Feedback / Bug**, select that session and include the report ID in your issue. The temporary setting ends when you close this launcher and PowerShell window.

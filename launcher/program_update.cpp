@@ -328,6 +328,10 @@ void CheckGameFiles(const fs::path& root,const fs::path& target,std::string_view
 }
 }
 
+void DownloadProvider(const ProgramAsset& asset,const fs::path& path) {
+  FetchArchive(asset,path);
+}
+
 bool ResumedRange(std::wstring_view header,uint64_t start,uint64_t total) {
   // RFC 9110: "bytes <first>-<last>/<complete length>".
   constexpr std::wstring_view prefix=L"bytes ";

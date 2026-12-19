@@ -1,0 +1,2 @@
+// Private launcher resources. No system font installation.
+WENYUAN_FONT RCDATA "@FONT_ROOT@/wenyuan/WenYuanRoundedSC-Regular.ttf"

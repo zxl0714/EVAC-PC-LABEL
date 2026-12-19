@@ -29,11 +29,12 @@ PS2 直接放 ISO 或 CHD，文件名不限；首次启动自动准备缓存。�
   game-data/daioujou-ps2/DoDonPachi Dai-Ou-Jou (Japan).iso
 
 同时安装两版大往生后，可从 PS4 版的 DIRECT MENU 进入 PS2 的 DEATH LABEL。
-最大往生可选 eandis 版。按 external/SDOJ-Recomp/EVAC-Setup.txt 安装，然后开启封面上的 eandis 开关。
-首领蜂通过 DonPachi Recomp 启动。按 external/DonPachi-Recomp/EVAC-Setup.txt 安装程序，
+最大往生可选 eandis 版。点击卡片右下角的「详情」，选择一键安装，再选中 eandis。
+三款街机游戏也可以在「详情」中安装程序。红点表示当前版本有更新，绿点表示其他已安装版本有更新。
+首领蜂通过 DonPachi Recomp 启动。手动安装可按 external/DonPachi-Recomp/EVAC-Setup.txt 安装程序，
 再把美版 donpachi.zip 放入 game-data/donpachi/，或在启动器中选择 ZIP。
 怒首领蜂支持国际版、日版和合并 ZIP。程序安装说明见 external/DoDonPachi-Recomp/EVAC-Setup.txt。
-街机版 ESP Ra.De. 请按 external/ESPRaDe-Recomp/EVAC-Setup.txt 安装，ZIP 放在 game-data/esprade-arcade/。
+街机版 ESP Ra.De. 也可按 external/ESPRaDe-Recomp/EVAC-Setup.txt 安装，ZIP 放在 game-data/esprade-arcade/。
 Windows 下 eandis 版默认沿用已有输入设置，未配置时自动选择。右键最大往生卡片可手动切换 XInput 或 SDL。
 PS2 记忆卡存档可通过「游戏数据 → 导入记忆卡存档」导入 .psu 文件。同名旧档会自动备份。
 
@@ -136,6 +137,10 @@ The filename is your choice. First launch prepares the runtime cache automatical
 
 With both editions of DaiOuJou installed, select DEATH LABEL in the PS4 edition's
 DIRECT MENU to play the PS2 mode. The Korean Battle Garegga release uses English menus.
+Click Details at the bottom right of a game card to install, update or select a build.
+A red dot indicates an update for your selection. A green dot indicates one for another installed build.
+Supply your own game data. The launcher remembers your choice for each game.
+
 For arcade DoDonPachi, install the program as described in external/DoDonPachi-Recomp/EVAC-Setup.txt.
 Select the World, Japan or merged ZIP in the launcher.
 For arcade ESP Ra.De., follow external/ESPRaDe-Recomp/EVAC-Setup.txt and place your ZIP in game-data/esprade-arcade/.

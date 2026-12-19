@@ -14,6 +14,9 @@
 #include "launcher/nickname.h"
 #include "launcher/data_state.h"
 #include "launcher/preferences.h"
+#include "launcher/native_provider.h"
+#include "launcher/inspection_queue.h"
+#include "launcher/sdoj_project.h"
 #include <Windows.h>
 #include <bcrypt.h>
 #include <algorithm>
@@ -778,9 +781,90 @@ void ContentChecks(Fixture& fixture) {
             hint[0].problems.front().find("dlc_dir")!=std::string::npos,"Nested DLC hint accepted unverified input or missed correction");
     Require(InspectContent(game,hint[0].directory,CheckLevel::Full)[0].state==DataState::Verified,"Corrected nested DLC cannot be verified");
 }
+void InspectionQueueChecks() {
+    launcher::InspectionQueue queue(5);
+    Require(queue.Take(3)==3 && !queue.Take(2),"Selected first, only one scan at a time");
+    Require(queue.Finish()==3 && queue.Take(0)==0,"Sequential scan after selection");
+    Require(!queue.Take(2) && !queue.Take(4) && queue.Finish()==0,"Selection interrupted an active scan");
+    Require(queue.Take(4)==4 && queue.Finish()==4,"Latest selection must jump ahead");
+    Require(queue.Take(4)==1,"Already inspected selection must not be rescanned");
+    queue.RefreshOne(1);
+    Require(!queue.Finish() && queue.Take(1)==1,"Stale result after data change");
+    Require(queue.Finish()==1 && queue.Take(3)==2 && queue.Finish()==2,"Pending order changed");
+    Require(!queue.Take(0) && !queue.Active(),"Scan did not drain");
+    queue.RefreshAll();
+    Require(queue.Take(2)==2,"Refresh did not start on selected game");
+    queue.RefreshAll();
+    Require(!queue.Finish() && queue.Take(0)==0,"Old refresh overwrote new state");
+}
+void ProviderChecks() {
+    using namespace launcher;
+    Fixture fixture;
+    const auto& root=fixture.root;
+    Require(BundledProviders().size()==6,"Expected six registered projects");
+    Require(LauncherCatalogue().size()==Catalogue().size()+3,"Provider duplicated an existing card");
+    Require(FindArcadeRecomp("esprade-arcade")->eeprom=="esprade.eeprom" &&
+            FindArcadeRecomp("dodonpachi")->settings=="ddonpach.ini" &&
+            FindArcadeRecomp("donpachi")->game.executable=="external/DonPachi-Recomp/donpachi.exe",
+            "Legacy arcade paths changed");
+    const std::string before="[game.sdoj]\r\neandis=true\r\n; keep\r\n[game.futari]\r\ndata_dir=custom\r\n";
+    auto native=ReadRegistry(root,Catalogue()).providers;
+    Require(ReadSdojRecomp(Ini::Parse(before)) && !NativeChoice(native,Ini::Parse(before),"futari") &&
+            SdojProvider().executable=="external/SDOJ-Recomp/DoDonPachi SaiDaiOuJou.exe","Legacy selection changed");
+    const IniEdit choice{"game.futari","linux_provider","cerroverb.futari"};
+    const auto after=EditIni(before,{&choice,1});
+    const auto ini=Ini::Parse(after);
+    const auto* p=NativeChoice(native,ini,"futari");
+    Require(p && p->Program("linux-x64")=="external/futari-linux/futari" &&
+            ini.DataDirectory(FindGame("futari"))=="custom" && ReadSdojRecomp(ini),"Invalid selection");
+    const IniEdit reset{"game.futari","linux_provider","",true};
+    Require(EditIni(after,{&reset,1})==before,"Switching rewrote unrelated configuration");
+    Write(root/p->Program("linux-x64"));
+    Write(fixture.data/"default.xex");
+    const auto plan=InspectNative(*p,root,fixture.data);
+    const auto target=root/"external/futari-linux/game_root";
+    Require(plan.argument=="--game_data_root="+Utf8(fixture.data) && !fs::exists(target),"Inspection changed installation");
+    fs::create_directory(target);
+    Require(InspectNative(*p,root,fixture.data).argument==plan.argument,"Empty release directory hid EVAC data");
+    Write(target/"default.xex","old");
+    Require(InspectNative(*p,root,fixture.data).argument.empty(),"Existing game directory would be replaced");
+    Require(InspectNative(*p,root,fixture.data,true).argument==plan.argument,"Ignored explicit data override");
+    Reject([&]{NativeChoice(native,Ini::Parse("[game.futari]\nlinux_provider=cerroverb.espgaluda2"),"futari");},
+           "Cross-edition provider accepted");
+    const auto file=root/"user-data/providers.json";
+    std::string manifest=R"({"format":1,"providers":[{"id":"test.futari","title":"futari","edition":"futari",
+        "adapter":"native","repository":"example/test","directory":"test-build","data":"game_root",
+        "builds":{"linux-x64":"test"}}]})";
+    Write(file,manifest);
+    const auto local=ReadRegistry(root,Catalogue()).providers;
+    Require(NativeChoice(local,Ini::Parse("[game.futari]\nlinux_provider=test.futari"),"futari")!=nullptr,
+            "Local registration unavailable");
+
+    const auto extra=R"({"format":1,"editions":[{"id":"demo-arcade","title":"demo","name":"Demo Arcade",
+        "platform":"arcade","marker":"demo.zip","cover":"demo.png"}],"providers":[{"id":"example.demo",
+        "title":"demo","edition":"demo-arcade","adapter":"native","repository":"example/demo",
+        "directory":"demo","data":"roms","builds":{"linux-x64":"demo"}}]})";
+    Write(file,extra);
+    const auto registry=ReadRegistry(root,Catalogue());
+    const auto removed=Ini::Parse("[game.futari]\nlinux_provider=test.futari\n");
+    Reject([&]{NativeChoice(registry.providers,removed,"futari");},"Missing project silently switched saves");
+    Require(!NativeChoice(registry.providers,Ini::Parse("[game.futari]\nlinux_provider=evac\n"),"futari"),
+            "Failed to restore built-in runtime after removal");
+    Require(registry.Find("demo-arcade") && registry.Find("demo-arcade")->cover==root/"user-data/covers/demo.png" &&
+            NativeChoice(registry.providers,ini,"demo-arcade",true)->id=="example.demo","New edition not registered");
+    for(const auto& [name,replacement]:std::array{
+        std::pair{"test-build","../bad"},std::pair{"test.futari","cerroverb.futari"},std::pair{"native","arcade"}}) {
+        auto invalid=manifest;
+        invalid.replace(invalid.find(name),std::string_view(name).size(),replacement);
+        Write(file,invalid);
+        Reject([&]{ReadRegistry(root,Catalogue()).providers;},"Invalid registration accepted");
+    }
+}
 }  // namespace
 int main() {
   try {
+    InspectionQueueChecks();
+    ProviderChecks();
     for(const auto value:{"", "-40", "9999999999999999", "1000px"}) {
       const auto text=std::string("[collection]\nlauncher_covers_width=")+value+"\nlauncher_covers_height=700\n";
       Require(!launcher::ReadWindowSize(Ini::Parse(text)),"Invalid remembered width must fall back to automatic sizing");
@@ -814,11 +898,17 @@ int main() {
       SaveSharedPreferences(language_fixture.root,after,true,"Friend");
       Require(launcher::ReadLanguage(Ini::Load(language_config))==lang,"Quick settings overwrote language");
       for(const auto& row:launcher::kTranslations)
-        Require(std::wstring_view(launcher::Translate(lang,row.key)).size()>0,"Empty localized UI string");
+        Require(launcher::LocalizedText(row,lang) && launcher::FindTranslation(row.key)==&row,
+                "Empty or duplicate localized UI string");
     }
     for(const auto value:{"","fr","ZH","zh-CN","ja\nen"})
       Reject([&]{launcher::ParseLanguage(value);},"Invalid UI language accepted");
-    Reject([]{launcher::Translate(Language::English,L"missing-key");},"Missing translation silently accepted");
+    for(auto lang:{Language::Chinese,Language::Japanese,Language::English}) {
+      Require(std::wstring_view(launcher::Translate(lang,L"missing-key"))==L"Translation unavailable",
+              "Unknown translation must not interrupt the launcher");
+      Require(std::wstring_view(launcher::Translate(lang,L"missing-key",L"Unsupported on this system"))==L"Unsupported on this system",
+              "Missing entries must use the supplied English fallback");
+    }
     for(const auto& game:Catalogue())Require(!game.name_japanese.empty() && game.DisplayName()==game.name_japanese,"Missing Japanese display name");
     constexpr std::string_view hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
     const std::array files{DataFile{"main.bin",3,hash,true}, DataFile{"res/asset.bin",3,hash,false}};
@@ -883,7 +973,11 @@ int main() {
     const auto blockedRuntime=CreateFileW((fixture.root/L"runtime/fake.exe").c_str(),GENERIC_READ,0,nullptr,OPEN_EXISTING,0,nullptr);
     Require(blockedRuntime!=INVALID_HANDLE_VALUE,"Cannot set authored sharing lock");
     runtimeIssues=InspectRuntime(game,fixture.root);
+    const auto browsing=inspect(CheckLevel::Quick);
+    const auto launching=inspect(CheckLevel::Full);
     CloseHandle(blockedRuntime);
+    Require(browsing.state=="needs_verification" && launching.state=="missing_runtime",
+            "Library must avoid opening executable contents, full check must detect the sharing lock");
     Require(runtimeIssues.size()==1 && runtimeIssues.front().kind=="unreadable" && runtimeIssues.front().error==ERROR_SHARING_VIOLATION,"Inaccessible runtime was called missing");
     Require(InspectRuntime(game,fixture.root).empty(),"Restored file remained unavailable");
     Require(inspect(CheckLevel::Quick).state == "needs_verification" && inspect(CheckLevel::Quick).hashes_checked == 0,

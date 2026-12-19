@@ -227,7 +227,7 @@ std::string_view Ps4OverlayVersion(const fs::path& data,const kt::content::Sfo& 
   return {};
 }
 #ifdef _WIN32
-std::vector<RuntimeIssue> InspectRuntime(const Game& game, const fs::path& root) {
+std::vector<RuntimeIssue> InspectRuntime(const Game& game, const fs::path& root, bool check_readable) {
   std::vector<RuntimeIssue> result;
   for (auto relative : game.runtime_files) {
     const auto path = DataChild(root, relative);
@@ -237,7 +237,7 @@ std::vector<RuntimeIssue> InspectRuntime(const Game& game, const fs::path& root)
       result.push_back({std::string(relative), error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? "missing" : "unreadable", error});
     } else if (attributes & FILE_ATTRIBUTE_DIRECTORY) {
       result.push_back({std::string(relative), "not_file", ERROR_DIRECTORY});
-    } else {
+    } else if (check_readable) {
       const auto file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
       if (file == INVALID_HANDLE_VALUE) result.push_back({std::string(relative), "unreadable", GetLastError()});
@@ -269,7 +269,8 @@ Inspection InspectData(const Game& game, const fs::path& collection_root, const 
       result.reason = "Backend and data manifest not integrated";
       return result;
     }
-    if(game.backend=="ps2")InspectPs2Disc(game,paths.data,level,result,cache);
+    if(level==CheckLevel::Quick && !fs::exists(paths.data))result.data_state=DataState::Missing;
+    else if(game.backend=="ps2")InspectPs2Disc(game,paths.data,level,result,cache);
     else if(game.backend=="ps4" && IsIsoFile(paths.data))ReportPs4Disc(result,paths.data);
     else {
     const auto* variant=IdentifyDataVariant(game,paths.data,&result.hashes_checked,cache);
@@ -289,7 +290,16 @@ Inspection InspectData(const Game& game, const fs::path& collection_root, const 
     for (const auto& expected : files) {
       auto file = DataChild(paths.data, expected.path);
       ++result.files_checked;
-      if (!fs::is_regular_file(file)) {
+      // One metadata query covers both type and length for ordinary files.
+      // Preserve the filesystem fallback for special entries and diagnostics.
+      std::optional<uint64_t> listed_size;
+#ifdef _WIN32
+      WIN32_FILE_ATTRIBUTE_DATA attributes{};
+      if(level==CheckLevel::Quick && GetFileAttributesExW(file.c_str(),GetFileExInfoStandard,&attributes) &&
+         !(attributes.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DEVICE)))
+        listed_size=(uint64_t(attributes.nFileSizeHigh)<<32)|attributes.nFileSizeLow;
+#endif
+      if (!listed_size && !fs::is_regular_file(file)) {
         incomplete = true;
         result.problems.push_back("missing: " + std::string(expected.path));
         continue;
@@ -306,7 +316,7 @@ Inspection InspectData(const Game& game, const fs::path& collection_root, const 
         }
         continue;
       }
-      const auto before = fs::file_size(file);
+      const auto before = listed_size ? *listed_size : fs::file_size(file);
       const bool same_size=before==expected.bytes;
       const bool check_hash=level==CheckLevel::Full || (level==CheckLevel::Programs && expected.program);
       bool matches=same_size;
@@ -414,7 +424,8 @@ Inspection Inspect(const Game& game,const fs::path& root,const fs::path& data,Ch
   if(game.coming_soon || game.files.empty() || result.data_state==DataState::Invalid)return result;
   try {
 #ifdef _WIN32
-    for(const auto& issue:InspectRuntime(game,fs::absolute(root)))result.missing_runtime.push_back(issue.path);
+    // Browsing only needs presence and type. Launch and diagnostics still test read access.
+    for(const auto& issue:InspectRuntime(game,fs::absolute(root),level!=CheckLevel::Quick))result.missing_runtime.push_back(issue.path);
 #else
     auto program=DataChild(fs::absolute(root),game.executable);
     program.replace_extension();

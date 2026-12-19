@@ -5,6 +5,7 @@
 #include <functional>
 
 namespace cave::launcher::reports {
+std::string SendMessageOnly(const fs::path& root,std::string_view game,const fs::path& text,std::string_view message);
 struct Session { std::string game; fs::path directory; fs::file_time_type modified; };
 std::vector<Session> Recent(const fs::path& root);
 void RecordRuntimeFailure(const fs::path& root, std::string_view game);

@@ -38,7 +38,7 @@ inline std::string SdojInputBackend(const Ini& ini) {
 #endif
 
 inline fs::path SdojRecompExecutable(const fs::path& root) {
-  return ExternalProgram(root,std::string(kSdojRecompDirectory)+"/DoDonPachi SaiDaiOuJou.exe");
+  return ExternalProgram(root,SdojProvider().executable);
 }
 
 inline std::string RecompKey(const Binding& binding) {

@@ -1,22 +1,33 @@
 #pragma once
 #include "launcher/library_layout.h"
+#include "provider_update.h"
 #include "launcher/big_picture.h"
 #include "launcher/arrange_status.h"
 #include "launcher/data_state.h"
 #include "launcher/desktop_palette.h"
+#include <QDialog>
 #include <QImage>
 #include <QPainter>
 
 namespace cave::launcher {
 constexpr int kProjectLinkFocus=16;
-enum class ExternalControl { None, SdojToggle, ProjectIcon, ProjectLink };
+enum class ExternalControl { None, Details, ProjectIcon, ProjectLink };
 struct ExternalHit {
   ExternalControl control{};
   std::wstring_view url{};
+  size_t game{};
   bool operator==(const ExternalHit&) const = default;
 };
-struct Row { Inspection inspection; daioujou::ArrangeStatus arrange; };
-std::wstring_view RecompProject(const Game& game,bool sdoj_external);
+struct Row { Inspection inspection; daioujou::ArrangeStatus arrange; const Provider* provider{}; bool configuredProvider{}; };
+const Provider* ActiveProvider(const Game& game,const Row& row,bool eandis);
+struct VersionAction {
+  const Provider* provider{};
+  std::wstring label;
+  bool checked{},install{};
+};
+std::wstring_view CardProject(const Game& game,const Row& row,bool eandis);
+ExternalHit CardControlAt(size_t index,const Row& row,bool eandis,ViewRect card,float x,float y);
+std::wstring VersionName(const Game& game,const Row& row,bool eandis);
 std::wstring Status(const Inspection& inspection,Language language);
 bool CanPlay(const Inspection& inspection);
 std::wstring GameDataDetails(const fs::path& root,const Game& game,const Row& row,Language language);
@@ -37,9 +48,24 @@ struct DesktopFooterActions {
 DesktopFooterActions FooterActions(const Game* game,const Inspection& inspection,bool sdoj_external,
                                   bool occupied,LauncherFeatures features={});
 
+QImage LabelInk(const QFont& font,const QString& text,QRgb color);
+QString ScrollBarStyle(const DesktopPalette& palette);
+QFont LauncherFont(Language language);
+void ApplyLauncherFont(Language language);
+
 class LibraryRenderer {
  public:
   explicit LibraryRenderer(const Language& language,LauncherFeatures features={}):language(language),features(features) {}
+  ProviderUpdates providers;
+  std::vector<VersionAction> VersionActions(const Game& game,const Row& row,bool eandis) const;
+  std::optional<VersionAction> GamePage(QWidget* parent,quintptr nativeOwner,size_t index,const Row& row,bool eandis,bool big=false);
+  enum class SettingsResult { Back, Saved, Data, Config };
+  SettingsResult SettingsPage(QWidget* parent,quintptr nativeOwner,const fs::path& root,size_t index,bool external,QString failure={});
+  QString SettingsStyle() const;
+  int LanguageMenu(QPoint bottomRight) const;
+  QDialog* pageView{};
+  void PageInput(MenuKey key);
+  bool CopyGuideSelection() const;
   void SetDesktopTheme(const Ini& ini) { dark=DarkDesktop(ini); }
   bool IsDark() const { return dark; }
   const DesktopPalette& Colors() const {return dark?kDarkDesktop:kLightDesktop;}
