@@ -36,10 +36,12 @@ def snapshot():
     files = {name: digest(ROOT / name) for name in sorted(names)
              if (name in explicit or name.startswith(prefixes) or (name.startswith('games/') and name.endswith('/data.json')))
              and (ROOT / name).is_file()}
-    json_header = 'third_party/rexglue/thirdparty/inja/third_party/include/nlohmann/json.hpp'
-    if not (ROOT / json_header).is_file():
-        raise ValueError('Restore launcher JSON dependency: git submodule update --init -- third_party/rexglue/thirdparty/inja')
-    files[json_header] = digest(ROOT / json_header)
+    for module, header in (('inja', 'third_party/include/nlohmann/json.hpp'), ('tomlplusplus', 'toml.hpp')):
+        submodule = f'third_party/rexglue/thirdparty/{module}'
+        name = f'{submodule}/{header}'
+        if not (ROOT / name).is_file():
+            raise ValueError(f'Restore launcher dependency: git submodule update --init -- {submodule}')
+        files[name] = digest(ROOT / name)
     tools = tool_snapshot(ROOT)
     sdl = 'third_party/rexglue/thirdparty/sdl3'
     revision = subprocess.check_output(['git', '-C', str(ROOT), 'submodule', 'status', '--', sdl],
