@@ -32,15 +32,17 @@ SDLWindowedAppContext::~SDLWindowedAppContext() {
 
 bool SDLWindowedAppContext::Initialize() {
 #if !REX_PLATFORM_WIN32
-  // The Surface types the presenters consume are Win32Hwnd and XcbWindow;
-  // force X11 so an xcb connection is retrievable (there is no Wayland
-  // surface type).
-  SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11");
+  // SDL tries the next driver if a Wayland session cannot be opened.
+  // Preserve the old default and explicit SDL_VIDEO_DRIVER overrides.
+  const char* prefer_wayland = std::getenv("EVAC_WAYLAND");
+  SDL_SetHint(SDL_HINT_VIDEO_DRIVER,
+              prefer_wayland && SDL_strcmp(prefer_wayland, "1") == 0 ? "wayland,x11" : "x11");
 #endif
   if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
     REXLOG_ERROR("SDL_InitSubSystem(SDL_INIT_VIDEO) failed: {}", SDL_GetError());
     return false;
   }
+  REXLOG_INFO("SDL video driver: {}", SDL_GetCurrentVideoDriver());
   uint32_t first = SDL_RegisterEvents(2);
   if (first == 0) {
     REXLOG_ERROR("SDL_RegisterEvents failed: {}", SDL_GetError());

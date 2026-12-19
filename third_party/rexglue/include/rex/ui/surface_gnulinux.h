@@ -14,8 +14,30 @@
 
 #include <xcb/xcb.h>
 
+struct SDL_Window;
+struct wl_display;
+struct wl_surface;
+
 namespace rex {
 namespace ui {
+
+// All three handles belong to SDL. The surface never outlives its SDL window.
+class WaylandWindowSurface final : public Surface {
+ public:
+  WaylandWindowSurface(SDL_Window* window, wl_display* display, wl_surface* surface)
+      : window_(window), display_(display), surface_(surface) {}
+  TypeIndex GetType() const override { return kTypeIndex_WaylandWindow; }
+  wl_display* display() const { return display_; }
+  wl_surface* surface() const { return surface_; }
+
+ protected:
+  bool GetSizeImpl(uint32_t& width, uint32_t& height) const override;
+
+ private:
+  SDL_Window* window_;
+  wl_display* display_;
+  wl_surface* surface_;
+};
 
 class XcbWindowSurface final : public Surface {
  public:

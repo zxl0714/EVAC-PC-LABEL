@@ -55,6 +55,9 @@ class VulkanInstance {
 #include <rex/ui/vulkan/functions/instance_1_0.inc>
     // VK_KHR_surface (#1)
 #include <rex/ui/vulkan/functions/instance_khr_surface.inc>
+#ifdef VK_USE_PLATFORM_WAYLAND_KHR
+#include <rex/ui/vulkan/functions/instance_khr_wayland_surface.inc>
+#endif
     // VK_KHR_xcb_surface (#6)
 #ifdef VK_USE_PLATFORM_XCB_KHR
 #include <rex/ui/vulkan/functions/instance_khr_xcb_surface.inc>
@@ -82,6 +85,9 @@ class VulkanInstance {
   // Also set to true if the version of the Vulkan API they were promoted to it
   // supported (with the `ext_major_minor_` prefix rather than `ext_`).
   struct Extensions {
+#ifdef VK_USE_PLATFORM_WAYLAND_KHR
+    bool ext_KHR_wayland_surface = false;
+#endif
     bool ext_KHR_surface = false;  // #1
 #ifdef VK_USE_PLATFORM_XCB_KHR
     bool ext_KHR_xcb_surface = false;  // #6
