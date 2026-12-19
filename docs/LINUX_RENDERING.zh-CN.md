@@ -26,11 +26,54 @@ cerroverb 在游戏的 Direct3D 函数入口接管调用。Renut 经 plume 生�
 
 ## 实验分支与基线
 
-本分支从 v0.11.3（2f092ea）建立。以下等待和动态库修正来自 dd26903，未引入该分支的启动器和社区功能。原生渲染、显示反馈和 Wayland 仍为待验证方案。
+本分支从 v0.11.3（2f092ea）建立。以下等待和动态库修正来自 dd26903，未引入该分支的启动器和社区功能。实验版仍使用 Xenos。Renut 原生渲染和基于实际刷新相位重排游戏时钟均未移植。
 
 - [GPU 工作线程](../third_party/rexglue/include/rex/graphics/command_wait.h)在基线中已经默认使用事件阻塞。本分支在 Linux 上改用非警报式等待，避免为检查 APC 每毫秒唤醒。命令、回调和退出均会触发唤醒。它减少空闲消耗，无法省掉执行 PM4 的开销。
 - [虚拟消隐定时器](../third_party/rexglue/src/graphics/graphics_system.cpp)在 Linux 上默认按剩余时间休眠，醒后重新检查游戏时钟。[RenderDoc](../third_party/rexglue/src/ui/renderdoc_api.cpp)只连接已经加载的模块。这些需要重建游戏运行库才会生效。
-- [SDL 窗口初始化](../third_party/rexglue/src/ui/windowed_app_context_sdl.cpp)强制 X11，[窗口表面](../third_party/rexglue/src/ui/window_sdl.cpp)使用 XCB。原生 Wayland 需要接入 SDL 的 Wayland 窗口句柄和 Vulkan 表面，保留 X11 回退。只移除环境提示可能导致游戏无法创建窗口。
+- [SDL 窗口初始化](../third_party/rexglue/src/ui/windowed_app_context_sdl.cpp)默认仍选 X11。Wayland 实验由 SDL 提供显示连接和窗口表面，使用物理像素建立 Vulkan 交换链。SDL 无法连接 Wayland 时尝试 X11。窗口建立后如驱动没有 Wayland Vulkan 支持，请取消此开关重启。
+
+## 独立试验
+
+每次只改变一个环境变量，在启动器所在目录执行。不开启下面的选项时，仍包含上述 GPU 等待、时钟和动态库修正。比较修正前的行为需保留原 v0.11.3 做基线。实验包和正式版分目录运行，复制自己的数据，保留独立存档。测试期间关闭社区上传。
+
+```sh
+"./EVAC PC LABEL" --game espgaluda2
+EVAC_WAYLAND=1 "./EVAC PC LABEL" --game espgaluda2
+EVAC_PRESENT_WAIT=1 "./EVAC PC LABEL" --game espgaluda2
+EVAC_LATE_INPUT=1 "./EVAC PC LABEL" --game futari
+```
+
+| 开关 | 作用和限制 | 日志 |
+| --- | --- | --- |
+| `EVAC_WAYLAND` | 尝试 Wayland。已显式设置的 SDL 视频驱动可能优先。 | `SDL video driver` |
+| `EVAC_PRESENT_WAIT` | 限制呈现队列积压。提交下一帧前，按上一次成功提交的游戏画面 ID 最多等待 2 ms。连续三次超时或一次错误后停用，重建交换链时重置。驱动须同时支持 present_id 和 present_wait。Reflex 或 AMD Anti-Lag 已接管时跳过。 | `EVAC_PRESENT_WAIT active` |
+| `EVAC_LATE_INPUT` | 仅 G2 和虫姬二。以最近 16 个连续游戏帧中首次一号玩家轮询到 Swap 返回的最大间隔，加 3 ms 作为保留时间。余量为正时每个虚拟消隐周期最多请求延后一次，最多 2 ms。缺帧或缺少对应 Swap 时重新积累样本。线程调度可能令实际等待更长。 | `EVAC_LATE_INPUT active` |
+
+Swap 返回并不代表屏幕已经显示。输入预算依据是 CPU 侧时间估计，不能用它计算手柄到屏幕的总延迟。显示等待也不会修改原作模拟频率。
+
+### 无游戏数据的窗口探测
+
+安装 SDL3、Vulkan、X11-XCB 和 XCB 的开发文件，或通过 `CMAKE_PREFIX_PATH` 指向已安装 SDL3 的 SDK。窗口探测会短暂显示一个纯色窗口，需要图形桌面。仅有 X11 的环境可跳过第一条运行命令。
+
+```sh
+cmake -S . -B .local/wsi -DBUILD_TESTING=ON -DCAVE_BUILD_LAUNCHER=OFF -DEVAC_WSI_PROBE=ON
+cmake --build .local/wsi --target evac_wsi_probe evac_late_sample
+.local/wsi/evac_wsi_probe wayland
+.local/wsi/evac_wsi_probe x11
+WAYLAND_DISPLAY=unavailable-evac-socket .local/wsi/evac_wsi_probe wayland,x11
+```
+
+`present_wait=unsupported` 表示只验证到普通呈现路径。软件渲染器无法代表实际硬件的功耗。
+
+### 采集 CPU 和功耗
+
+在游戏进入预定场景后，从另一个终端对**游戏进程**运行 [采样脚本](../tools/latency/linux_sample.py)。将 1234 换成游戏 PID，虫姬二改用 16 秒。脚本仅读取本机数据，不注入输入。
+
+```sh
+python3 tools/latency/linux_sample.py 1234 --seconds 50 > g2-run1.json
+```
+
+CPU 百分比按一个逻辑核心为 100% 计算。每个线程的上下文切换次数是辅助数据，不能当作唤醒次数。电池读数来自系统 power_supply，每秒约一次，单位为瓦。充电、无电池或缺少读数时输出 null。短测可能受电池传感器更新周期影响，需交错重复。
 
 ## 验证顺序
 
