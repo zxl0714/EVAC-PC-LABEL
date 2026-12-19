@@ -26,6 +26,20 @@ int main() {
         Require(GuestVblankIntervalTicks(std::numeric_limits<uint64_t>::max(),1)==std::numeric_limits<uint64_t>::max(),"Large timer bound");
         // The original video timer's catch-up loop, with deterministic time.
         const auto interval=GuestVblankIntervalTicks(60000000,60);
+        // Model Linux deadline sleeps with a 50 us scheduler overshoot and a
+        // single late wake. Carry fractional/late time into the next interval.
+        uint64_t host_us=0, delivered=0, waits=0;
+        while(delivered<120 && waits<150) {
+            const auto now=host_us*60;
+            while(now >= (delivered+1)*interval)++delivered;
+            if(delivered>=120)break;
+            const auto delay=GuestVblankHostWaitMicros((delivered+1)*interval-now,60000000,1);
+            Require(delay>0 && delay<=16666,"Deadline drift or unexpected busy wait");
+            host_us+=delay+(waits==30?20000:50);
+            ++waits;
+        }
+        Require(delivered==120 && waits==119 && host_us>=2000000 && host_us<=2000050,
+                "Linux deadline wait lost cadence after a late wake");
         uint64_t last{}, frames{};
         for(uint64_t now=0;now<=120000000;now+=60000) {
             while(now-last>=interval) {++frames;last+=interval;}

@@ -20,6 +20,7 @@
 #include <rex/cvar.h>
 #include <rex/dbg.h>
 #include <rex/perf/counter.h>
+#include <rex/platform.h>
 #include <rex/chrono/clock.h>
 #include <rex/graphics/command_processor.h>
 #include <rex/graphics/command_wait.h>
@@ -317,7 +318,11 @@ void CommandProcessor::WorkerThreadMain() {
                    (write_ptr_index != 0xBAADF00D && read_ptr_index_ != write_ptr_index);
           },
           [&](std::chrono::milliseconds timeout) {
-            rex::thread::Wait(write_ptr_index_event_.get(), true, timeout);
+            // Linux alertable waits poll every millisecond for user APCs. This
+            // host worker gets callbacks via pending_fns_, which signals this
+            // same retained event along with ring updates and shutdown.
+            const bool alertable = !REX_PLATFORM_GNU_LINUX || !blocking_wait;
+            rex::thread::Wait(write_ptr_index_event_.get(), alertable, timeout);
           },
           [] { rex::thread::MaybeYield(); });
       ReturnFromWait();
