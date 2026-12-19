@@ -1542,6 +1542,10 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
 }
 
 VkSwapchainKHR VulkanPresenter::PaintContext::PrepareForSwapchainRetirement() {
+#if REX_PLATFORM_GNU_LINUX
+  pending_present_id = 0;
+  present_timeouts = 0;
+#endif
   if (swapchain != VK_NULL_HANDLE) {
     submission_tracker.AwaitAllSubmissionsCompletion();
   }
@@ -1660,6 +1664,20 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
   const VulkanDevice::Functions& dfn = vulkan_device_->functions();
   const VkDevice device = vulkan_device_->device();
 
+#if REX_PLATFORM_GNU_LINUX
+  // Bound presentation queue depth without blocking the guest clock or
+  // holding a queue lock. Never wait on an ID from a retired swapchain.
+  if (paint_context_.pending_present_id) {
+    const auto id = paint_context_.pending_present_id;
+    paint_context_.pending_present_id = 0;
+    const auto result = dfn.vkWaitForPresentKHR(device, paint_context_.swapchain, id, 2000000);
+    if (result == VK_SUCCESS) paint_context_.present_timeouts = 0;
+    else if (result != VK_TIMEOUT || ++paint_context_.present_timeouts >= 3) {
+      paint_context_.present_timeouts = 3;
+      REXLOG_INFO("EVAC_PRESENT_WAIT disabled for swapchain result={}", int(result));
+    }
+  }
+#endif
   VkCommandPool draw_command_pool = paint_submission.draw_command_pool();
   if (dfn.vkResetCommandPool(device, draw_command_pool, 0) != VK_SUCCESS) {
     REXLOG_ERROR(
@@ -2353,7 +2371,13 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
   present_info.pImageIndices = &swapchain_image_index;
   present_info.pResults = nullptr;
   VkPresentIdKHR present_id{VK_STRUCTURE_TYPE_PRESENT_ID_KHR};
-  if (paint_context_.swapchain_reflex) {
+  bool use_present_id = paint_context_.swapchain_reflex;
+#if REX_PLATFORM_GNU_LINUX
+  const bool track_present = vulkan_device_->extensions().ext_KHR_present_wait &&
+      paint_context_.present_timeouts < 3 && current_paint_submission_index != 0 && guest_output_image;
+  use_present_id |= track_present;
+#endif
+  if (use_present_id) {
     present_id.swapchainCount = 1;
     present_id.pPresentIds = &current_paint_submission_index;
     present_info.pNext = &present_id;
@@ -2364,6 +2388,10 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
         vulkan_device_->AcquireQueue(paint_context_.present_queue_family, 0);
     present_result = dfn.vkQueuePresentKHR(queue_acquisition.queue(), &present_info);
   }
+#if REX_PLATFORM_GNU_LINUX
+  if (present_result == VK_SUCCESS && track_present)
+    paint_context_.pending_present_id = current_paint_submission_index;
+#endif
   if ((present_result == VK_SUCCESS || present_result == VK_SUBOPTIMAL_KHR) && guest_output_image)
     GuestFramePresented();
   switch (present_result) {
