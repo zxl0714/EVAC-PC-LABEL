@@ -16,6 +16,7 @@ TEXT = {'.py', '.ps1', '.md', '.txt', '.json', '.ini', '.cpp', '.h', '.hpp', '.c
 SECRET = re.compile(rb'-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----|'
                     rb'gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}')
 LAUNCHER_FONTS = {
+    'launcher/fonts/wenyuan/WenYuanRoundedSC-Regular.ttf': '8609ea189b6cedef06f842486702a8132732eb98df11f2db161b04745cdd2bca',
     'launcher/fonts/selawik/selawk.ttf': 'e9d98518d8ac2817782a9a382430463a2e0793ea68350b695bb727d9a830ee1c',
     'launcher/fonts/selawik/selawksb.ttf': '0a9e9d0549a10f24bef9b3a29e06fe6e0b5c21e7a784c503b048a307841a7783',
 }
