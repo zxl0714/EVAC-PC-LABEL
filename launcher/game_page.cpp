@@ -569,7 +569,7 @@ void LibraryRenderer::CloseSide() {
   if(sideView)sideView->reject();
 }
 std::optional<VersionAction> LibraryRenderer::GamePage(QWidget* parent,quintptr nativeOwner,size_t index,const Row& row,bool eandis,bool big,const fs::path& root,
-    std::function<void(VersionAction)> detachedAction) {
+    std::function<void(VersionAction)> detachedAction,ExternalControl entry) {
   const bool detached=bool(detachedAction);
   if(pageView)return {};
   const auto& game=LauncherCatalogue()[index];
@@ -746,6 +746,7 @@ std::optional<VersionAction> LibraryRenderer::GamePage(QWidget* parent,quintptr 
   auto* versionTitle=label(stack,tr(L"运行版本"),"section");
   auto* fold=button(stack,{},"foldVersions");
   fold->setCheckable(true);
+  fold->setChecked(entry==ExternalControl::Version);
   fold->hide();
   fold->setStyleSheet(QStringLiteral("QPushButton#foldVersions {background:transparent; border:0; padding:2px 0; text-align:left; font-size:16px; font-weight:600; color:%1} QPushButton#foldVersions:hover {color:%2}")
                       .arg(color(palette.text),color(palette.muted_text)));
@@ -927,7 +928,7 @@ std::optional<VersionAction> LibraryRenderer::GamePage(QWidget* parent,quintptr 
     sidebar->setSpacing(14);
     columns->addWidget(side,45);
   }
-  AddRankings(stack,guide,root,game.id,language,memory.get(),side?side:scroll,sidebar,row.provider);
+  AddRankings(stack,guide,root,game.id,language,memory.get(),side?side:scroll,sidebar,ActiveProvider(game,row,eandis));
   if(side && !sidebar->count())side->hide();
   stack->addWidget(guide,1);
   auto* document=new GuideScrollArea;

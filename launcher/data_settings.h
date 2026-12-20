@@ -15,6 +15,11 @@
 #include <set>
 
 namespace cave::launcher {
+inline QString SettingsGameName(const Game& game,Language language) {
+  const auto name=language==Language::English?game.name:game.DisplayName();
+  return QString::fromUtf8(name.data(),qsizetype(name.size()));
+}
+
 class DataSettings final : public QObject {
   enum Kind { Library, GameFolder, Content, Project };
   struct Entry {
@@ -85,8 +90,7 @@ class DataSettings final : public QObject {
     if(kind==Project) {
       const auto custom=ProviderDataOverride(*p,root,ini);
       r.custom=!custom.empty();
-      const auto program=p->builds.contains(kProviderTarget)?ExternalProgram(root,p->Program(kProviderTarget)):
-                         root/p->directory/FromUtf8(p->builds.begin()->second);
+      const auto program=ExternalProgram(root,p->Program(kProviderTarget));
       const auto programFolder=program.parent_path();
       if(p->adapter==Adapter::Sdoj) {
         r.path=custom;
@@ -260,14 +264,13 @@ public:
     Add(panel,Library,nullptr,nullptr,t("全局游戏数据目录","Game data root","共通データフォルダー"));
     for(auto& game:LauncherCatalogue()) {
       if(game.coming_soon)continue;
-      const auto name=QString::fromStdString(std::string(game.DisplayName()));
-      const auto versions=RegisteredProviders(game.id);
+      const auto name=SettingsGameName(game,language);
       QString platform=game.backend=="xbox360"?"Xbox 360":game.backend=="ps2"?"PS2":game.backend=="ps4"?"PS4":
                        game.backend=="arcade"?"Arcade":QString::fromStdString(std::string(game.id));
       const auto edition=name+"  ·  "+platform;
       Add(panel,GameFolder,&game,nullptr,edition);
       if(!game.content.empty())Add(panel,Content,&game,nullptr,name+"  ·  DLC");
-      for(auto* p:versions)if(p->adapter!=Adapter::Arcade)
+      for(auto* p:GameProviders(game.id))if(p->adapter!=Adapter::Arcade)
         Add(panel,Project,&game,p,QString::fromStdString(p->repository));
     }
     panel->addStretch();

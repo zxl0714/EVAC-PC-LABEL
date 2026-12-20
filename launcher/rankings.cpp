@@ -90,6 +90,7 @@ class Rankings final:public QFrame {
   const fs::path root;
   const std::string game;
   const Provider* profile{};
+  const bool playbackSelected;
   const Language lang;
   QVBoxLayout* panel=new QVBoxLayout(this);
   struct Board {
@@ -230,11 +231,23 @@ class Rankings final:public QFrame {
     if(profile)return profile->playback && profile->replayFormat==format &&
                       profile->builds.contains(kProviderTarget);
 #ifdef _WIN32
-    return game=="sdoj" && SdojPlaybackBoard(board);
+    return game=="sdoj" && SdojPlaybackBoard(board) && format==evac::Client::ReplayFormat(game);
 #else
     (void)board;
     return false;
 #endif
+  }
+  QPushButton* PlayButton() {
+    auto* play=Button(tr3("播放","Play","再生"));
+    play->setObjectName("playReplay");
+    if(!playbackSelected) {
+      play->setEnabled(false);
+      play->setToolTip(profile
+          ?tr3("请先选用支持此录像的版本","Select the compatible version first","対応する版を選択してください")
+          :tr3("请在「运行版本」中选用 EVAC 后播放","Select EVAC under Run with to play this replay.",
+               "「実行バージョン」で EVAC を選択すると再生できます。"));
+    }
+    return play;
   }
   void Play(const QString& filename) {
     if(profile) {
@@ -352,8 +365,7 @@ class Rankings final:public QFrame {
           label->setText(QStringLiteral("%1   %2\n%3").arg(QString::fromStdString(info.at("nickname").get<std::string>()),
               Text(info,"score"),Text(info,"board")+(info.contains("ship") && Text(info,"board").contains("/ All") && Text(info,"ship")!="—" ? "  ·  "+Text(info,"ship"):QString())));
           if(Playable(info.value("boardId",-1),info.value("format",""))) {
-            auto* play=Button(tr3("播放","Play","再生"));
-            play->setObjectName("playReplay");
+            auto* play=PlayButton();
             rows->addWidget(play,i-start+1,5);
             connect(play,&QPushButton::clicked,this,[this,name=files[i]]{Play(name);});
           }
@@ -490,8 +502,7 @@ class Rankings final:public QFrame {
         connect(save,&QPushButton::clicked,this,[this,row,save]{Download(row,save);});
         const auto format=row.contains("entry_id")?row.at("replay").value("format",""):row.value("replay_format","");
         if(Playable(boards[selected].id,format)) {
-          auto* play=Button(tr3("播放","Play","再生"));
-          play->setObjectName("playReplay");
+          auto* play=PlayButton();
           rows->addWidget(play,y,5);
           connect(play,&QPushButton::clicked,this,[this,row,save]{Download(row,save,true);});
         }
@@ -510,8 +521,9 @@ class Rankings final:public QFrame {
         [this](const Json& page){ShowRows(page);},true);
   }
  public:
-  Rankings(const fs::path& dir,std::string id,Language language,QSettings* memory,QScrollArea* scroll,const Provider* registration)
-      :root(dir),game(std::move(id)),profile(registration),lang(language),state(memory) {
+  Rankings(const fs::path& dir,std::string id,Language language,QSettings* memory,QScrollArea* scroll,
+           const Provider* registration,const Provider* active)
+      :root(dir),game(std::move(id)),profile(registration),playbackSelected(registration==active),lang(language),state(memory) {
     setObjectName("panel");
     panel->setSizeConstraint(QLayout::SetMinimumSize);
     panel->setContentsMargins(16,14,16,14);
@@ -625,7 +637,7 @@ void AddRankings(QVBoxLayout* layout,QWidget* guide,const fs::path& root,std::st
   }
   if(profile)game=profile->leaderboard;
   if(root.empty() || (!evac::Client::Supported(game) && (!profile || profile->protocol.empty())))return;
-  auto* rankings=new Rankings(root,std::string(game),language,state,scroll,profile);
+  auto* rankings=new Rankings(root,std::string(game),language,state,scroll,profile,active);
   if(sidebar) {
     auto* heading=new QLabel(title);
     heading->setObjectName("section");

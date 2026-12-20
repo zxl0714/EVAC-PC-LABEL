@@ -13,11 +13,12 @@
 
 namespace cave::launcher {
 constexpr int kProjectLinkFocus=16;
-enum class ExternalControl { None, Details, ProjectIcon, ProjectLink };
+enum class ExternalControl { None, Details, Version, ProjectIcon, ProjectLink };
 struct ExternalHit {
   ExternalControl control{};
   std::wstring_view url{};
   size_t game{};
+  bool OpensDetails() const {return control==ExternalControl::Details || control==ExternalControl::Version;}
   bool operator==(const ExternalHit&) const = default;
 };
 struct Row { Inspection inspection; daioujou::ArrangeStatus arrange; const Provider* provider{}; bool configuredProvider{}; };
@@ -64,7 +65,7 @@ class LibraryRenderer {
   std::optional<size_t> DropPackage(QWidget* parent,const fs::path& root,const fs::path& package);
   std::vector<VersionAction> VersionActions(const Game& game,const Row& row,bool eandis) const;
   std::optional<VersionAction> GamePage(QWidget* parent,quintptr nativeOwner,size_t index,const Row& row,bool eandis,bool big=false,const fs::path& root={},
-                                        std::function<void(VersionAction)> detachedAction={});
+                                        std::function<void(VersionAction)> detachedAction={},ExternalControl entry=ExternalControl::Details);
   QPointer<QDialog> sideView;
   struct PaneState {
     QByteArray geometry;

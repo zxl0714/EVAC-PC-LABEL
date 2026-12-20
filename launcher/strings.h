@@ -56,6 +56,7 @@ inline constexpr std::array kTranslations{
   Translation{L"正在安装…",L"インストール中…",L"Installing…"},
   Translation{L"安装完成",L"インストール完了",L"Installation complete"},
   Translation{L"运行版本",L"実行バージョン",L"Run with"},
+  Translation{L"切换版本",L"バージョン切替",L"Switch version"},
   Translation{L"设置第三方版本",L"外部版を設定",L"Set up external version"},
   Translation{L"请完整解压到以下目录，第三方版本使用独立存档。",L"次のフォルダーに展開してください。セーブは外部版専用です。",L"Extract the full release here. This version uses its own saves."},
   Translation{L"安装 SDOJ-Recomp",L"SDOJ-Recomp をセットアップ",L"Set up SDOJ-Recomp"},

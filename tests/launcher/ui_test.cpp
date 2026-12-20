@@ -721,8 +721,9 @@ void ExternalLauncherControlsChecks() {
       Require(!app.card_press && app.external_pressed==hit,"The external control was treated as a card drag");
       return point;
     };
-    const auto click=[&](int choice) {
-      const auto point=press(LayoutDetails(app.layout.card(position)),{ExternalControl::Details,{},*game});
+    const auto click=[&](int choice,ExternalControl entry=ExternalControl::Details) {
+      const auto card=app.layout.card(position);
+      const auto point=press(entry==ExternalControl::Version?LayoutVersion(card):LayoutDetails(card),{entry,{},*game});
       bool seen=false;
       QTimer::singleShot(60,[&] {
         auto* dialog=app.renderer.pageView;
@@ -730,6 +731,10 @@ void ExternalLauncherControlsChecks() {
         seen=dialog->objectName()=="gamePage" && !(GetWindowLongPtrW(app.nickname_control,GWL_STYLE)&WS_VISIBLE)
              && !(GetWindowLongPtrW(app.fullscreen_control,GWL_STYLE)&WS_VISIBLE)
              && !(GetWindowLongPtrW(app.save_control,GWL_STYLE)&WS_VISIBLE);
+        if(entry==ExternalControl::Version) {
+          auto* fold=dialog->findChild<QPushButton*>("foldVersions");
+          seen=seen && fold && fold->isChecked();
+        }
         if(choice)for(auto* button:dialog->findChildren<QAbstractButton*>())
           if(button->property("versionAction").toInt()==choice && button->isEnabled()){button->click();return;}
         dialog->reject();
@@ -761,12 +766,17 @@ void ExternalLauncherControlsChecks() {
     };
     click(0);
     Require(!app.sdoj_external,"Dismissing the version menu changed the runtime");
-    click(2);
+    const auto label=LayoutVersion(app.layout.card(0));
+    Require(CardControlAt(app.selected,app.rows[app.selected],false,app.layout.card(0),label.left+3,label.top+3).control
+            ==ExternalControl::None,"A single Windows build should not offer a version switch");
+    click(0,ExternalControl::Version);
+    Require(!app.sdoj_external,"Opening the version picker changed the active version");
+    click(2,ExternalControl::Version);
     Require(app.sdoj_external && ReadSdojRecomp(Ini::Load(ConfigPath(fixture.root))) &&
             VersionName(Catalogue()[*game],app.rows[*game],true)==L"eandis","Version was not saved");
     click(2);
     Require(app.sdoj_external,"Choosing the active version toggled it");
-    click(1);
+    click(1,ExternalControl::Version);
     Require(!app.sdoj_external && !ReadSdojRecomp(Ini::Load(ConfigPath(fixture.root))),"EVAC was not restored");
     const auto icon=LayoutProjectIcon(app.layout.card(position));
     Require(CardProject(Catalogue()[*game],app.rows[*game],app.sdoj_external).empty() &&
@@ -2016,6 +2026,9 @@ void MainChecks() {
       auto* stack=page->findChild<QStackedWidget*>();
       auto folder=qEnvironmentVariable("EVAC_DETAIL_PREVIEW");
       visited=nav && note && resolution && resolution->findText("1280 × 800",Qt::MatchStartsWith)>0 && stack;
+      visited=visited && page->findChild<QLabel*>("path.provider.eandis.sdoj.data_dir")
+              && !page->findChild<QLabel*>("path.provider.cerroverb.futari.data_dir")
+              && !page->findChild<QLabel*>("path.provider.cerroverb.espgaluda2.data_dir");
       for(int n=0;visited && n<stack->count();++n) {
         nav->button(n)->click();
         QApplication::processEvents();
@@ -2402,6 +2415,41 @@ void MenuControllerChecks() {
   update_foreground=nullptr;
 }
 
+void CheckSdojReplayActions(const fs::path& root) {
+  Frame frame(root,"sdoj");
+  auto& app=frame.app;
+  for(bool eandis:{true,false}) {
+    bool online=false,offline=false;
+    int ticks=0;
+    QTimer timer;
+    QObject::connect(&timer,&QTimer::timeout,[&]{
+      auto* page=app.renderer.pageView;
+      if(!page)return;
+      auto* tabs=page->findChild<QTabBar*>("openRankings");
+      auto* local=page->findChild<QPushButton*>("localReplays");
+      if(!tabs || !local || ++ticks>120){page->reject();return;}
+      tabs->setCurrentIndex(1);
+      if(!local->isEnabled())return;
+      auto* play=page->findChild<QPushButton*>("playReplay");
+      if(!play)return;
+      const bool correct=play->isEnabled()!=eandis && (!eandis || play->toolTip().contains("EVAC"));
+      if(local->isChecked()) {
+        offline=correct && page->findChild<QPushButton*>("verifyReplay");
+        local->click();
+        page->reject();
+      } else if(!online) {
+        auto* download=page->findChild<QPushButton*>("downloadReplay");
+        if(!correct || !download || !download->isEnabled()){page->reject();return;}
+        online=true;
+        download->click();
+      } else local->click();
+    });
+    timer.start(50);
+    app.renderer.GamePage(nullptr,reinterpret_cast<quintptr>(app.hwnd),app.selected,app.rows[app.selected],eandis,false,root);
+    Require(online && offline,"Replay controls must match the selected SDOJ build online and offline");
+  }
+}
+
 void CommunityChecks(const std::string& url) {
   Require(url.starts_with("http://127.0.0.1:"),"Test requires a loopback endpoint");
   Fixture fixture;
@@ -2443,6 +2491,7 @@ void CommunityChecks(const std::string& url) {
     try {(void)api.DownloadReplay(row);}catch(const std::exception&){rejected=true;}
     Require(rejected,"Replay integrity failure was ignored");
   }
+  CheckSdojReplayActions(fixture.root);
   Frame frame(fixture.root,"futari");
   auto& app=frame.app;
   // An unrelated session must not displace the selected game's data check.

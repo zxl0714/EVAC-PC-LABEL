@@ -57,11 +57,13 @@ class Service(BaseHTTPRequestHandler):
                 return self.reply(dict(boards=[dict(view=view, rules='standard', players=4)
                                                for view in (100, 101, 102, 103, 104, 110, 111, 120, 500, 520)]))
             return self.reply(dict(boards=[dict(id=1, mode='arcade', ship='all') if ps4
-                                           else dict(view=100, rules='standard', players=4)]))
+                                           else dict(view=23 if game == 'sdoj' else 100, rules='standard', players=4)]))
         if op == ('leaderboards' if ps4 else 'leaderboard'):
             query = parse_qs(url.query)
             if game == 'futari':
                 assert query[key][0] in ('100', '101', '102', '103', '104', '110', '111', '120', '500', '520')
+            elif game == 'sdoj':
+                assert query[key] == ['23']
             else:
                 assert query[key] == (['1'] if ps4 else ['100'])
             assert query['rules'] == ['standard'] and query['start'] == ['1']

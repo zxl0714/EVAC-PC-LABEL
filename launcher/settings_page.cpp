@@ -259,7 +259,7 @@ LibraryRenderer::SettingsResult LibraryRenderer::SettingsPage(QWidget* parent,qu
   side->addSpacing(22);
   auto* title=label({},"title");
   body->addWidget(title);
-  auto* context=label(QString::fromStdString(std::string(game.DisplayName())));
+  auto* context=label(SettingsGameName(game,language));
   body->addWidget(context);
   auto* stack=new QStackedWidget;
   body->addWidget(stack,1);
@@ -379,7 +379,7 @@ LibraryRenderer::SettingsResult LibraryRenderer::SettingsPage(QWidget* parent,qu
     auto id=std::string(entry.id);
     if(FindArcadeRecomp(id) || entry.backend=="external")continue;
     const auto section="game."+id;
-    const auto name=QString::fromStdString(std::string(entry.DisplayName()));
+    const auto name=SettingsGameName(entry,language);
     auto cfg=ResolveSettings(ini,id);
     if(id=="sdoj" || id=="espgaluda2" || id=="guwange") {
       divider(games);

@@ -128,15 +128,16 @@ class LibraryTest(unittest.TestCase):
 
     def test_native_version_page_saves_and_restores_default(self):
         self.open("futari")
-        badge = ("mousemove", "--window", self.window, "220", "435")
-        self.choose_version(badge, 2)
+        version = ("mousemove", "--window", self.window, "80", "435")
+        details = ("mousemove", "--window", self.window, "220", "435")
+        self.choose_version(version, 2)
         self.expect("game.futari", "linux_provider", "cerroverb.futari")
-        self.choose_version(badge, 1)
+        self.choose_version(details, 1)
         self.expect("game.futari", "linux_provider", None)
 
     def test_version_choice_and_drag_do_not_reorder_card(self):
         self.open("futari")
-        switch = ("mousemove", "--window", self.window, "668", "435")
+        switch = ("mousemove", "--window", self.window, "530", "435")
         self.choose_version(switch, 2)
         self.expect("game.sdoj", "eandis", "true")
         self.expect("collection", "selected_game", "futari")

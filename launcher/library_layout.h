@@ -83,6 +83,11 @@ inline bool Inside(ViewRect r,float x,float y) {return x>=r.left && x<r.right &&
 inline ViewRect LayoutDetails(ViewRect card) {
   return {card.right-68,card.bottom-30,card.right-8,card.bottom-5};
 }
+inline ViewRect LayoutVersion(ViewRect card) {
+  const auto details=LayoutDetails(card);
+  // Leave room for both update dots beside Details.
+  return {card.left+8,details.top,std::min(card.left+104,details.left-22),details.bottom};
+}
 inline ViewRect LayoutProjectIcon(ViewRect card) {
   return {card.right-34,card.bottom-68,card.right-8,card.bottom-42};
 }

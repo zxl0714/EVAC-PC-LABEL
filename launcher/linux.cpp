@@ -884,7 +884,7 @@ private:
         }
         if(big && key==MenuKey::Back){menu=true;menuItem=0;update();return;}
         if(library.visible.empty())return;
-        if(key==MenuKey::Details){if(big)GameMenu(selected,{},true);return;}
+        if(key==MenuKey::Details){if(big)GameMenu(selected,{},ExternalControl::Details);return;}
         if(key==MenuKey::Confirm){Launch();return;}
         const auto current=Position();
         const auto next=big?View().Move(key):MoveDesktopCard(layout,current,key);
@@ -1085,8 +1085,8 @@ private:
             if(updater && updater->Visible() && hit(layout.update_badge())){updater->Show();return;}
             if(hit(layout.big_picture_button())){SetBig(true);return;}
             const auto link=LinkAt(p);
-            if(link.control==ExternalControl::Details){
-                if(child.state()==QProcess::NotRunning)GameMenu(link.game,mapToGlobal(p.toPoint()),true);
+            if(link.OpensDetails()){
+                if(child.state()==QProcess::NotRunning)GameMenu(link.game,mapToGlobal(p.toPoint()),link.control);
                 return;
             }
             if(!link.url.empty()){QDesktopServices::openUrl(QUrl(Label(link.url)));return;}
@@ -1282,7 +1282,13 @@ private:
         const auto next=At(p);
         hover=next?int(*next):-1;
         buttonHover=Inside(layout.theme_button(),p.x(),p.y())?kThemeFocus:layout.footer_button_at(p.x(),p.y());
-        externalHover=LinkAt(p);
+        auto link=LinkAt(p);
+        if(link.OpensDetails() && child.state()!=QProcess::NotRunning)link={};
+        if(link!=externalHover) {
+            externalHover=link;
+            if(link.control==ExternalControl::None)unsetCursor();
+            else setCursor(Qt::PointingHandCursor);
+        }
         if(!big && press && (e->buttons()&Qt::LeftButton) && (p-*origin).manhattanLength()>=QApplication::startDragDistance()){
             const auto i=std::ranges::find(library.visible,*press)-library.visible.begin();
             const auto r=layout.card(i);
@@ -1296,7 +1302,7 @@ private:
         }
         update();
     }
-    void leaveEvent(QEvent*) override {hover=-1;buttonHover=-1;externalHover={};update();}
+    void leaveEvent(QEvent*) override {hover=-1;buttonHover=-1;externalHover={};unsetCursor();update();}
     void mouseReleaseEvent(QMouseEvent* e) override {
         if(e->button()!=Qt::LeftButton || !origin)return;
         const auto p=e->position();
@@ -1356,8 +1362,9 @@ private:
         renderer.GamePage(this,0,selected,rows[selected],eandis,false,options.root,
             [this,index=selected](VersionAction action){Guard([&]{ApplyVersion(index,action);});});
     }
-    void GameMenu(std::optional<size_t> game,QPoint at,bool direct=false) {
+    void GameMenu(std::optional<size_t> game,QPoint at,ExternalControl entry=ExternalControl::None) {
         if(!game)return;
+        const bool direct=entry!=ExternalControl::None;
         QMenu context(this);
         context.setStyleSheet(renderer.SettingsStyle());
         const auto& edition=LauncherCatalogue()[*game];
@@ -1388,7 +1395,7 @@ private:
             };
             connect(qApp,&QGuiApplication::applicationStateChanged,&pagePoll,syncPage);
             syncPage();
-            const auto result=renderer.GamePage(this,0,*game,row,eandis,big,options.root);
+            const auto result=renderer.GamePage(this,0,*game,row,eandis,big,options.root,{},entry);
             pagePoll.stop();
             if(result)ApplyVersion(*game,*result);
         });

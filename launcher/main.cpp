@@ -1098,7 +1098,7 @@ class App : public RunningGame {
           catch(const std::exception& error){Log(options.root,error.what());Error(hwnd,error.what(),&renderer);}
         });
   }
-  void OpenGamePage(size_t index) {
+  void OpenGamePage(size_t index,ExternalControl entry=ExternalControl::Details) {
     if(busy||child)return;
     if(renderer.pageView)return;
     renderer.CloseSide();
@@ -1108,7 +1108,7 @@ class App : public RunningGame {
     const auto restore=qScopeGuard([&]{
       if(!BigPicture())for(auto control:controls)ShowWindow(control,SW_SHOWNA);
     });
-    const auto result=renderer.GamePage(nullptr,reinterpret_cast<quintptr>(hwnd),index,rows[index],sdoj_external,BigPicture(),options.root);
+    const auto result=renderer.GamePage(nullptr,reinterpret_cast<quintptr>(hwnd),index,rows[index],sdoj_external,BigPicture(),options.root,{},entry);
     if(menu_controller)menu_controller->Reset();
     InvalidateRect(hwnd,nullptr,FALSE);
     if(result)ApplyVersion(index,*result);
@@ -2077,7 +2077,7 @@ class App : public RunningGame {
           if(const auto hit=std::exchange(app->external_pressed,ExternalHit{});hit.control!=ExternalControl::None) {
             if(GetCapture()==window)ReleaseCapture();
             if(app->ExternalControlAt(x,y)==hit) {
-              if(hit.control==ExternalControl::Details)app->OpenGamePage(hit.game);
+              if(hit.OpensDetails())app->OpenGamePage(hit.game,hit.control);
               else OpenPath(window,hit.url);
             }
             return 0;
@@ -2111,7 +2111,7 @@ class App : public RunningGame {
             if(GetCursorPos(&point) && ScreenToClient(window,&point)) {
               const auto scale=float(GetDpiForWindow(window))/96;
               const auto hit=app->ExternalControlAt(point.x/scale,point.y/scale);
-              if(!hit.url.empty()) {
+              if(!hit.url.empty() || (hit.OpensDetails() && !app->busy && !app->child)) {
                 SetCursor(LoadCursorW(nullptr,IDC_HAND));return TRUE;
               }
             }
@@ -2151,7 +2151,7 @@ class App : public RunningGame {
           }
           app->SetButtonHover(Inside(app->layout.theme_button(),x,y)?kThemeFocus:app->layout.footer_button_at(x,y));
           const auto hit=app->ExternalControlAt(x,y);
-          app->SetExternalHover(hit.control==ExternalControl::Details && (app->busy||app->child)?ExternalHit{}:hit);
+          app->SetExternalHover(hit.OpensDetails() && (app->busy||app->child)?ExternalHit{}:hit);
           const auto game=app->GameAt(x,y);
           const auto hover=game?int(*game):-1;
           if(hover!=app->hover){app->hover=hover;app->InvalidateGameList();}return 0;}

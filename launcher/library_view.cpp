@@ -328,8 +328,16 @@ std::wstring_view CardProject(const Game& game,const Row& row,bool eandis) {
   if(auto* active=ActiveProvider(game,row,eandis))return active->project;
   return {};
 }
+static bool HasEvacBuild(const Game& game) {
+  return game.backend!="external" && game.backend!="arcade";
+}
+static bool CanSwitchVersion(const Game& game) {
+  return !game.coming_soon && GameProviders(game.id).size()+(HasEvacBuild(game)?1u:0u)>1;
+}
 ExternalHit CardControlAt(size_t index,const Row& row,bool eandis,ViewRect card,float x,float y) {
   if(Inside(LayoutDetails(card),x,y))return {ExternalControl::Details,{},index};
+  if(Inside(LayoutVersion(card),x,y) && CanSwitchVersion(LauncherCatalogue()[index]))
+    return {ExternalControl::Version,{},index};
   if(Inside(LayoutProjectIcon(card),x,y)) {
     const auto url=CardProject(LauncherCatalogue()[index],row,eandis);
     if(!url.empty())return {ExternalControl::ProjectIcon,url,index};
@@ -347,7 +355,7 @@ const Provider* ActiveProvider(const Game& game,const Row& row,bool eandis) {
 std::vector<VersionAction> LibraryRenderer::VersionActions(const Game& game,const Row& row,bool eandis) const {
   std::vector<VersionAction> choices;
   const auto* active=ActiveProvider(game,row,eandis);
-  if(game.backend!="external" && game.backend!="arcade")
+  if(HasEvacBuild(game))
     choices.push_back({nullptr,L"EVAC",!active && !row.configuredProvider});
   const auto entries=RegisteredProviders(game.id);
   for(auto* p:entries) {
@@ -539,8 +547,23 @@ void LibraryRenderer::Card(QPainter& canvas,const std::vector<Row>& rows,
       nameLine(game.name,rectangle.bottom-48,rectangle.right-12,11,colors.secondary);
     const auto badge=LayoutDetails(rectangle);
     const auto center=(badge.top+badge.bottom)*.5f;
-    Text(canvas,version,{left,badge.top,badge.left-(red&&green?25:12),badge.bottom},11,
-         muted?colors.muted_text:colors.secondary,Qt::AlignLeft|Qt::AlignVCenter,false,false,true);
+    if(CanSwitchVersion(game)) {
+      const auto target=LayoutVersion(rectangle);
+      const bool over=external_hover==ExternalHit{ExternalControl::Version,{},index};
+      if(over)Box(canvas,target,colors.hover);
+      const auto ink=muted&&!over?colors.muted_text:colors.accent;
+      if(!over) {
+        QPainterPath arrows;
+        arrows.moveTo(left,center-2);arrows.lineTo(left+10,center-2);arrows.lineTo(left+7,center-5);
+        arrows.moveTo(left+10,center+2);arrows.lineTo(left,center+2);arrows.lineTo(left+3,center+5);
+        canvas.strokePath(arrows,QPen(QColor::fromRgb(ink),1.2,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+      }
+      Text(canvas,over?T(L"切换版本"):version,{left+(over?0:15),target.top,target.right-2,target.bottom},11,
+           ink,Qt::AlignLeft|Qt::AlignVCenter,false,false,true);
+    } else {
+      Text(canvas,version,{left,badge.top,badge.left-(red&&green?25:12),badge.bottom},11,
+           muted?colors.muted_text:colors.secondary,Qt::AlignLeft|Qt::AlignVCenter,false,false,true);
+    }
     if(hovered)Box(canvas,badge,colors.hover);
     DetailsBadge(canvas,badge,T(L"详情"),colors.accent);
     if(red)Dot(canvas,{badge.left-5,center},4,0xe44545);
