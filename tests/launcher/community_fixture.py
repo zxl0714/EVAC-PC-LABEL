@@ -1,6 +1,7 @@
 """Exercise launcher and SDK on loopback. Never submit to a live service."""
 import base64
 import hashlib
+import io
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import subprocess
@@ -30,10 +31,10 @@ class Service(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def reply(self, body, **headers):
+    def reply(self, body, status=200, **headers):
         if not isinstance(body, bytes):
             body = json.dumps(body).encode()
-        self.send_response(200)
+        self.send_response(status)
         self.send_header('Content-Length', str(len(body)))
         for k, v in headers.items():
             self.send_header(k, v)
@@ -94,6 +95,18 @@ class Service(BaseHTTPRequestHandler):
         self.reply(obj)
 
     def do_POST(self):
+        if self.path == '/reports':
+            with zipfile.ZipFile(io.BytesIO(self.rfile.read(int(self.headers['Content-Length'])))) as archive:
+                report = json.loads(archive.read('report.json'))
+                assert report['game'] == 'futari'
+                if report['message'] == 'check':
+                    data = archive.read('logs/runtime-check.txt')
+                    assert b'game=futari\nstate=' in data and b'\ndata=' in data
+                else:
+                    assert report['message'] == 'omit'
+                    assert set(archive.namelist()) == {'report.json', 'logs/feedback.txt'}
+            self.reply(dict(id='feedback-test'), status=201)
+            return
         _, _, game, op = self.path.split('/')
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         ps4 = 'npscore' in FORMATS[game]

@@ -3,6 +3,9 @@
 #include <fstream>
 #include <iostream>
 #include <thread>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 using namespace cave;
 using namespace cave::launcher;
@@ -48,11 +51,21 @@ int main(int argc,char** argv) {
         updates.InstallLocal(root,p,alternate,argv[4]);
         while(!updates.FinishInstall())std::this_thread::sleep_for(std::chrono::milliseconds(5));
         Check(updates.State(p).version=="v1.2.4" && HasRollback(root,p),"Local installation and backup");
+        auto previous=(root/p.Program(kProviderTarget)).parent_path()/".evac-previous";
+#ifdef _WIN32
+        // A short-lived reader can block the rename of the backup during rollback.
+        const auto reader=CreateFileW(previous.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,
+                                      nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr);
+        Check(reader!=INVALID_HANDLE_VALUE,"Open rollback directory");
+        std::jthread releaseReader([reader]{
+          std::this_thread::sleep_for(std::chrono::milliseconds(150));
+          CloseHandle(reader);
+        });
+#endif
         RollbackPackage(root,p);
         updates.RolledBack(root,p);
         Check(updates.State(p).version==release.tag,"Restore previous version");
         // Force failure when publishing the next backup, after the program swap.
-        auto previous=(root/p.Program(kProviderTarget)).parent_path()/".evac-previous";
         fs::rename(previous/"index.json",previous/"held.json");
         bool failed=false;
         try {InstallPackage(root,p,alternate,argv[4]);}catch(const std::exception&){failed=true;}

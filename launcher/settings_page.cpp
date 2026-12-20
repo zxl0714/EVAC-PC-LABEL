@@ -1,5 +1,7 @@
 #include "chevron.h"
+#include "launcher/data_report.h"
 #include "launcher/data_settings.h"
+#include "launcher/library_scan.h"
 #include "launcher/library_view.h"
 #include "launcher/input_settings.h"
 #include "launcher/preferences.h"
@@ -108,10 +110,11 @@ struct Delivery {
   QString error;
   bool sentLog{};
 };
-Delivery Deliver(const fs::path& root,const std::string& id,const std::optional<Run>& log,
+Delivery Deliver(const fs::path& root,size_t index,const std::optional<Run>& log,bool dataCheck,
                  const fs::path& file,const std::string& message) {
   Delivery out;
   try {
+    const std::string id=log?log->game:std::string(LauncherCatalogue()[index].id);
     if(log) {
 #ifdef _WIN32
       const auto archive=reports::Package(root,*log,message);
@@ -121,6 +124,17 @@ Delivery Deliver(const fs::path& root,const std::string& id,const std::optional<
       out.receipts<<QString::fromStdString(reports::SendLog(root,*log,message));
 #endif
       out.sentLog=true;
+    } else if(dataCheck || file.empty()) {
+      // Scan on the upload worker only if the player kept the data check selected.
+      const auto content=dataCheck?reports::DataReport(LibraryScan(root).Read(index).inspection):message;
+      QTemporaryDir temp;
+      QFile text(temp.filePath(dataCheck?"runtime-check.txt":"feedback.txt"));
+      if(!temp.isValid() || !text.open(QIODevice::WriteOnly) ||
+         text.write(content.data(),qint64(content.size()))!=qint64(content.size()) || !text.flush())
+        throw std::runtime_error("Cannot prepare feedback");
+      text.close();
+      out.receipts<<QString::fromStdString(reports::SendFeedback(root,id,fs::u8path(text.fileName().toStdString()),message));
+      out.sentLog=dataCheck;
     }
     if(!file.empty()) {
       auto progress=[](uint64_t,uint64_t){};
@@ -130,15 +144,6 @@ Delivery Deliver(const fs::path& root,const std::string& id,const std::optional<
       reports::LinuxFileUpload transfer(root,id,file,message);
       out.receipts<<QString::fromStdString(transfer.Send(std::atomic_bool{false},progress));
 #endif
-    } else if(!log) {
-      // The report API expects an archive. Its only file is the user's own text.
-      QTemporaryDir temp;
-      QFile text(temp.filePath("feedback.txt"));
-      if(!temp.isValid() || !text.open(QIODevice::WriteOnly) ||
-         text.write(message.data(),qint64(message.size()))!=qint64(message.size()) || !text.flush())
-        throw std::runtime_error("Cannot prepare feedback");
-      text.close();
-      out.receipts<<QString::fromStdString(reports::SendMessageOnly(root,id,fs::u8path(text.fileName().toStdString()),message));
     }
   } catch(const std::exception& error) {out.error=QString::fromUtf8(error.what());}
   return out;
@@ -506,6 +511,11 @@ LibraryRenderer::SettingsResult LibraryRenderer::SettingsPage(QWidget* parent,qu
       logs->addItem(QString::fromStdString(run.game)+"  ·  "+PathText(LogPath(run).filename()));
       if(!logs->currentIndex() && run.game==game.id)logs->setCurrentIndex(logs->count()-1);
     }
+    if(!logs->currentIndex() && !game.coming_soon && game.backend!="external") {
+      logs->addItem(QString::fromStdString(std::string(game.id))+"  ·  "+
+                    tr("游戏数据检查","Game data check","ゲームデータの確認"),true);
+      logs->setCurrentIndex(logs->count()-1);
+    }
   } catch(const std::exception& error) { report->addWidget(label(QString::fromUtf8(error.what()))); }
   logRow->addWidget(logs,1);logRow->addWidget(omit);
   report->addLayout(logRow);
@@ -557,10 +567,10 @@ LibraryRenderer::SettingsResult LibraryRenderer::SettingsPage(QWidget* parent,qu
     auto text=note->toPlainText().trimmed().toStdString();
     if(text.empty() || text.size()>8000 || page.sending)return;
     std::optional<Run> run;
-    if(logs->currentIndex()>0)run=runs.at(logs->currentIndex()-1);
-    const std::string id=run?run->game:std::string(game.id);
+    const bool dataCheck=logs->currentData().toBool();
+    if(!dataCheck && logs->currentIndex()>0)run=runs.at(logs->currentIndex()-1);
     try {
-      upload=std::async(std::launch::async,Deliver,root,id,run,fs::u8path(attachment.toStdString()),text);
+      upload=std::async(std::launch::async,Deliver,root,index,run,dataCheck,fs::u8path(attachment.toStdString()),text);
     } catch(const std::exception& e) {info->setText(QString::fromUtf8(e.what()));return;}
     info->setText(tr("正在提交…","Sending…","送信中…"));
     page.sending=true;

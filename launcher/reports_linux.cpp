@@ -122,7 +122,7 @@ void RecordLaunchFailure(const fs::path& root,std::string_view game,std::string_
     output.open(fs::path(path)/"startup-error.txt",std::ios::binary);
     output << error << '\n';
 }
-std::string SendMessageOnly(const fs::path& root,std::string_view game,const fs::path& text,std::string_view message) {
+std::string SendFeedback(const fs::path& root,std::string_view game,const fs::path& text,std::string_view message) {
     if(message.empty() || message.size()>8000 || !ValidUtf8(message))throw std::runtime_error("Invalid feedback");
     const auto settings=ResolveSharedSettings(Ini::Load(ConfigPath(root)));
     const auto body=BuildLogArchive(text, {{"schema",1},{"game",game},{"run","run-feedback"},

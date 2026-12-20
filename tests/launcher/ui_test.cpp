@@ -2445,6 +2445,30 @@ void CommunityChecks(const std::string& url) {
   }
   Frame frame(fixture.root,"futari");
   auto& app=frame.app;
+  // An unrelated session must not displace the selected game's data check.
+  Write(fixture.root/"logs/guwange/run-other/game.log","other");
+  {
+    int sent=0;
+    bool completed=false;
+    QTimer feedback;
+    QObject::connect(&feedback,&QTimer::timeout,[&]{
+      auto* page=app.renderer.pageView;
+      if(!page || !page->isEnabled())return;
+      auto* logs=page->findChild<QComboBox*>("feedbackLogs");
+      auto* note=page->findChild<QPlainTextEdit*>("feedbackText");
+      auto* submit=page->findChild<QPushButton*>("submit");
+      if(!logs || !note || !submit || !note->toPlainText().isEmpty() ||
+         (!sent && !logs->currentText().startsWith("futari"))) {page->reject();return;}
+      if(sent==2){completed=true;page->reject();return;}
+      if(sent)logs->setCurrentIndex(0);
+      note->setPlainText(sent?"omit":"check");
+      ++sent;
+      submit->click();
+    });
+    feedback.start(60);
+    app.OpenSettings("Missing game data");
+    Require(completed,"No-session feedback or removal failed");
+  }
   for(size_t i=0;i<LauncherCatalogue().size();++i)if(LauncherCatalogue()[i].id=="demo-test") {
     bool guide=false;
     QTimer::singleShot(80,[&]{

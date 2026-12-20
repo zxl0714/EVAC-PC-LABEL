@@ -4,7 +4,7 @@
 
 class QWidget;
 namespace cave::launcher::reports {
-std::string SendMessageOnly(const fs::path& root,std::string_view game,const fs::path& text,std::string_view message);
+std::string SendFeedback(const fs::path& root,std::string_view game,const fs::path& text,std::string_view message);
 struct LogSession {
     std::string game;
     fs::path path;

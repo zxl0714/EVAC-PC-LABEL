@@ -71,7 +71,7 @@ int main(int argc,char** argv) {
         if (operation=="sessions") {
             for(const auto& s:RecentSessions(root)) std::cout<<s.game<<" "<<s.path.filename().string()<<"\n";
         } else if (operation=="message") {
-            std::cout<<SendMessageOnly(root,game,root/"feedback.txt","fixture note")<<"\n";
+            std::cout<<SendFeedback(root,game,root/"feedback.txt","fixture note")<<"\n";
         } else if (operation=="logs" || operation=="file") {
             QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
             QApplication app(argc,argv);

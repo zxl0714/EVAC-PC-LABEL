@@ -9,6 +9,7 @@
 #include <regex>
 #include <thread>
 #ifdef _WIN32
+#include "common/windows_publish.h"
 #include <miniz.h>
 #else
 #include <archive.h>
@@ -178,6 +179,20 @@ bool ProgramFile(const std::string& name,const std::string& exe) {
     (name.starts_with("licenses/") && name.ends_with(".txt")) || name=="tools/extract-xiso/LICENSE.TXT" ||
     name=="translation/english.tsv" || name=="translation/CHANGES.txt" || name=="translation/README.txt";
 }
+// Windows readers can briefly hold a program or its backup directory open.
+// Use the same bounded retry when undoing a partially completed update.
+void MoveProgramPath(const fs::path& from,const fs::path& to,std::error_code& ec) {
+#ifdef _WIN32
+  ec.assign(static_cast<int>(PublishWindowsPath(from,to,false,[]{})),std::system_category());
+#else
+  fs::rename(from,to,ec);
+#endif
+}
+void MoveProgramPath(const fs::path& from,const fs::path& to) {
+  std::error_code ec;
+  MoveProgramPath(from,to,ec);
+  if(ec)throw fs::filesystem_error("Cannot move program path",from,to,ec);
+}
 void ReplaceFiles(const fs::path& root,const Provider& p,Files files,std::set<std::string> remove={}) {
   const auto exe=p.builds.at(kProviderTarget);
   const auto dest=Destination(root,p);
@@ -230,28 +245,28 @@ void ReplaceFiles(const fs::path& root,const Provider& p,Files files,std::set<st
   try {
     for(auto& c:changes) {
       fs::create_directories(c.target.parent_path());
-      if(fs::exists(c.target)){fs::rename(c.target,c.backup);c.moved=true;}
-      if(!c.source.empty()){fs::rename(c.source,c.target);c.placed=true;}
+      if(fs::exists(c.target)){MoveProgramPath(c.target,c.backup);c.moved=true;}
+      if(!c.source.empty()){MoveProgramPath(c.source,c.target);c.placed=true;}
     }
     if(updating) {
       if(fs::exists(previous)){
         const auto index=previous/"index.json";
         Require(fs::is_regular_file(index) && !IsLinkedPath(index) && fs::file_size(index)<=256*1024 &&
                 nlohmann::json::parse(std::ifstream(index)).at("provider")==p.id,"Unrecognized backup directory");
-        fs::rename(previous,prior);saved=true;
+        MoveProgramPath(previous,prior);saved=true;
       }
-      fs::rename(next,previous);
+      MoveProgramPath(next,previous);
     }
   } catch(...) {
     if(saved) {
       std::error_code ec;
-      fs::rename(prior,previous,ec);
+      MoveProgramPath(prior,previous,ec);
       temp.keep=bool(ec);
     }
     for(auto it=changes.rbegin();it!=changes.rend();++it) {
       std::error_code ec;
-      if(it->placed)fs::remove(it->target,ec);
-      if(it->moved)fs::rename(it->backup,it->target,ec);
+      if(it->placed)MoveProgramPath(it->target,it->source,ec);
+      if(it->moved && !ec)MoveProgramPath(it->backup,it->target,ec);
       if(ec)temp.keep=true;
     }
     if(temp.keep)throw std::runtime_error("Automatic rollback incomplete. Recovery files: "+Utf8(temp.path));

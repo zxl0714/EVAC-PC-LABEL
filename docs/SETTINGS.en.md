@@ -226,7 +226,9 @@ An older root-level `config.ini` is automatically migrated to `user-data/config.
 
 ## Logs and startup problems
 
-Open the gear and select **Feedback / Bug**. Enter a description. The latest log for the current game is selected when available. You may switch or remove the log, attach a file, or submit just the description. Check for private information before sending. Logs and attachments get separate receipts.
+Open the gear and select **Feedback / Bug**. Enter a description. The launcher selects the latest log for the current game. If there is no log, it selects **Game data check** and includes the data path and check results when you submit.
+
+You can switch logs or attach a file. To send just the description, select **No log** and leave the file field empty. Check for private information before sending. Logs and attachments get separate receipts.
 
 Logs can also be uploaded when a game cannot start. If the runtime is unavailable, click **Details** for the affected files and how to restore them. For missing data or unsupported versions, see the [data guide](GAME_DATA.en.md#troubleshooting).
 
