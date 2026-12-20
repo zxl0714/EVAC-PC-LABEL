@@ -2,7 +2,7 @@
 
 [简体中文](GAME_DATA.md) | [English](GAME_DATA.en.md)
 
-In [v0.11.3](https://github.com/zxl0714/EVAC-PC-LABEL/blob/v0.11.3/docs/GAME_DATA.en.md), select a game and click **Game data…**. In the new launcher, open **Settings → Game data**. Both versions use the same game folders.
+Open **Settings → Game data** using the gear at the top right. You can keep your existing game folders when upgrading from v0.11.3.
 
 ## Choose a location
 
@@ -162,7 +162,7 @@ Use the complete extracted Xbox 360 disc. For **TU 1.01**, unzip the update and 
 
 When the launcher opens, it extracts `default.xexp`, `CA022100.binp`, and `CA022110.binp` into the same folder. The folder must be writable for the first extraction. The launcher and game then use those three files directly. You can also place the three extracted patches there yourself.
 
-To use **eandis/SDOJ-Recomp**, click the version name on the SaiDaiOuJou card or open **Details → Run with**. Click **Install** if needed, then **Select**. In v0.11.3, use the eandis switch on the card.
+To use **eandis/SDOJ-Recomp**, click the version name on the SaiDaiOuJou card or open **Details → Run with**. Click **Install** if needed, then **Select**.
 
 On Windows, if a controller does not respond in the eandis edition, right-click the card and try **eandis controller input → XInput** or **SDL** for arcade sticks. Choose **Automatic** to restore detection.
 

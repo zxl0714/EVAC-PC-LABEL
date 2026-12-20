@@ -485,11 +485,12 @@ class ReleaseTests(unittest.TestCase):
         for guide in ('external/ESPRaDe-Recomp/EVAC-Setup.txt', 'game-data/esprade-arcade/README.txt'):
             self.assertNotIn(guide, release.placement_sources('0.11.2'))
             self.assertIn(guide, release.placement_sources('0.11.3'))
+            self.assertIn(guide, release.placement_sources('0.12.0'))
 
     def test_partial_windows_archive_lists_only_compiled_games(self):
         def check(root, games, commit):
             selected = ['daioujou', 'esprade', 'feveron', 'garegga', 'ketsui', 'ibara']
-            result = release.build('Public', '0.11.3', root/'releases/partial', games_requested=selected)
+            result = release.build('Public', release.DEFAULT_VERSION, root/'releases/partial', games_requested=selected)
             self.assertTrue(result['archive'].endswith('-partial.zip'))
             output = self.root/'clean install'
             with zipfile.ZipFile(result['archive']) as archive:
@@ -513,7 +514,7 @@ class ReleaseTests(unittest.TestCase):
             (output/'runtime/ps2/ibara.exe').unlink()
             with self.assertRaisesRegex(ValueError, 'Missing game executable'):
                 player_package_layout.verify(output, platform='windows', included=selected)
-        self.check_public_build('0.11.3', check)
+        self.check_public_build(release.DEFAULT_VERSION, check)
 
     def test_public_archive_from_authored_fixture(self):
         self.check_public_build('0.2-test')
@@ -928,7 +929,7 @@ class ReleaseTests(unittest.TestCase):
             text['config/game-data/'+key+'.txt']=(release.ROOT/'config/game-data'/ (key+'.txt')).read_text(encoding='utf-8')
         text['config/game-data/daioujou-x-arrange.txt']=(release.ROOT/'config/game-data/daioujou-x-arrange.txt').read_text(encoding='utf-8')
         text['config/game-data/ketsui-x-arrange.txt']=(release.ROOT/'config/game-data/ketsui-x-arrange.txt').read_text(encoding='utf-8')
-        if version.startswith('0.11.'):
+        if release.selectable_build(version, 'Public', 3):
             for source in release.placement_sources(version).values():
                 text[source.relative_to(release.ROOT).as_posix()] = source.read_text(encoding='utf-8')
         for name, value in text.items():

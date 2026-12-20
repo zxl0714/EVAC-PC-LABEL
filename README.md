@@ -9,10 +9,10 @@
 EVAC PC LABEL is an open-source project that brings classic shoot ’em ups to PC. Play 16 releases from Xbox 360, PS4, PS2 and the arcade through one launcher. **Game data is not included.** You only need files for the games you want to play.
 
 <p align="center">
-  <strong>Download v0.11.3</strong> ·
-  <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/download/v0.11.3/EVAC-PC-LABEL-v0.11.3-win-x64.zip">Windows x64 (ZIP)</a> ·
-  <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/download/v0.11.3/EVAC-PC-LABEL-v0.11.3-linux-x64.tar.gz">Linux x64 (experimental, tar.gz)</a> ·
-  <a href="docs/RELEASE_NOTES_v0.11.3.md#english">Release notes</a>
+  <strong>Download v0.12.0</strong> ·
+  <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/download/v0.12.0/EVAC-PC-LABEL-v0.12.0-win-x64.zip">Windows x64 (ZIP)</a> ·
+  <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/download/v0.12.0/EVAC-PC-LABEL-v0.12.0-linux-x64.tar.gz">Linux x64 (experimental, tar.gz)</a> ·
+  <a href="docs/RELEASE_NOTES_v0.12.0.md#english">Release notes</a>
 </p>
 
 <p align="center">
@@ -20,19 +20,19 @@ EVAC PC LABEL is an open-source project that brings classic shoot ’em ups to P
   <a href="#supported-games">Games &amp; data files</a> ·
   <a href="#updating">Updating</a> ·
   <a href="#troubleshooting">Troubleshooting</a> ·
-  <a href="#launcher-preview">New launcher</a> ·
+  <a href="#launcher">Launcher</a> ·
   <a href="#latency-and-performance">Latency tests</a>
 </p>
 
 ## Getting started
 
-1. Extract the entire **v0.11.3** archive to a writable folder. Open `EVAC PC LABEL.exe` on Windows or `EVAC PC LABEL` on Linux.
-2. [Check your game’s edition and files](#supported-games). Select the game in the launcher and use **Game data…** to choose its folder, disc image or ROM ZIP. Arcade games also need a separate Recomp program.
+1. Extract the archive to a writable folder. Open `EVAC PC LABEL.exe` on Windows or `EVAC PC LABEL` on Linux.
+2. [Check your game’s edition and files](#supported-games). Click the gear at the top right and open **Game data**. Choose your game folder, disc image or ROM ZIP, then click **Save settings**. For arcade games, install the matching Recomp under **Details → Run with**.
 3. Click **Launch game**. The first launch takes longer while EVAC verifies and prepares your files.
 
 <p align="center">
   <a href="docs/images/launcher.png"><img src="docs/images/launcher.png" width="720" alt="All 16 games in the library, with the EVAC version selector on DoDonPachi SaiDaiOuJou"></a><br>
-  <em><a href="#launcher-preview">v0.11.4 launcher preview</a> · The v0.11.3 downloads use the earlier layout.</em>
+  <em><a href="#launcher">All 16 games in the launcher</a> · Click the version name at the bottom left of a card to switch builds.</em>
 </p>
 
 ## Supported games
@@ -48,14 +48,14 @@ Select a title to check the supported editions, filenames and folder layout.
 
 You can also put the files in `game-data/<game ID>/` and press `F5` in the launcher. For example, place Futari’s `default.xex` and `media/` directly in `game-data/futari/`.
 
-On Windows, use `tools/Extract-Xbox360.exe` for Xbox 360 ISOs, `tools/Extract-XBLA.exe` for XBLA packages and `tools/Extract-PS4.exe` for PS4 PKGs. On Linux, import them from **Game data…**. [v0.11.3 extraction and DLC guide](https://github.com/zxl0714/EVAC-PC-LABEL/blob/v0.11.3/docs/GAME_DATA.en.md)
+On Windows, use `tools/Extract-Xbox360.exe` for Xbox 360 ISOs, `tools/Extract-XBLA.exe` for XBLA packages and `tools/Extract-PS4.exe` for PS4 PKGs. On Linux, select the game and open **Settings → Game data → More actions…**. [Extraction and DLC guide](docs/GAME_DATA.en.md)
 
 PS2 and PS4 games require Vulkan 1.3. Xbox 360 games use Direct3D 12 or Vulkan on Windows and Vulkan on Linux. [Linux requirements](docs/LINUX.md#run)
 
 ## Settings and saves
 
-- **Controls** · Use the arrow keys to move, `Z` / `X` / `C` / `V` for the face buttons and `Enter` for Start. In v0.11.3, click **Controls** to remap the keyboard, controller or arcade stick. [Controls and game-specific options](https://github.com/zxl0714/EVAC-PC-LABEL/blob/v0.11.3/docs/SETTINGS.en.md#launcher-and-controls)
-- **PS2 saves** · Press `F5` in a game to open the save state menu. To import a memory card save instead, use **Game data… → Import memory card save…** in v0.11.3. Choose a `.psu` for the same game and region, then load it from the game’s own menu.
+- **Controls** · Use the arrow keys to move, `Z` / `X` / `C` / `V` for the face buttons and `Enter` for Start. Open **Settings → Input** to remap your keyboard, controller or arcade stick. [Controls and game-specific options](docs/SETTINGS.en.md#launcher-and-controls)
+- **PS2 saves** · Press `F5` in a game to open the save state menu. To import a memory card save, select the game, then open **Settings → Game data → More actions… → Import memory card save…**. Choose a `.psu` for the same game and region, then load it from the game’s own menu.
 - **Community scores** · Change `Player` to a distinctive nickname and save it before playing. Supported games use the in-game leaderboard and replay menus. Online features are on by default and require no account. [How scores and replays are shared](docs/SETTINGS.en.md#community-leaderboards)
 
 ## Updating
@@ -68,11 +68,9 @@ To update manually, close the launcher and all games. Back up `user-data/`, then
 
 If a game won’t launch, [check the expected files and version](docs/GAME_DATA.en.md#troubleshooting) or [diagnose Vulkan startup on Windows](docs/SETTINGS.en.md#diagnose-vulkan-startup-on-windows).
 
-For v0.11.3, select the affected game and click **Upload logs**. In the new launcher, use **Settings → Feedback / Bug**. Include the report ID, game mode and steps to reproduce in a [GitHub issue](https://github.com/zxl0714/EVAC-PC-LABEL/issues).
+Select the affected game and open **Settings → Feedback / Bug**. Describe what happened and send the report. Include the report ID, game mode and steps to reproduce in a [GitHub issue](https://github.com/zxl0714/EVAC-PC-LABEL/issues).
 
-## Launcher preview
-
-These changes are on `main` for v0.11.4.
+## Launcher
 
 | [Details on a game card](docs/images/launcher-details.png) | [Settings → Game data](docs/images/launcher-data.png) |
 | --- | --- |

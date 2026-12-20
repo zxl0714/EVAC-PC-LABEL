@@ -97,7 +97,7 @@ def release_games(version):
     if (major, minor) == (0, 10):
         parts = version.split('-', 1)[0].split('.')
         return V0104_GAMES if len(parts) > 2 and int(parts[2]) >= 4 else V010_GAMES
-    if (major, minor) == (0, 11):
+    if (major, minor) in ((0, 11), (0, 12)):
         return V0104_GAMES
     raise ValueError('No game-set profile for this release version')
 

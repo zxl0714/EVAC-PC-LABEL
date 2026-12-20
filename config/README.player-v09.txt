@@ -1,7 +1,7 @@
-EVAC PC LABEL v0.11.3
+EVAC PC LABEL v0.12.0
 
 开始游玩
-运行 EVAC PC LABEL.exe，选择游戏，点击 Launch game。右上角的 CN 可切换为简体中文。
+运行 EVAC PC LABEL.exe，选择游戏，点击 Launch game。点击右上角的地球图标可切换为简体中文。
 手动更新时，关闭游戏和启动器，解压替换同名文件，保留 user-data/。
 Windows x64。Xbox 360 自动选择 Direct3D 12 或 Vulkan，PS4／PS2 使用 Vulkan 1.3。
 
@@ -29,7 +29,7 @@ PS2 直接放 ISO 或 CHD，文件名不限；首次启动自动准备缓存。�
   game-data/daioujou-ps2/DoDonPachi Dai-Ou-Jou (Japan).iso
 
 同时安装两版大往生后，可从 PS4 版的 DIRECT MENU 进入 PS2 的 DEATH LABEL。
-最大往生可选 eandis 版。点击卡片右下角的「详情」，在 eandis 一行点击「安装」，完成后再点击「选用」。
+最大往生可选 eandis 版。点卡片左下角的版本名，在 eandis 一行点「安装」，完成后点「选用」。
 三款街机游戏也可以在「详情」中安装程序。红点表示当前版本有更新，绿点表示其他已安装版本有更新。
 首领蜂通过 DonPachi Recomp 启动。手动安装可按 external/DonPachi-Recomp/EVAC-Setup.txt 安装程序，
 再把美版 donpachi.zip 放入 game-data/donpachi/，或在启动器中选择 ZIP。
@@ -144,7 +144,7 @@ The filename is your choice. First launch prepares the runtime cache automatical
 
 With both editions of DaiOuJou installed, select DEATH LABEL in the PS4 edition's
 DIRECT MENU to play the PS2 mode. The Korean Battle Garegga release uses English menus.
-Click Details at the bottom right of a game card to install, update or select a build.
+Open Details > Run with to install, update or select a build. On the SaiDaiOuJou card, click the version name at the bottom left to switch between EVAC and eandis.
 A red dot indicates an update for your selection. A green dot indicates one for another installed build.
 Supply your own game data. The launcher remembers your choice for each game.
 
@@ -171,7 +171,7 @@ Use Settings > Display for fullscreen and window sizes. Game settings opens user
 Register local projects in user-data/providers.json. Refresh the catalogue under Community and restart.
 Details > Leaderboard downloads recordings to user-data/replays/. Verify them offline in Saved replays.
 Open Settings > Input to remap your keyboard, gamepad or arcade stick. Choose a scope, double-click a binding and press an input. Changes apply the next time you start a game.
-The exit shortcut is unbound by default. To return to the launcher from a game, assign one or two inputs under Controls → All games → Exit game.
+The exit shortcut is unbound by default. To return to the launcher from a game, assign one or two inputs under Settings → Input → All games → Exit game.
 Keep the whole user-data/ folder when updating or moving your installation.
 
 Settings → Game settings → Xbox 360 · EVAC → Faster startup logos (experimental) supports Futari, ESPGaluda II and Guwange. Off by default. Input ends acceleration early.

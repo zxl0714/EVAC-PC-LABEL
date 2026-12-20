@@ -9,10 +9,10 @@
 EVAC PC LABEL 是一个开源的经典 STG 移植项目。用同一个 PC 启动器就能玩《虫姬二》《大往生》《铸蔷薇》等游戏，涵盖 Xbox 360、PS4、PS2 和街机版。**游戏数据需自备。**
 
 <p align="center">
-  <strong>下载 v0.11.3</strong> ·
-  <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/download/v0.11.3/EVAC-PC-LABEL-v0.11.3-win-x64.zip">Windows x64（ZIP）</a> ·
-  <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/download/v0.11.3/EVAC-PC-LABEL-v0.11.3-linux-x64.tar.gz">Linux x64（实验性支持，tar.gz）</a> ·
-  <a href="docs/RELEASE_NOTES_v0.11.3.md#简体中文">更新说明</a>
+  <strong>下载 v0.12.0</strong> ·
+  <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/download/v0.12.0/EVAC-PC-LABEL-v0.12.0-win-x64.zip">Windows x64（ZIP）</a> ·
+  <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/download/v0.12.0/EVAC-PC-LABEL-v0.12.0-linux-x64.tar.gz">Linux x64（实验性支持，tar.gz）</a> ·
+  <a href="docs/RELEASE_NOTES_v0.12.0.md#简体中文">更新说明</a>
 </p>
 
 <p align="center">
@@ -20,19 +20,19 @@ EVAC PC LABEL 是一个开源的经典 STG 移植项目。用同一个 PC 启动
   <a href="#支持游戏">游戏列表</a> ·
   <a href="#更新">更新</a> ·
   <a href="#遇到问题">遇到问题</a> ·
-  <a href="#新版启动器预览">新版启动器</a> ·
+  <a href="#启动器">启动器</a> ·
   <a href="#延迟与性能">延迟测试</a>
 </p>
 
 ## 开始游玩
 
-1. 把压缩包解压到有写入权限的文件夹。Windows 双击 `EVAC PC LABEL.exe`，Linux 运行 `EVAC PC LABEL`。点右上角的 **CN** 切换中文。
-2. [查一下游戏支持的版本](#支持游戏)。在启动器里选中游戏，点「游戏数据…」，选择游戏目录、光盘镜像或 ROM 压缩包。街机版还需安装对应的 Recomp 程序。
+1. 把压缩包解压到有写入权限的文件夹。Windows 双击 `EVAC PC LABEL.exe`，Linux 运行 `EVAC PC LABEL`。点右上角的地球图标切换中文。
+2. [查看支持的游戏版本](#支持游戏)。点右上角的齿轮，打开「游戏数据」，选择游戏目录、光盘镜像或 ROM 压缩包，再点「保存设置」。街机版还需在「详情 → 运行版本」里安装对应的 Recomp 程序。
 3. 点「启动游戏」。第一次启动要校验文件，会慢一些。
 
 <p align="center">
   <a href="docs/images/launcher.png"><img src="docs/images/launcher.png" width="720" alt="游戏库中的全部 16 张卡片，已选中《最大往生》，左下角可切换 EVAC 与 eandis 版"></a><br>
-  <em><a href="#新版启动器预览">v0.11.4 启动器预览</a> · 16 款游戏及版本一览。v0.11.3 仍使用旧版界面。</em>
+  <em><a href="#启动器">启动器中的 16 款游戏</a> · 点击卡片左下角的版本名即可切换版本。</em>
 </p>
 
 ## 支持游戏
@@ -48,14 +48,14 @@ EVAC PC LABEL 是一个开源的经典 STG 移植项目。用同一个 PC 启动
 
 游戏文件也可以直接放进 `game-data/` 下的对应文件夹。例如《虫姬二》的 `default.xex` 和 `media/` 都放在 `game-data/futari/` 里。放好后回到启动器按 `F5` 刷新。
 
-Windows 下用 `tools/Extract-Xbox360.exe` 解包 Xbox 360 ISO，`tools/Extract-XBLA.exe` 解包 XBLA，`tools/Extract-PS4.exe` 解包 PS4 PKG。Linux 可从「游戏数据…」导入。[v0.11.3 解包与 DLC 说明](https://github.com/zxl0714/EVAC-PC-LABEL/blob/v0.11.3/docs/GAME_DATA.md)
+Windows 下用 `tools/Extract-Xbox360.exe` 解包 Xbox 360 ISO，`tools/Extract-XBLA.exe` 解包 XBLA，`tools/Extract-PS4.exe` 解包 PS4 PKG。Linux 下选中游戏后，从「设置 → 游戏数据 → 更多操作…」导入。[解包与 DLC 说明](docs/GAME_DATA.md)
 
 PS2 和 PS4 游戏需要 Vulkan 1.3。Xbox 360 游戏在 Windows 上使用 Direct3D 12 或 Vulkan，在 Linux 上使用 Vulkan。[Linux 系统要求（英文）](docs/LINUX.md#run)
 
 ## 配置与存档
 
-- **改键**　方向键移动，`Z`、`X`、`C`、`V` 对应手柄的四个主按钮，`Enter` 是 Start。点「输入设置」可修改键盘、手柄和摇杆的按键。[按键与游戏设置](https://github.com/zxl0714/EVAC-PC-LABEL/blob/v0.11.3/docs/SETTINGS.md#配置与操作)
-- **PS2 存档**　游戏中按 `F5` 打开即时存档菜单。要导入记忆卡存档，点「游戏数据… → 导入记忆卡存档…」，选择和游戏地区一致的 `.psu` 文件，再进游戏读档。
+- **改键**　方向键移动，`Z`、`X`、`C`、`V` 对应手柄的四个主按钮，`Enter` 是 Start。在「设置 → 输入设置」里修改键盘、手柄和摇杆按键。[按键与游戏设置](docs/SETTINGS.md#配置与操作)
+- **PS2 存档**　游戏中按 `F5` 打开即时存档菜单。要导入记忆卡存档，选中游戏，打开「设置 → 游戏数据 → 更多操作… → 导入记忆卡存档…」，选择同一款游戏、同一地区的 `.psu` 文件，再进游戏读档。
 - **社区排行榜**　联网默认开启，无须注册。第一次玩之前，记得把右上角的 `Player` 改成自己的昵称并保存。[查看支持的榜单和录像功能](docs/SETTINGS.md#社区排行榜)
 
 ## 更新
@@ -68,11 +68,9 @@ PS2 和 PS4 游戏需要 Vulkan 1.3。Xbox 360 游戏在 Windows 上使用 Direc
 
 游戏打不开，先[检查文件和版本](docs/GAME_DATA.md#无法识别时怎么检查)。Windows 提示 Vulkan 错误时，参见 [Vulkan 启动问题](docs/SETTINGS.md#windows-上排查-vulkan-启动失败)。
 
-需要帮忙排查时，选中出问题的游戏，点「上传日志」。新版启动器的入口在「设置 → 反馈 / 提交 Bug」。请把上传后拿到的编号发到 [GitHub Issues](https://github.com/zxl0714/EVAC-PC-LABEL/issues)，写明游戏、模式和出问题前的操作。
+选中出问题的游戏，打开「设置 → 反馈 / 提交 Bug」，填写说明后提交。请把报告编号发到 [GitHub Issues](https://github.com/zxl0714/EVAC-PC-LABEL/issues)，写明游戏、模式和出问题前的操作。
 
-## 新版启动器预览
-
-以下是 `main` 分支上的改动，计划随 v0.11.4 发布。
+## 启动器
 
 | [卡片右下角的详情（Details）](docs/images/launcher-details.png) | [齿轮 → 游戏数据（Game data）](docs/images/launcher-data.png) |
 | --- | --- |
