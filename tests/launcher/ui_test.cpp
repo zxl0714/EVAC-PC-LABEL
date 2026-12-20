@@ -2577,6 +2577,13 @@ void CommunityChecks(const std::string& url) {
   });
   app.OpenGamePage(app.selected);
   Require(restored,"Reopening details lost the replay or guide selection");
+  // Start with a restorable owner rectangle even on small CI desktops.
+  // Opening the pane computes its dock edge and overlap from this rectangle.
+  const RECT ownerBounds=FitToWorkArea({24,36,1074,861});
+  Require(SetWindowPos(app.hwnd,nullptr,ownerBounds.left,ownerBounds.top,
+                       ownerBounds.right-ownerBounds.left,ownerBounds.bottom-ownerBounds.top,
+                       SWP_NOACTIVATE|SWP_NOZORDER),"Could not size library for docking");
+  QApplication::processEvents();
   auto sideIcon=app.layout.side_button();
   frame.Click(sideIcon);
   QApplication::processEvents();
@@ -2589,8 +2596,6 @@ void CommunityChecks(const std::string& url) {
   side->findChild<QTabBar*>("guideEditions")->setCurrentIndex(0);
   side->findChild<QTabBar*>("guideEditions")->setCurrentIndex(1);
   sections->setCurrentIndex(1);
-  SetWindowPos(app.hwnd,nullptr,24,36,1050,825,SWP_NOACTIVATE|SWP_NOZORDER);
-  QApplication::processEvents();
   // Exercise the actual Win32 pump, without a nested Qt exec().
   const auto deadline=GetTickCount64()+4000;
   while(GetTickCount64()<deadline && !side->findChild<QLabel*>("scoreShip")) {
