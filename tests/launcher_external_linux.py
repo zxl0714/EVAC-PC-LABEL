@@ -1,5 +1,6 @@
 """Exercise the Linux launcher against the directory layouts shipped by external projects."""
 from pathlib import Path
+import configparser
 import json
 import os
 import select
@@ -55,10 +56,24 @@ class ExternalLaunchTest(unittest.TestCase):
                 (folder / directory).mkdir()
                 self.assertEqual(self.launch(game), [str(folder), f"--game_data_root={data}"])
                 self.assertEqual(list((folder / directory).iterdir()), [])
+                upgraded = config.read_bytes()
+                ini = configparser.ConfigParser(interpolation=None)
+                ini.read_string(upgraded.decode("utf-8"))
+                self.assertEqual(ini[f"game.{game}"]["data_dir"], str(data))
+                self.assertEqual(ini[f"game.{game}"]["linux_provider"], f"cerroverb.{game}")
+                self.assertFalse(ini.getboolean("xbox360_intro", "enabled"))
+                copies = list((self.root / "backups/config").glob("*/config.ini"))
+                self.assertIn(before, [path.read_text() for path in copies])
                 self.assertEqual(self.launch(game)[0], str(folder))
-                self.assertEqual(config.read_text(), before)
+                self.assertEqual(config.read_bytes(), upgraded)
+                self.assertCountEqual((self.root / "backups/config").glob("*/config.ini"), copies)
                 self.assertEqual(save.read_bytes(), b"original")
                 self.assertIn("--profile", self.launch(game, "--profile", "other", success=False))
+                config.write_text(before + f"cerroverb_display=true\n[game.{game}.display]\n"
+                                  "fullscreen=false\nwindow_width=1280\nwindow_height=720\nvsync=true\n")
+                self.assertEqual(self.launch(game)[2:], ["--fullscreen=false", "--window_width=1280",
+                                                        "--window_height=720", "--renut_vsync=true"])
+                self.assertEqual(save.read_bytes(), b"original")
 
     def test_existing_native_data_is_never_replaced(self):
         folder = self.root / "external/espgaluda2-recomp"

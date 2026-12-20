@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <fstream>
 #include <random>
+#include <regex>
 #include <thread>
 #ifdef _WIN32
 #include <miniz.h>
@@ -21,16 +22,11 @@ void DownloadProvider(const ProgramAsset& asset,const fs::path& path);
 }
 std::vector<const Provider*> RegisteredProviders(std::string_view edition) {
   std::vector<const Provider*> result;
-  for(const auto& p:BundledProviders()) {
-#ifdef __linux__
-    // Linux loads bundled native entries together with local registrations.
-    if(p.adapter==Adapter::Native)continue;
-#endif
+  for(const auto& p:ActiveBundled()) {
+    if(p.adapter==Adapter::Native && !nativeRegistry.providers.empty())continue;
     if(p.edition==edition)result.push_back(&p);
   }
-#ifdef __linux__
   for(const auto& p:nativeRegistry.providers)if(p.edition==edition)result.push_back(&p);
-#endif
   return result;
 }
 
@@ -130,6 +126,11 @@ update::Release ProviderRelease(const Provider& p,std::string_view json) {
   const auto doc=nlohmann::json::parse(json);
   update::Release release;
   release.tag=doc.at("tag_name").get<std::string>();
+  if(auto it=doc.find("published_at");it!=doc.end() && it->is_string()) {
+    auto date=it->get<std::string>();
+    if(date.size()==20 && date.find_first_not_of("0123456789-T:Z")==date.npos)
+      release.publishedAt=std::move(date);
+  }
   Require(!doc.value("draft",false) && !doc.value("prerelease",false) && VersionOf(release.tag).has_value(),"Invalid release");
   for(const auto& item:doc.at("assets")) {
     const auto name=item.at("name").get<std::string>();
@@ -147,18 +148,38 @@ update::Release ProviderRelease(const Provider& p,std::string_view json) {
   return release;
 }
 
-void InstallPackage(const fs::path& root,const Provider& p,const update::Release& release,const fs::path& package) {
-  Require(release.program && fs::file_size(package)==release.program->bytes &&
-          Sha256(package)==release.program->sha256,"Provider package SHA-256 mismatch");
+LocalPackage InspectPackage(const fs::path& package) {
+  Require(fs::is_regular_file(package) && fs::file_size(package)<=128ull<<20,"Expected a release archive up to 128 MiB");
+  LocalPackage found;
+  found.release.program=update::ProgramAsset{"",Sha256(package),fs::file_size(package)};
   auto files=Unpack(package);
-  const auto exe=p.builds.at(kProviderTarget);
-  std::optional<std::string> prefix;
-  for(const auto& [path,bytes]:files) {
-    if(path!=exe && !path.ends_with("/"+exe))continue;
-    Require(!prefix && !bytes.empty(),"Ambiguous or empty executable");
-    prefix=path.substr(0,path.size()-exe.size());
+  for(const auto& game:LauncherCatalogue())for(auto* p:GameProviders(game.id)) {
+    const auto& exe=p->builds.at(kProviderTarget);
+    for(auto& [path,bytes]:files)if(!bytes.empty() && (path==exe || path.ends_with("/"+exe))) {
+      Require(!found.provider,"More than one matching program in this archive");
+      found.provider=p;
+    }
   }
-  Require(prefix.has_value(),"Expected program missing from package");
+  Require(found.provider,"No registered executable for this platform");
+  std::smatch m;
+  const auto name=Utf8(package.filename());
+  if(std::regex_search(name,m,std::regex(R"((?:^|[^0-9.])([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)(?:[^0-9]|$))")))
+    found.release.tag="v"+m[1].str();
+  return found;
+}
+
+namespace {
+bool ProgramFile(const std::string& name,const std::string& exe) {
+  const bool top=name.find('/')==name.npos;
+  return name==exe || name=="tools/extract-xiso/extract-xiso" || name=="tools/extract-xiso/extract-xiso.exe" ||
+    (top && (name.ends_with(".dll") || name.ends_with(".so") || name=="gamecontrollerdb.txt" ||
+    name=="CHANGES.txt" || name=="README.txt" || name=="README.md" || name.starts_with("LICENSE") ||
+    name=="THIRD_PARTY_NOTICES.md" || name=="evac-version.txt")) ||
+    (name.starts_with("licenses/") && name.ends_with(".txt")) || name=="tools/extract-xiso/LICENSE.TXT" ||
+    name=="translation/english.tsv" || name=="translation/CHANGES.txt" || name=="translation/README.txt";
+}
+void ReplaceFiles(const fs::path& root,const Provider& p,Files files,std::set<std::string> remove={}) {
+  const auto exe=p.builds.at(kProviderTarget);
   const auto dest=Destination(root,p);
   Temp temp(dest);
   struct Change {fs::path target,source,backup;bool moved{},placed{};};
@@ -176,37 +197,115 @@ void InstallPackage(const fs::path& root,const Provider& p,const update::Release
     if(executable)fs::permissions(slot,fs::perms::owner_exec,fs::perm_options::add);
 #endif
   };
-  for(const auto& [path,bytes]:files) {
-    if(!path.starts_with(*prefix))continue;
-    const auto name=path.substr(prefix->size());
-    const bool executable=name==exe || name=="tools/extract-xiso/extract-xiso" || name=="tools/extract-xiso/extract-xiso.exe";
-    const bool top=name.find('/')==name.npos;
-    // Never import ROMs, saves, per-user settings or arbitrary subdirectories.
-    if(!executable && !(top && (name.ends_with(".dll") || name.ends_with(".so") || name=="gamecontrollerdb.txt" ||
-         name=="CHANGES.txt" || name=="README.txt" || name=="README.md" || name.starts_with("LICENSE") ||
-         name=="THIRD_PARTY_NOTICES.md" || (name.ends_with(".toml") && !fs::exists(dest/name)))) &&
-         !(name.starts_with("licenses/") && name.ends_with(".txt")) && name!="tools/extract-xiso/LICENSE.TXT" &&
-         name!="translation/english.tsv" && name!="translation/CHANGES.txt" && name!="translation/README.txt")continue;
-    stage(name,bytes.data(),bytes.size(),executable);
-  }
-  const auto receipt=p.id+" "+release.tag+" "+std::to_string(files.at(*prefix+exe).size())+"\n";
-  stage("evac-version.txt",receipt.data(),receipt.size());
   GameSession session(root);
+  const auto previous=dest/".evac-previous",next=temp.path/"next",prior=temp.path/"prior";
+  Require(!IsLinkedPath(previous),"Linked rollback directory");
+  const bool updating=fs::is_regular_file(dest/exe);
+  auto manifest=nlohmann::json::object();
+  auto remember=[&](const std::string& name) {
+    if(!updating || !ProgramFile(name,exe))return;
+    auto file=dest/name;
+    if(!fs::exists(file)){manifest[name]=nullptr;return;}
+    fs::create_directories((next/name).parent_path());
+    fs::copy_file(file,next/name);
+    manifest[name]=Sha256(next/name);
+  };
+  for(auto& [name,bytes]:files) {
+    if(!ProgramFile(name,exe) && !(name.find('/')==name.npos && name.ends_with(".toml") && !fs::exists(dest/name)))continue;
+    stage(name,bytes.data(),bytes.size(),name==exe || name.starts_with("tools/extract-xiso/extract-xiso"));
+    remember(name);
+  }
+  for(auto& name:remove) {
+    stage(name,"",0);
+    changes.back().source.clear();
+    remember(name);
+  }
+  if(updating) {
+    std::ofstream out(next/"index.json");
+    out<<nlohmann::json{{"provider",p.id},{"files",manifest}}.dump();
+    out.close();
+    Require(bool(out),"Cannot write program backup");
+  }
+  bool saved=false;
   try {
     for(auto& c:changes) {
       fs::create_directories(c.target.parent_path());
       if(fs::exists(c.target)){fs::rename(c.target,c.backup);c.moved=true;}
-      fs::rename(c.source,c.target);c.placed=true;
+      if(!c.source.empty()){fs::rename(c.source,c.target);c.placed=true;}
+    }
+    if(updating) {
+      if(fs::exists(previous)){
+        const auto index=previous/"index.json";
+        Require(fs::is_regular_file(index) && !IsLinkedPath(index) && fs::file_size(index)<=256*1024 &&
+                nlohmann::json::parse(std::ifstream(index)).at("provider")==p.id,"Unrecognized backup directory");
+        fs::rename(previous,prior);saved=true;
+      }
+      fs::rename(next,previous);
     }
   } catch(...) {
+    if(saved) {
+      std::error_code ec;
+      fs::rename(prior,previous,ec);
+      temp.keep=bool(ec);
+    }
     for(auto it=changes.rbegin();it!=changes.rend();++it) {
       std::error_code ec;
       if(it->placed)fs::remove(it->target,ec);
       if(it->moved)fs::rename(it->backup,it->target,ec);
       if(ec)temp.keep=true;
     }
+    if(temp.keep)throw std::runtime_error("Automatic rollback incomplete. Recovery files: "+Utf8(temp.path));
     throw;
   }
+}
+
+}
+void InstallPackage(const fs::path& root,const Provider& p,const update::Release& release,const fs::path& package) {
+  Require(release.program && VersionOf(release.tag) && fs::file_size(package)==release.program->bytes &&
+          release.program->bytes<=128ull<<20 && Sha256(package)==release.program->sha256,"Provider package SHA-256 mismatch");
+  auto files=Unpack(package);
+  const auto exe=p.builds.at(kProviderTarget);
+  std::optional<std::string> prefix;
+  for(const auto& [path,bytes]:files) {
+    if(path!=exe && !path.ends_with("/"+exe))continue;
+    Require(!prefix && !bytes.empty(),"Ambiguous or empty executable");
+    prefix=path.substr(0,path.size()-exe.size());
+  }
+  Require(prefix.has_value(),"Expected program missing from package");
+  const auto receipt=p.id+" "+release.tag+" "+std::to_string(files.at(*prefix+exe).size())+"\n";
+  Files ready;
+  for(auto& [path,bytes]:files)if(path.starts_with(*prefix))ready.emplace(path.substr(prefix->size()),std::move(bytes));
+  ready["evac-version.txt"]=std::vector<char>(receipt.begin(),receipt.end());
+  ReplaceFiles(root,p,std::move(ready));
+}
+bool HasRollback(const fs::path& root,const Provider& p) {
+  try {return fs::is_regular_file(Destination(root,p)/".evac-previous/index.json");}
+  catch(...){return false;}
+}
+void RollbackPackage(const fs::path& root,const Provider& p) {
+  const auto dir=Destination(root,p)/".evac-previous";
+  Require(!IsLinkedPath(dir) && !IsLinkedPath(dir/"index.json") && fs::file_size(dir/"index.json")<=256*1024,
+          "Invalid program backup");
+  auto doc=nlohmann::json::parse(std::ifstream(dir/"index.json"));
+  const auto exe=p.builds.at(kProviderTarget);
+  Require(doc.at("provider")==p.id && doc.at("files").is_object() && doc.at("files").contains(exe),"Incorrect program backup");
+  Files files;
+  std::set<std::string> remove;
+  uint64_t total=0;
+  for(auto& [name,hash]:doc.at("files").items()) {
+    Require(ProgramFile(name,exe) && name.find("..")==name.npos && name.find_first_of("\\:")==name.npos &&
+            DataChild(dir,name)==dir/name && !IsLinkedPath(dir/name),"Invalid program backup path");
+    if(hash.is_null()){remove.insert(name);continue;}
+    const auto size=fs::file_size(dir/name);
+    Require(size<=512ull*1024*1024-total && Sha256(dir/name)==hash.get<std::string>(),"Program backup damaged");
+    total+=size;
+    auto& bytes=files[name];
+    bytes.resize(size);
+    std::ifstream input(dir/name,std::ios::binary);
+    Require(bool(input.read(bytes.data(),size)),"Cannot read program backup");
+  }
+  Require(files.contains(exe) && !files.at(exe).empty(),"Missing backup program");
+  ReplaceFiles(root,p,std::move(files),std::move(remove));
 }
 
 bool ProviderState::Newer() const {
@@ -252,62 +351,83 @@ std::string InstalledTag(const fs::path& dir,const Provider& p) {
   }
   return {};
 }
-std::string CheckLatest(const fs::path& root,const Provider& p) {
+fs::path CacheFile(const fs::path& root,const Provider& p) {
   const auto base=root/"user-data";
   Require(!IsLinkedPath(base),"Linked update cache");
   const auto file=base/("provider-"+p.id+"-"+kProviderTarget+".cache");
   Require(!IsLinkedPath(file),"Linked provider cache");
-  std::string repository,tag;
-  update::State clock;
-  if(std::ifstream(file)>>repository>>clock.checked>>clock.attempted>>tag &&
-     repository==p.repository && VersionOf(tag)) {
-    if(!Due(clock,Now()))return tag;
-  } else {clock={};tag.clear();}
-  clock.attempted=Now();
+  return file;
+}
+void SaveLatest(const fs::path& root,const Provider& p,const Release& release,int64_t checked) {
   try {
-    tag=ProviderRelease(p,GithubLatest(p.repository)).tag;
-    clock.checked=clock.attempted;
-  } catch(const std::exception&) {
-    if(tag.empty())return {};
-  }
-  try {
-    Temp temp(base);
+    const auto file=CacheFile(root,p);
+    Temp temp(file.parent_path());
     auto staged=temp.path/"version";
     std::ofstream out(staged);
-    out<<p.repository<<" "<<clock.checked<<" "<<clock.attempted<<" "<<tag<<"\n";
+    // Keep the original four fields readable by older launchers.
+    out<<p.repository<<" "<<checked<<" "<<checked<<" "<<release.tag<<" "<<release.publishedAt<<"\n";
     out.close();
     if(out)fs::rename(staged,file);
-  } catch(const std::exception&) {}
-  return tag;
+  } catch(const std::exception&) {} // A read-only cache must not prevent an update.
+}
+ProviderState LocalState(const fs::path& root,const Provider& p) {
+  ProviderState state;
+  try {
+    const auto dir=Destination(root,p);
+    state.installed=fs::is_regular_file(dir/p.builds.at(kProviderTarget));
+    if(state.installed)state.version=InstalledTag(dir,p);
+    std::ifstream cache(CacheFile(root,p));
+    std::string repository,tag;
+    int64_t checked{},attempted{};
+    if(cache>>repository>>checked>>attempted>>tag && repository==p.repository && VersionOf(tag)) {
+      state.checked=checked;
+      state.latest=tag;
+      cache>>state.publishedAt;
+    }
+  } catch(const std::exception& e){state.error=e.what();}
+  return state;
 }
 }
-void ProviderUpdates::Check(const fs::path& root,bool online) {
-  std::vector<std::packaged_task<ProviderState()>> tasks;
+void ProviderUpdates::Check(const fs::path& root,bool online,bool startup) {
+  using Task=std::packaged_task<ProviderState()>;
+  std::vector<Task> reads,requests;
   for(const auto& game:LauncherCatalogue())for(auto* provider:GameProviders(game.id)) {
     if(checks.contains(provider->id) || installing==provider->id)continue;
-    tasks.emplace_back([root,p=*provider,online] {
-      ProviderState state;
+    reads.emplace_back([root,p=*provider]{return LocalState(root,p);});
+    auto pending=reads.back().get_future().share();
+    local.emplace(provider->id,pending);
+    requests.emplace_back([root,p=*provider,pending,online,startup,fetch=fetchLatest] {
+      auto state=pending.get();
+      if(!online || !state.installed || !state.error.empty())return state;
+      if(!startup && !Due({state.checked,state.checked,{},{}},Now()))return state;
       try {
-        const auto dir=Destination(root,p);
-        state.installed=fs::is_regular_file(dir/p.builds.at(kProviderTarget));
-        if(state.installed) {
-          state.version=InstalledTag(dir,p);
-          if(online && !state.version.empty())state.latest=CheckLatest(root,p);
-        }
-      } catch(const std::exception&) {}
+        const auto release=ProviderRelease(p,fetch?fetch(p.repository):GithubLatest(p.repository));
+        state.latest=release.tag;
+        state.publishedAt=release.publishedAt;
+        state.checked=Now();
+        SaveLatest(root,p,release,state.checked);
+      } catch(const std::exception& e){state.error=e.what();}
       return state;
     });
-    checks.emplace(provider->id,tasks.back().get_future());
+    checks.emplace(provider->id,requests.back().get_future());
   }
-  // One worker, no UI references. Closing the library never waits for GitHub.
-  if(!tasks.empty())std::thread([work=std::move(tasks)]() mutable {
-    for(auto& task:work)task();
+  // Publish every local install before waiting on any network request.
+  if(!reads.empty())std::thread([reads=std::move(reads),requests=std::move(requests)]() mutable {
+    for(auto& read:reads)read();
+    for(auto& request:requests)request();
   }).detach();
 }
 bool ProviderUpdates::Poll() {
   bool changed=false;
+  for(auto it=local.begin();it!=local.end();) {
+    if(it->second.wait_for(std::chrono::seconds(0))!=std::future_status::ready){++it;continue;}
+    states[it->first]=it->second.get();
+    changed=true;
+    it=local.erase(it);
+  }
   for(auto it=checks.begin();it!=checks.end();) {
     if(it->second.wait_for(std::chrono::seconds(0))!=std::future_status::ready){++it;continue;}
+    local.erase(it->first);
     states[it->first]=it->second.get();
     changed=true;
     it=checks.erase(it);
@@ -323,16 +443,41 @@ std::optional<update::Result> ProviderUpdates::FinishInstall() {
   auto result=install->Poll();
   if(result) {
     install.reset();
-    if(result->okay)states[installing]={true,result->release->tag,result->release->tag};
+    auto& state=states[installing];
+    if(result->okay) {
+      const auto& release=*result->release;
+      if(release.program && release.program->url.empty()) {
+        state.installed=true;state.version=release.tag;state.installFailed=false;state.error.clear();
+      } else state={true,release.tag,release.tag,Now(),release.publishedAt};
+    } else {
+      state.error=result->error;
+      state.installFailed=true;
+    }
     installing.clear();
   }
   return result;
 }
+void ProviderUpdates::RolledBack(const fs::path& root,const Provider& p) {
+  local.erase(p.id);checks.erase(p.id);
+  states[p.id]=LocalState(root,p);
+}
+void ProviderUpdates::InstallLocal(const fs::path& root,const Provider& p,update::Release release,fs::path file) {
+  Require(!install && VersionOf(release.tag),"Invalid release version");
+  local.erase(p.id);checks.erase(p.id);
+  states[p.id].error.clear();
+  install.emplace([root,p,release,file] {
+    InstallPackage(root,p,release,file);
+    return update::Result{true,release,{}};
+  });
+  installing=p.id;
+}
 void ProviderUpdates::Install(const fs::path& root,const Provider& p) {
   Require(!install,"Another installation is in progress");
+  local.erase(p.id);
   checks.erase(p.id);
-  install.emplace([root,p] {
-    auto release=ProviderRelease(p,GithubLatest(p.repository));
+  states[p.id].error.clear();
+  install.emplace([root,p,fetch=fetchLatest] {
+    auto release=ProviderRelease(p,fetch?fetch(p.repository):GithubLatest(p.repository));
     const auto dest=Destination(root,p);
     const auto local=VersionOf(InstalledTag(dest,p));
     Require(!local || *local<=*VersionOf(release.tag),"Refusing to downgrade provider");
@@ -340,6 +485,7 @@ void ProviderUpdates::Install(const fs::path& root,const Provider& p) {
     auto path=temp.path/"package";
     DownloadProvider(*release.program,path);
     InstallPackage(root,p,release,path);
+    SaveLatest(root,p,release,Now());
     return Result{true,release,{}};
   });
   installing=p.id;

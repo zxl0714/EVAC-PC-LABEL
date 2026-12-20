@@ -29,7 +29,8 @@ def snapshot():
                 'cmake/Configure.cmake', 'cmake/WindowsBuild.cmake', 'tools/collection/generate_catalogue.py',
                 'tools/collection/generate_artwork.py', 'tools/collection/product.py', 'tools/collection/launcher_receipt.py', 'tools/collection/toolchain.py',
                 'tools/ps4-extract.lock.json', 'tools/collection/ps4_extract_tools.py'}
-    explicit.update({'backends/ps2/iso_disc.cpp', 'backends/ps2/iso_disc.h',
+    explicit.update({'games/sdoj/community/replay_format.cpp', 'games/sdoj/community/replay_format.h',
+                     'backends/ps2/iso_disc.cpp', 'backends/ps2/iso_disc.h',
                      'backends/ps2/disc_image.cpp', 'backends/ps2/disc_image.h'})
     prefixes = ('third_party/ps2/libchdr/', 'common/', 'launcher/', 'tools/ps4-extract/', 'tools/xbla-extract/', 'tools/xbox360-extract/')
     # Cached names include files deleted locally before their removal is staged.

@@ -1,5 +1,6 @@
 #pragma once
 #include "launcher/sdoj_project.h"
+#include "launcher/provider_data.h"
 #include "launcher/external_program.h"
 #include "common/controller_bindings.h"
 #include "common/launch.h"
@@ -9,6 +10,9 @@
 #include <stdexcept>
 
 namespace cave::launcher {
+bool SharedSdojSave(const Ini& ini);
+std::string_view LaunchProfile(const fs::path& root,const Ini& ini,const Game& game,
+                               std::string_view profile,const fs::path& data,bool sessionHeld=false);
 bool SdojRecompHasInputBackend(const fs::path& directory);
 std::string DetectSdojInputBackend();
 
@@ -56,7 +60,7 @@ inline std::string RecompKey(const Binding& binding) {
 }
 
 inline LaunchSpec PrepareSdojRecomp(const fs::path& root,const Ini& ini,const fs::path& data_override,
-                                    unsigned display_dpi) {
+                                    unsigned display_dpi,std::string_view profile="default") {
   const auto& game=FindGame("sdoj");
   if(!PackageIncludesGame(root,game.id))throw std::runtime_error("This build does not include this game");
   LaunchSpec launch;
@@ -93,14 +97,33 @@ inline LaunchSpec PrepareSdojRecomp(const fs::path& root,const Ini& ini,const fs
   }
   if(settings.keyboard_p2[9].line)add("--keyboard_p2_back="+RecompKey(settings.keyboard_p2[9]));
 
+  // A separately configured Recomp directory is not an EVAC disc image.
+  auto separate=data_override.empty()?ProviderDataOverride(SdojProvider(),root,ini):fs::path{};
   // Explicitly sharing data is safe for the optical TU that both players support.
   // Otherwise upstream uses its own prepared data and first-run setup, including GoD.
-  if(fs::is_regular_file(launch.paths.data/"default.xex")) {
+  bool sharedDisc=false;
+  if(separate.empty() && fs::is_regular_file(launch.paths.data/"default.xex")) {
     VerificationCache cache(root);
     const auto data=InspectLaunchData(game,root,launch.paths.data,CheckLevel::Programs,cache);
     if(data.variant==game.title_update->id &&
-       (data.data_state==DataState::Verified || data.data_state==DataState::Unverified))
+       (data.data_state==DataState::Verified || data.data_state==DataState::Unverified)) {
       add("--game_data_root="+Utf8(data.data_dir));
+      sharedDisc=true;
+    }
+  }
+  if(!sharedDisc && separate.empty() && data_override.empty() &&
+     !fs::is_regular_file(launch.executable.parent_path()/"game_data"/"default.xex"))
+    separate=OtherCollectionData(SdojProvider(),root,ini);
+  if(!separate.empty()) {
+    if(!fs::is_regular_file(separate/"default.xex"))throw std::runtime_error("Missing default.xex in "+Utf8(separate));
+    launch.paths=Paths(root,game.id,separate);
+    ValidateOutputs(launch.paths);
+    add("--game_data_root="+Utf8(separate));
+  }
+  if(SharedSdojSave(ini)) {
+    if(profile!="default")throw std::runtime_error("Shared SDOJ saves require the default profile");
+    launch.paths=Paths(root,game.id,launch.paths.data,LaunchProfile(root,ini,game,profile,launch.paths.data,true));
+    add("--user_data_root="+Utf8(launch.paths.profile));
   }
   return launch;
 }

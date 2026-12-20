@@ -8,7 +8,13 @@ struct GuideText {
     return language==Language::Chinese?zh:language==Language::Japanese?ja:en;
   }
 };
-struct ModeGuide {std::string_view id;const char *edition,*mode;GuideText lives;};
+struct ModeGuide {
+  std::string_view id;
+  const char *edition,*mode;
+  GuideText lives;
+  // Keep each port's tab and saved selection keys while sharing the arcade rules.
+  const ModeGuide* arcade=nullptr;
+};
 struct GuideSource {std::string_view id;const char *site,*url;};
 inline constexpr GuideSource kGuideSources[]{
   {"futari","Shmups Wiki","https://shmups.wiki/library/Mushihimesama_Futari"},
@@ -44,6 +50,8 @@ inline constexpr GuideSource kGuideSources[]{
   {"ketsui","GAME Watch","https://game.watch.impress.co.jp/docs/news/1153397.html"},
   {"ketsui","電撃オンライン","https://dengekionline.com/elem/000/000/671/671559/index-2.html"},
   {"ketsui","atwiki","https://w.atwiki.jp/pecastg/pages/30.html"},
+  {"ketsui","atwiki","https://w.atwiki.jp/gcmatome/pages/3123.html"},
+  {"ketsui","atwiki","https://w.atwiki.jp/aniwotawiki/pages/14374.html"},
   {"ketsui","百度百科","https://bkso.baidu.com/item/%E7%BB%8A%E5%9C%B0%E7%8B%B1/0?fromModule=lemma_inlink"},
   {"ketsui","電撃オンライン","https://dengekionline.com/elem/000/000/671/671559/index-4.html"},
   {"ketsui","atwiki","https://w.atwiki.jp/aniwotawiki/pages/14375.html"},
@@ -61,8 +69,12 @@ inline constexpr GuideSource kGuideSources[]{
   {"feveron","GAME Watch","https://game.watch.impress.co.jp/docs/interview/1057481.html"},
   {"garegga","Shmups Wiki","https://shmups.wiki/library/Battle_Garegga"},
   {"garegga","Shmups Wiki","https://shmups.wiki/library/Battle_Garegga/Stages"},
+  {"garegga","Shmups Wiki","https://www.shmups.wiki/library/Battle_Garegga/Advanced_Rank"},
+  {"garegga","Battle Garegga Wiki","https://wikiwiki.jp/garegga/Battle%20Garegga/%E3%83%A9%E3%83%B3%E3%82%AF"},
   {"garegga","atwiki","https://w.atwiki.jp/pecastg/pages/29.html"},
   {"garegga","note","https://note.com/cygm/n/ne6d231051090"},
+  {"garegga","note","https://note.com/massan_gabagaba/n/nfdf7ff4af803"},
+  {"garegga","あたっく系","https://khex.blog42.fc2.com/blog-entry-757.html"},
   {"garegga","M2 Shot Triggers","https://m2stg.com/en/battle-garegga/ps4/manual/5.php"},
   {"garegga","AUTOMATON","https://automaton-media.com/articles/impressionjp/20170126-39132/"},
   {"espgaluda","Shmups Wiki","https://shmups.wiki/library/Espgaluda"},
@@ -80,6 +92,7 @@ inline constexpr GuideSource kGuideSources[]{
   {"daioujou-ps2","Shmups Wiki","https://shmups.wiki/library/DoDonPachi_DaiOuJou"},
   {"daioujou-ps2","YouTube","https://www.youtube.com/watch?v=Ql79hl1v_vc"},
   {"daioujou-ps2","Shmuplations","https://shmuplations.com/scorer2/"},
+  {"daioujou-ps2","4Gamer","https://www.4gamer.net/games/042/G004287/20101007030/"},
   {"daioujou-ps2","ARIKA","https://www.arika.co.jp/product/ddd_hp/ddd_original.html"},
   {"daioujou-ps2","WikiWiki","https://wikiwiki.jp/daioujo/%E3%83%87%E3%82%B9%E3%83%AC%E3%83%BC%E3%83%99%E3%83%AB%E3%83%A2%E3%83%BC%E3%83%89"},
   {"esprade-arcade","Shmups Wiki","https://shmups.wiki/library/ESP_Ra.De."},
@@ -88,13 +101,13 @@ inline constexpr GuideSource kGuideSources[]{
 inline constexpr GuideText guide_unknown{"此模式的默认奖命分数尚未核实。请以游戏内设置为准。",
      "このモードの初期エクステンド設定は未確認です。ゲーム内の設定をご確認ください。",
      "Default extend thresholds are unconfirmed. Check the in-game settings."};
-inline constexpr GuideText guide_house{"五面中Boss后，用射击或激光打掉藏有 1UP 的房屋。放过雷的话，等雷的效果结束再打掉房屋。",
-     "5面中ボス後、1UPが隠された建物をショットかレーザーで壊す。ボムを使った場合は効果が切れてから壊そう。",
-     "After the stage 5 midboss, destroy the 1UP house with shot or laser. If you used a bomb, wait for its effect to end first."};
+inline constexpr GuideText guide_house{"五面中Boss后，在没有雷的效果时，用射击或激光击破指定房屋即可获得 1UP。",
+     "5面中ボス後、ボムの効果が出ていない状態で特定の家をショットかレーザーで壊すと1UPが出現。",
+     "After the stage 5 midboss, destroy the designated house with shot or laser while no bomb is active to reveal a 1UP."};
 inline constexpr GuideText guide_health{"三面横向段末先破坏较大的石像可小补。四面用式神击破中Boss补一格，五面Boss前击破战车可小补。",
      "3面の横スクロール区間末尾で大きな石像を先に壊すと小回復。4面中ボスを式神で倒すと1ゲージ、5面ボス前の戦車で小回復。",
      "Break the larger statue first in stage 3. Kill the stage 4 midboss with the spirit for one bar and the stage 5 tank for a small refill."};
-inline constexpr GuideText guide_white{"1000 万、3000 万。四面中Boss先拆两侧，再用非炸弹攻击击破中央。二周目无 miss 或无炸弹过关可补一命。",
+inline constexpr GuideText guide_white{"1000 万、3000 万。四面中Boss先拆两侧，再击破中央部件，最后一击不能用雷。二周目无 miss 或不放雷过关可补一命。",
      "1000万点と3000万点。4面中ボスの左右を壊し、中央はボム以外で倒す。2周目はノーミスかノーボムで面クリアすると1機追加。",
      "10M and 30M. Break both sides of the stage 4 midboss before finishing the center without a bomb. In loop two, clear without a miss or without a bomb for a life."};
 inline constexpr GuideText guide_espLife{"400 万、800 万。四面大型飞机出现前，留意画面右侧高速列车车顶的 1UP。",
@@ -109,27 +122,29 @@ inline constexpr GuideText guide_ibaraLife{"默认每 100 万分奖一命。四�
 inline constexpr GuideText guide_ibara_Arcade_life{"默认每 100 万分。Extended 的 1-4 和 2-4 都能拆中Boss两翼取 1UP。",
      "初期設定は100万点ごと。Extendedでは1-4と2-4の両方で中ボスの両翼端を壊して1UPを狙える。",
      "Every 1M. In Extended both 1-4 and 2-4 offer the wingtip extend."};
-inline constexpr GuideText guide_dodonpachi_World_life{"600 万、2000 万。三面飞艇两侧六个橙色部件全破，再不用炸弹打掉末端设施。一周目和二周目都可取。",
+inline constexpr GuideText guide_dodonpachi_World_life{"600 万、2000 万。三面飞艇两侧六个橙色部件全破，再在不放雷的情况下击破末端设施。一周目和二周目都可取。",
      "600万点と2000万点。3面飛行船の両側の橙色パーツ6個を壊し、奥の施設をノーボムで撃破。両周で取得可能。",
      "6M and 20M. Break all six orange airship parts and destroy the final structure without bombing in either loop’s stage 3."};
 inline constexpr GuideText guide_dodonpachi_World_life_8{"一周目一币通关，满足以下一项：miss 不超过两次、5000 万分、四面蜂全收，或 A/B/C 机最大 HIT 达 270/300/330。2-3 飞艇仍有 1UP。",
      "1周目を1コインでクリアし、ミス2回以内、5000万点、4面分の蜂全回収、A/B/Cで最大270/300/330HITのいずれかを達成。2-3にも1UPあり。",
      "One credit plus any one of these: at most two deaths, 50M, four perfect bee stages, or 270/300/330 hits for A/B/C. The 2-3 airship gives a 1UP."};
 
+inline constexpr ModeGuide whiteLabel{"daioujou","White Label","Arcade",guide_white};
+inline constexpr ModeGuide espRaDeArcade{"esprade","ESP Ra.De. Ψ","Arcade",guide_espLife};
 inline constexpr ModeGuide kModeGuides[]{
   // futari
   {"futari","Ver.1.5","Original",
-    {"3500 万、1 亿。五面中Boss后，等炸弹效果消失再击破藏有 1UP 的房屋。",
-     "3500万点と1億点。5面中ボス後、ボムの効果が切れてから1UPの家を壊す。",
-     "35M and 100M. Destroy the stage 5 house after the midboss with no bomb active."}},
+    {"3500 万、1 亿。五面中Boss后，在没有雷的效果时，用射击或激光击破指定房屋即可获得 1UP。",
+     "3500万点と1億点。5面中ボス後、ボムの効果が出ていない状態で特定の家をショットかレーザーで壊すと1UPが出現。",
+     "35M and 100M. After the stage 5 midboss, destroy the designated house with shot or laser while no bomb is active to reveal a 1UP."}},
   {"futari","Ver.1.5","Maniac",
-    {"1 亿、2.5 亿。五面另有房屋 1UP，击破时不要放炸弹。",
-     "1億点と2億5000万点。5面の家の1UPはボムを使わずに取る。",
-     "100M and 250M. The stage 5 house also gives a 1UP without a bomb."}},
+    {"1 亿、2.5 亿。五面中Boss后，在没有雷的效果时，用射击或激光击破指定房屋即可获得 1UP。",
+     "1億点と2億5000万点。5面中ボス後、ボムの効果が出ていない状態で特定の家をショットかレーザーで壊すと1UPが出現。",
+     "100M and 250M. After the stage 5 midboss, destroy the designated house with shot or laser while no bomb is active to reveal a 1UP."}},
   {"futari","Ver.1.5","Ultra",
-    {"2.5 亿、6.5 亿。五面还有房屋 1UP，炸弹生效期间击破则不会出现。",
-     "2億5000万点と6億5000万点。5面の家はボムの効果中に壊すと1UPが出ない。",
-     "250M and 650M. Avoid bombing the stage 5 extend house."}},
+    {"2.5 亿、6.5 亿。五面中Boss后，在没有雷的效果时，用射击或激光击破指定房屋即可获得 1UP。",
+     "2億5000万点と6億5000万点。5面中ボス後、ボムの効果が出ていない状態で特定の家をショットかレーザーで壊すと1UPが出現。",
+     "250M and 650M. After the stage 5 midboss, destroy the designated house with shot or laser while no bomb is active to reveal a 1UP."}},
   {"futari","Black Label","Original",
     guide_house},
   {"futari","Black Label","Maniac",
@@ -163,7 +178,7 @@ inline constexpr ModeGuide kModeGuides[]{
     guide_unknown},
   // sdoj
   {"sdoj","Arcade HD","",
-    {"默认 8 亿、18 亿。四面中Boss战不使用炸弹或自动炸弹，击破后掉落 1UP。",
+    {"默认 8 亿、18 亿。四面中Boss战不能放雷，也不能触发自动雷，击破后掉落 1UP。",
      "初期設定は8億点と18億点。4面中ボスをオートボムも含めノーボムで倒すと1UP。",
      "Default thresholds are 800M and 1.8B. Beat the stage 4 midboss without bombs or auto-bombs for a 1UP."}},
   {"sdoj","Ver.1.5","",
@@ -185,7 +200,7 @@ inline constexpr ModeGuide kModeGuides[]{
      "Health items refill the life gauge."}},
   // ketsui
   {"ketsui","Arcade","Loop 1",
-    {"2000 万、4500 万。三面中Boss要无炸弹手拆所有部件，粉色环弹炮台留到最后。五面中Boss前无雷击破A机和B机的同型机各一架。",
+    {"2000 万、4500 万。三面中Boss战中不放雷，手动拆掉所有部件，粉色环弹炮台留到最后。五面中Boss前，在不放雷的情况下击破A机和B机的同型机各一架。",
      "2000万点と4500万点。3面中ボスは桃色の円弾砲台を最後にして全パーツを自力でノーボム破壊。5面中ボス前の自機型2機もノーボムで倒す。",
      "20M and 45M. Without bombs dismantle the stage 3 battleship manually, leaving the pink ring turret last. Destroy both mimics before the stage 5 midboss without bombs."}},
   {"ketsui","Deathtiny","DEATH TROY",
@@ -197,26 +212,25 @@ inline constexpr ModeGuide kModeGuides[]{
      "全1周。各面クリア時に「5」のチップが最も多ければ1UP。「1UP EXTEND OK!」の表示を確認しよう。",
      "One loop. Earn an extra life at stage clear if 5-chips are your most collected chip value. Watch for 1UP EXTEND OK!"}},
   {"ketsui","Arcade","Omote · Loop 2",
-    {"一周目不续关，miss 次数和炸弹使用次数之和不超过 6。",
+    {"一周目不续关，miss 次数和放雷次数之和不超过 6。",
      "1周目をノーコンティニュー、ミスとボムの合計6回以内でクリアする。",
      "Clear on one credit with at most six combined deaths and bombs."}},
   {"ketsui","Arcade","Ura · Loop 2",
-    {"一周目不续关、无 miss、无炸弹，至少 1.2 亿分。",
+    {"一周目不续关、无 miss、不放雷，至少 1.2 亿分。",
      "1周目をノーミス・ノーボム・ノーコンティニューで1億2000万点以上。",
      "Clear loop one with at least 120M, no continues, deaths or bombs."}},
   // daioujou
-  {"daioujou","White Label","Arcade",
-    guide_white},
+  whiteLabel,
   {"daioujou","Black Label","1 Loop",
-    {"2000 万、5000 万。四面先拆中Boss两侧，再非炸弹击破中央。",
+    {"2000 万、5000 万。四面先拆中Boss两侧，再击破中央部件，最后一击不能用雷。",
      "2000万点と5000万点。4面は両脇を壊して中央をボム以外で撃破。",
      "20M and 50M. Break both sides of the stage 4 midboss, then destroy the center without a bomb."}},
   {"daioujou","Black Label","2 Loops",
-    {"2000 万、5000 万。四面先拆中Boss两侧，再非炸弹击破中央。二周目以零残机进入且无 miss 过关可补命，2-4 已取隐藏命时除外。",
+    {"2000 万、5000 万。四面先拆中Boss两侧，再击破中央部件，最后一击不能用雷。二周目以零残机进入且无 miss 过关可补命，2-4 已取隐藏命时除外。",
      "2000万点と5000万点。4面は両脇を壊して中央をボム以外で撃破。2周目は残機0で面を開始しノーミスクリアで1機追加。2-4の隠し1UP取得時は対象外。",
      "20M and 50M. Break both sides of the stage 4 midboss, then destroy the center without a bomb. Start a second-loop stage with no spares and clear without dying for a life, except after taking the 2-4 extend."}},
   {"daioujou","Arcade","DoDonPachi III",
-    {"二周目最多带入 3 个残机，取决于一周目的 miss、炸弹和蜂收集。二周目须同时无 miss、无炸弹过关才能奖命。",
+    {"二周目最多带入 3 个残机，取决于一周目的 miss 次数、放雷次数和蜂的收集情况。二周目须同时无 miss、不放雷过关才能奖命。",
      "2周目への持ち越しはミス数・ボム数・蜂の回収状況で最大3機。2周目はノーミスかつノーボムで面クリアすると1機追加。",
      "Up to three spares carry over based on misses, bombs and bees. Clear a second-loop stage without either a miss or a bomb to extend."}},
   {"daioujou","Arrange","Arrange S · Shotia",
@@ -224,16 +238,15 @@ inline constexpr ModeGuide kModeGuides[]{
      "中ボスとボス撃破でエクステンド。最大19機。残機が多いほど弾が速くなる。",
      "Midbosses and bosses give lives, up to 19. Larger stocks accelerate bullets."}},
   {"daioujou","Arrange","Arrange L · Leinyan",
-    {"击破面末Boss奖命，最多 9 命。自动炸弹和自动 Hyper 会显著降低 Rank。",
+    {"击破面末Boss奖命，最多 9 命。自动雷和自动 Hyper 会显著降低 Rank。",
      "ボス撃破でエクステンド、最大9機。オートボムとオートハイパーはランクを大きく下げる。",
      "Boss kills give lives up to 9. Automatic bombs and Hypers lower rank sharply."}},
   {"daioujou","Arrange","Arrange EX · Exy",
-    {"中Boss和Boss均可奖命。无 miss 或无炸弹过关还可加命，最多同时持有 20 命。",
+    {"中Boss和Boss均可奖命。无 miss 或不放雷过关还可加命，最多同时持有 20 命。",
      "中ボスとボス撃破に加え、ノーミスまたはノーボムの面クリアでも追加。所持上限は20機。",
      "Midbosses and bosses extend. A no-miss or no-bomb stage also grants a life. Stock caps at 20."}},
   // esprade
-  {"esprade","ESP Ra.De. Ψ","Arcade",
-    guide_espLife},
+  espRaDeArcade,
   {"esprade","ESP Ra.De. Ψ","Arcade Plus",
     guide_unknown},
   // feveron
@@ -252,10 +265,6 @@ inline constexpr ModeGuide kModeGuides[]{
   // garegga
   {"garegga","Arcade","Normal",
     guide_gareLife},
-  {"garegga","Arcade","Harder",
-    guide_gareLife},
-  {"garegga","Arcade","Extended",
-    guide_gareLife},
   {"garegga","Premium","Normal",
     {"分数奖命仅 100 万、200 万两次。Slayer 的掉落物改为 1UP。",
      "スコアエクステンドは100万点と200万点のみ。スレイヤーのドロップは1UPになる。",
@@ -264,8 +273,6 @@ inline constexpr ModeGuide kModeGuides[]{
     {"100 万、200 万各奖一命。",
      "100万点、200万点で各1機追加。",
      "One extend each at 1M and 2M."}},
-  {"garegga","Arcade","Special",
-    guide_gareLife},
   // espgaluda
   {"espgaluda","PS2","Arcade",
     {"400 万、1400 万。三面飞艇段末，在觉圣状态击破地面的球体取得 1UP。",
@@ -299,7 +306,7 @@ inline constexpr ModeGuide kModeGuides[]{
      "Matches use a win condition instead of campaign extends."}},
   // donpachi
   {"donpachi","USA","Loop 1",
-    {"200 万奖一命。1-4 后半段两侧红色战舰之间的通道尽头，不用炸弹击破中央建筑可取 1UP。",
+    {"200 万奖一命。1-4 后半段两侧红色战舰之间的通道尽头，在不放雷的情况下击破中央建筑可取 1UP。",
      "200万点で1機。1-4後半、赤い艦が両側に並ぶ通路の奥で中央の建物をボムなしで壊すと1UP。",
      "One life at 2M. In 1-4, destroy the central building beyond the red ships without a bomb."}},
   {"donpachi","USA","Loop 2",
@@ -316,14 +323,12 @@ inline constexpr ModeGuide kModeGuides[]{
   {"dodonpachi","Japan","Loop 2",
     guide_dodonpachi_World_life_8},
   // daioujou-ps2
-  {"daioujou-ps2","PS2","White Label",
-    guide_white},
+  {"daioujou-ps2","PS2","White Label",whiteLabel.lives,&whiteLabel},
   {"daioujou-ps2","PS2","Death Label",
-    {"首周每面补命，炸弹是否给Boss回血取决于人偶和关卡，见下表。",
+    {"一周目每面补命，放雷是否给Boss回血取决于人偶和面数，见下表。",
      "1周目は各面で増機。ボム回復の開始はドールごとに下表を参照。",
      "Each first-loop clear grants a spare. See the doll table for when bombs start healing bosses."}},
   // esprade-arcade
-  {"esprade-arcade","Arcade","Normal",
-    guide_espLife},
+  {"esprade-arcade","Arcade","Normal",espRaDeArcade.lives,&espRaDeArcade},
 };
 } // namespace cave::launcher

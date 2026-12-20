@@ -3,9 +3,7 @@
 #include "launcher/library_view.h"
 #include "common/settings.h"
 #include "common/verification_cache.h"
-#ifdef __linux__
 #include "launcher/native_provider.h"
-#endif
 
 namespace cave::launcher {
 // One serial pass shares its config snapshot and file identity cache. The UI
@@ -26,14 +24,13 @@ class LibraryScan {
       if(!ini_)ini_=Ini::Load(ConfigPath(root_));
       const auto& ini=*ini_;
       const auto data=ini.DataDirectory(game);
-#ifdef __linux__
-      if(const auto* choice=ini.Get("game."+std::string(game.id),"linux_provider"))
+      if(const auto* choice=ini.Get("game."+std::string(game.id),kProviderKey))
         row.configuredProvider=!choice->text.empty() && choice->text!="evac";
       row.provider=NativeChoice(nativeRegistry.providers,ini,game.id,game.backend=="external");
       if(row.provider && (game.backend=="external" || PackageIncludesGame(root_,game.id))) {
         row.inspection.data_dir=Resolve(root_,data);
         try {
-          const auto launch=InspectNative(*row.provider,root_,data);
+          const auto launch=InspectNative(*row.provider,root_,data,false,&ini);
           row.inspection.data_dir=launch.data;
           row.inspection.state="needs_verification";
           row.inspection.data_state=DataState::Unverified;
@@ -43,7 +40,7 @@ class LibraryScan {
         }
         return row;
       }
-#else
+#ifdef _WIN32
       if(game.integrated)(void)ResolveSettings(ini,game.id);
 #endif
       if(const auto* arcade=FindArcadeRecomp(game.id)) {

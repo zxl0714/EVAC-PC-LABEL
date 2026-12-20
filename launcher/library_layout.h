@@ -8,6 +8,7 @@
 
 namespace cave::launcher {
 inline constexpr int kThemeFocus=17;
+inline constexpr int kSideFocus=13;
 struct Layout {
   float width{},height{},scroll{};
   size_t game_count=LauncherCatalogue().size();
@@ -46,10 +47,11 @@ struct Layout {
   }
   ViewRect settings_button() const {return tool(0);}
   ViewRect language_button() const {return tool(1);}
-  ViewRect hidden_games() const {return tool(2);}
-  ViewRect theme_button() const {return tool(3);}
-  ViewRect big_picture_button() const {return tool(4);}
-  ViewRect update_badge() const {return tool(5);}
+  ViewRect side_button() const {return tool(2);}
+  ViewRect hidden_games() const {return tool(3);}
+  ViewRect theme_button() const {return tool(4);}
+  ViewRect big_picture_button() const {return tool(5);}
+  ViewRect update_badge() const {return tool(6);}
   ViewRect theme_hint() const {
     return {brand().right+6,20,update_badge().left-4,44};
   }
@@ -66,6 +68,7 @@ struct Layout {
     case 4:return settings_button();
     case 10:return language_button();
     case kThemeFocus:return theme_button();
+    case kSideFocus:return side_button();
     case 8:return play(); case 14:return hidden_games(); case 15:return update_badge();
     default:return big_picture_button();
     }
@@ -73,7 +76,7 @@ struct Layout {
   int footer_button_at(float x,float y) const;
   ViewRect fullscreen() const {const auto r=play();return {r.left,r.top-33,r.right,r.top-5};}
   ViewRect nickname() const {const auto right=width-margin();return {right-263,66,right-73,96};}
-  ViewRect nickname_label() const {const auto r=nickname();return {r.left-80,r.top+7,r.left-6,r.bottom};}
+  ViewRect nickname_label() const {const auto r=nickname();return {r.left-91,r.top,r.left-7,r.bottom};}
   ViewRect save() const {const auto right=width-margin();return {right-62,66,right,96};}
 };
 inline bool Inside(ViewRect r,float x,float y) {return x>=r.left && x<r.right && y>=r.top && y<r.bottom;}
@@ -84,7 +87,7 @@ inline ViewRect LayoutProjectIcon(ViewRect card) {
   return {card.right-34,card.bottom-68,card.right-8,card.bottom-42};
 }
 inline int Layout::footer_button_at(float x,float y) const {
-  for(int slot:{4,10,14,kThemeFocus,9,8})if(Inside(focus_button(slot),x,y))return slot;
+  for(int slot:{4,10,kSideFocus,14,kThemeFocus,9,8})if(Inside(focus_button(slot),x,y))return slot;
   return -1;
 }
 struct CardDrag {

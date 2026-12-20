@@ -1,4 +1,6 @@
 #include "launcher/log_retention.h"
+#include "launcher/sdoj_playback.h"
+#include <QTemporaryDir>
 #include "launcher/ps2_save.h"
 #include "common/catalogue.h"
 #include "common/verification_cache.h"
@@ -27,11 +29,16 @@
 #include <hidusage.h>
 #include <windowsx.h>
 #include "launcher/library_view.h"
+#include "launcher/desktop_frame.h"
 #include "launcher/library_scan.h"
+#include "launcher/online_catalogue.h"
 #include <QApplication>
+#include <shellapi.h>
+#include "launcher/player_backup.h"
+#include "launcher/dialogs.h"
 #include <QWindow>
 #include <QMenu>
-#include <QFileDialog>
+#include "dialogs.h"
 #include <QVBoxLayout>
 #include <QPushButton>
 #include <QLabel>
@@ -172,6 +179,15 @@ HRESULT RunLauncherPrompt(const LibraryRenderer& renderer,const TASKDIALOGCONFIG
   return S_OK;
 }
 auto launcherPrompt=&RunLauncherPrompt;
+void StartupNotice(const std::wstring& text) {
+  LauncherQtArgs args;
+  std::unique_ptr<QApplication> qt;
+  if(!qApp)qt=std::make_unique<QApplication>(args.argc,args.argv);
+  LibraryRenderer display(language);
+  Notice notice(nullptr,display.SettingsStyle(),"EVAC PC LABEL",QString::fromStdWString(text));
+  notice.add(DialogText(language,"关闭","Close","閉じる"));
+  notice.exec();
+}
 void Error(HWND window,std::string_view message,const LibraryRenderer* renderer=nullptr) {
   std::wstring value;
   try {value=Wide(message.size()<16000?message:std::string_view("Error message is too long; check the log."));}
@@ -191,7 +207,7 @@ void Error(HWND window,std::string_view message,const LibraryRenderer* renderer=
   }
   // Startup failures can occur before the Qt application or host exists.
   value=std::wstring(title)+value;
-  MessageBoxW(window,value.c_str(),kWindowTitle,MB_OK|MB_ICONERROR);
+  StartupNotice(value);
 }
 bool ConfirmNickname(const LibraryRenderer& renderer,HWND window,const std::wstring& details) {
   if(details.empty())return true;
@@ -274,12 +290,32 @@ bool KeyHeld(std::uint16_t key) {
 }
 struct Options {
   fs::path root,data,preview;
-  std::string game,profile="default",selection;
+  std::string game,profile="default",selection,watch;
   std::optional<Language> language;
   std::wstring update_action;
   unsigned long update_parent{};
   bool big_picture{};
 };
+LaunchSpec PrepareNativeWindows(const Provider& provider,const fs::path& root,const Ini& ini,
+                                std::string_view profile,const fs::path& data,std::string_view watch={}) {
+  const auto& game=FindLauncherGame(provider.edition);
+  if(profile!="default")throw std::runtime_error("External provider uses its own saves, --profile is not supported");
+  if(game.backend!="external" && !PackageIncludesGame(root,game.id))
+    throw std::runtime_error("This build does not include this game");
+  const auto plan=InspectNative(provider,root,data.empty()?ini.DataDirectory(game):data,!data.empty(),&ini);
+  LaunchSpec spec;
+  spec.game=game.id;
+  spec.paths=Paths(root,game.id,plan.data);
+  spec.executable=plan.program;
+  spec.verification="native provider "+provider.id;
+  spec.community_context=ProviderSession(provider,ini,root,watch);
+  if(!plan.argument.empty()) {
+    ValidateOutputs(spec.paths);
+    spec.arguments.push_back(FromUtf8(plan.argument).native());
+  }
+  return spec;
+}
+
 Options Arguments() {
   Options options;options.root=DefaultRoot();
   int count{};auto arguments=CommandLineToArgvW(GetCommandLineW(),&count);
@@ -293,6 +329,7 @@ Options Arguments() {
       if (key==L"--root") options.root=value;
       else if (key==L"--game") options.game=Utf8(value);
       else if (key==L"--select") options.selection=Utf8(value);
+      else if (key==L"--watch") options.watch=Utf8(value);
       else if (key==L"--profile") options.profile=Utf8(value);
       else if (key==L"--data-dir") options.data=value;
       else if (key==L"--render-preview") options.preview=value;
@@ -314,7 +351,16 @@ Options Arguments() {
     throw std::runtime_error("Invalid update worker options");
   if (options.big_picture && (!options.game.empty() || !options.update_action.empty()))
     throw std::runtime_error("--big-picture opens the graphical launcher");
+  if(!options.watch.empty() && (options.game.empty() || options.profile!="default" || !options.preview.empty() || !options.data.empty()))
+    throw std::runtime_error("Replay requires a game and the default profile");
   if (!options.data.empty() && options.game.empty()) throw std::runtime_error("--data-dir requires --game");
+  if(options.update_action.empty()) {
+    try {nativeRegistry=ReadRegistry(options.root,Catalogue());}
+    catch(const std::exception& error) {
+      for(const auto& p:BundledProviders())if(p.adapter==Adapter::Native)nativeRegistry.providers.push_back(p);
+      Log(options.root,"Ignoring user-data/providers.json: "+std::string(error.what()));
+    }
+  }
   if (!options.game.empty()) (void)FindLauncherGame(options.game);
   if (!options.selection.empty()) (void)FindLauncherGame(options.selection);
   if (!options.game.empty() && !options.selection.empty())throw std::runtime_error("Use --game to launch directly, or --select to open the launcher");
@@ -336,9 +382,7 @@ void FitInitialWindow(HWND window,std::optional<cave::launcher::WindowSize> save
   if(!GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&monitor))
     throw std::runtime_error("Cannot read launcher monitor work area");
   const auto dpi=GetDpiForWindow(window);
-  RECT frame{};
-  if(!AdjustWindowRectExForDpi(&frame,WS_OVERLAPPEDWINDOW,FALSE,0,dpi))
-    throw std::runtime_error("Cannot size launcher window frame");
+  const RECT frame{0,0,2,DesktopFrame::Height(dpi)+1};
   const auto& work=monitor.rcWork;
   const auto scale=float(dpi)/96;
   const auto automatic=[&](std::size_t count) {
@@ -546,7 +590,7 @@ class App : public RunningGame {
     language=options.language.value_or(cave::launcher::ReadLanguage(ini));
     ApplyLauncherFont(language);
   }
-  ~App() {if(scanWorker.joinable())scanWorker.join();if(work)work->alive=false;if(worker.joinable())worker.detach();}
+  ~App() {renderer.CloseSide();if(scanWorker.joinable())scanWorker.join();if(work)work->alive=false;if(worker.joinable())worker.detach();}
   void SaveUpdateState() noexcept {
     try {update::Save(options.root,update_state);}
     catch(const std::exception& error){Log(options.root,error.what());}
@@ -562,7 +606,11 @@ class App : public RunningGame {
   void StartUpdates() {
     packaged_update=update::PackagedInstallation(options.root,cave::launcher::kProductVersion);
     update_state=update::Load(options.root);RefreshUpdates();
+    renderer.installVersion=[this](size_t index,const Provider& provider) {
+      ApplyVersion(index,{&provider,{},false,true});
+    };
     renderer.providers.Check(options.root,update_auto);
+    if(update_auto && check_catalogue)RefreshCatalogue(options.root);
     next_update_refresh=std::chrono::steady_clock::now()+kUpdateRefreshInterval;
     SetTimer(hwnd,kUpdateTimer,500,nullptr);
   }
@@ -618,26 +666,36 @@ class App : public RunningGame {
   void UpdateTick() {
     if(update_dialog)return;
     auto& providers=renderer.providers;
-    if(providers.Poll())InvalidateRect(hwnd,nullptr,FALSE);
+    if(providerFailureUntil && GetTickCount64()>=providerFailureUntil) {
+      if(message==providerFailure) {
+        message.clear();
+        InvalidateRect(hwnd,nullptr,FALSE);
+      }
+      providerFailureUntil=0;
+    }
+    if(providers.Poll()){renderer.RefreshVersions();InvalidateRect(hwnd,nullptr,FALSE);}
     if(providers.install) {
       if(auto result=providers.FinishInstall()) {
         if(result->okay) {
           message=T(L"安装完成");
           RefreshCard(install_card);
         } else {
-          message=Wide(result->error);
-          Error(hwnd,result->error,&renderer);
+          providerFailure=Wide(result->error);
+          message=renderer.pageView || renderer.sideView?L"":providerFailure;
+          providerFailureUntil=GetTickCount64()+20000;
           Log(options.root,result->error);
         }
+        renderer.RefreshVersions();
         InvalidateRect(hwnd,nullptr,FALSE);
       }
       return;
     }
     // A launcher left open keeps checking; update::Due still limits requests.
     if(!update_request && std::chrono::steady_clock::now()>=next_update_refresh) {
+      if(update_auto && check_catalogue)RefreshCatalogue(options.root);
       next_update_refresh=std::chrono::steady_clock::now()+kUpdateRefreshInterval;
       RefreshUpdates();
-      renderer.providers.Check(options.root,update_auto);
+      renderer.providers.Check(options.root,update_auto,false);
     }
     if(update_request) {
       if(auto result=update_request->Poll()) {
@@ -690,7 +748,9 @@ class App : public RunningGame {
     int choice{};
     Check(launcherPrompt(renderer,spec,choice),"Game data details");
   }
+  bool restoredBackup=false;
   void PersistSelection() noexcept {
+    if(restoredBackup)return;
     try {cave::launcher::SaveSelection(options.root,selected,normal_window_size,BigPicture());}
     catch(const std::exception& error) {Log(options.root,error.what());}
     catch(...) {Log(options.root,"selected-game-save-failed");}
@@ -701,6 +761,62 @@ class App : public RunningGame {
       FLASHWINFO flash{sizeof(flash),hwnd,FLASHW_TRAY,2,0};FlashWindowEx(&flash);
     }
   }
+  // Use the same Qt font fallback chain as the library. GDI's HFONT holds
+  // only one family, which loses the CJK face when Saira comes first.
+  bool PaintPreference(HWND control,HDC dc,bool pressed=false) const {
+    RECT bounds{};
+    if(!GetClientRect(control,&bounds) || !bounds.right || !bounds.bottom)return false;
+    const bool save=control==save_control;
+    const bool enabled=IsWindowEnabled(control);
+    const auto& colors=renderer.Colors();
+    QImage image(bounds.right,bounds.bottom,QImage::Format_RGB32);
+    if(image.isNull())return false;
+    image.fill(save || !enabled?colors.background:colors.card);
+    QPainter painter(&image);
+    painter.setRenderHints(QPainter::TextAntialiasing|QPainter::Antialiasing);
+    const auto dpi=GetDpiForWindow(control);
+    auto font=LauncherFont(language);
+    font.setPixelSize(MulDiv(13,dpi,96));
+    painter.setFont(font);
+    if(save) {
+      painter.setPen(QColor::fromRgb(GetFocus()==control?colors.selection:colors.border));
+      painter.setBrush(QColor::fromRgb(enabled?colors.action:colors.disabled));
+      painter.drawRect(QRectF(image.rect()).adjusted(.5,.5,-.5,-.5));
+      painter.setPen(QColor::fromRgb(enabled?colors.action_text:colors.disabled_text));
+      painter.drawText(image.rect().translated(0,pressed?1:0),Qt::AlignCenter|Qt::TextSingleLine,
+                       QString::fromWCharArray(T(L"保存")));
+    } else {
+      wchar_t text[65]{};
+      GetWindowTextW(control,text,65);
+      painter.setPen(QColor::fromRgb(enabled?colors.text:colors.secondary));
+      painter.drawText(image.rect(),Qt::AlignLeft|Qt::AlignVCenter|Qt::TextSingleLine,QString::fromWCharArray(text));
+    }
+    painter.end();
+    BITMAPINFO info{};
+    info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth=image.width();
+    info.bmiHeader.biHeight=-image.height();
+    info.bmiHeader.biPlanes=1;
+    info.bmiHeader.biBitCount=32;
+    return SetDIBitsToDevice(dc,0,0,image.width(),image.height(),0,0,0,image.height(),
+                              image.constBits(),&info,DIB_RGB_COLORS)!=0;
+  }
+  static LRESULT CALLBACK NicknameProc(HWND edit,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR data) {
+    // Let EDIT own its painting while typing so IME, caret and selection
+    // always use the exact glyph advances Windows used for hit testing.
+    if(msg==WM_PAINT && GetFocus()!=edit) {
+      PAINTSTRUCT ps{};
+      const auto dc=BeginPaint(edit,&ps);
+      if(dc && !reinterpret_cast<App*>(data)->PaintPreference(edit,dc))
+        DefSubclassProc(edit,WM_PRINTCLIENT,reinterpret_cast<WPARAM>(dc),PRF_CLIENT);
+      EndPaint(edit,&ps);
+      return 0;
+    }
+    if(msg==WM_NCDESTROY)RemoveWindowSubclass(edit,NicknameProc,id);
+    const auto result=DefSubclassProc(edit,msg,wp,lp);
+    if(msg==WM_SETTEXT || msg==WM_SETFOCUS || msg==WM_KILLFOCUS)InvalidateRect(edit,nullptr,FALSE);
+    return result;
+  }
   void CreatePreferences() {
     const auto instance=GetModuleHandleW(nullptr);
     fullscreen_control=CreateWindowExW(0,L"COMBOBOX",L"",WS_CHILD|WS_TABSTOP|CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_VSCROLL,
@@ -710,6 +826,7 @@ class App : public RunningGame {
     save_control=CreateWindowExW(0,L"BUTTON",T(L"保存"),WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON|BS_NOTIFY,
         0,0,0,0,hwnd,reinterpret_cast<HMENU>(kSaveControl),instance,nullptr);
     if(!fullscreen_control||!nickname_control||!save_control)throw std::runtime_error("Cannot create quick settings");
+    SetWindowSubclass(nickname_control,NicknameProc,1,reinterpret_cast<DWORD_PTR>(this));
     SendMessageW(nickname_control,EM_SETLIMITTEXT,64,0);
     PositionPreferences();ReloadPreferences();
   }
@@ -718,7 +835,7 @@ class App : public RunningGame {
     if(!dpi)dpi=GetDpiForWindow(hwnd);const auto scale=float(dpi)/96;
     const auto face=LauncherFont(language).family().toStdWString();
     const auto font=CreateFontW(-MulDiv(13,int(dpi),96),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
-        OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,face.c_str());
+        OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,face.c_str());
     for(const auto pair:std::array{std::pair{fullscreen_control,layout.fullscreen()},
                                   std::pair{nickname_control,layout.nickname()},std::pair{save_control,layout.save()}}) {
       const auto r=pair.second;
@@ -868,7 +985,9 @@ class App : public RunningGame {
   void Select(size_t index,bool refresh_data=true) {
     if(work && (work->starting||work->copying))return;
     if(std::ranges::find(library.visible,index)==library.visible.end())return;
+    const bool changed=selected!=index;
     selected=index;focus=0;SetFocus(hwnd);EnsureVisible();
+    if(changed && renderer.sideView)ShowSide();
     try {UpdateOverrideHint(Ini::Parse(preferences_text));}catch(...){override_hint.clear();}
     EnablePreferences();
     // Take() consults selected when the current row finishes, including
@@ -887,6 +1006,7 @@ class App : public RunningGame {
   void LaunchSelected() {
     if(close_requested || (renderer.providers.install && selected==install_card))return;
     if(busy||child||library.visible.empty()||rows[selected].inspection.state=="not_built")return;
+    if(rows[selected].inspection.state=="provider_setup"){OpenGamePage(selected);return;}
     if(const auto* arcade=SelectedArcade()) {
       const auto ini=Ini::Load(ConfigPath(options.root));
       const auto data=options.data.empty()?ini.DataDirectory(arcade->game):options.data;
@@ -941,29 +1061,80 @@ class App : public RunningGame {
     if(choice==IDYES)OpenPath(hwnd,cave::launcher::kSdojRecompRelease);
   }
   size_t install_card{};
+  std::wstring providerFailure;
+  ULONGLONG providerFailureUntil{};
+  void RestoreLayout() {
+    const auto r=renderer.LoadLayout(options.root);
+    if(r.width()<320 || r.height()<240 || r.width()>32768 || r.height()>32768 ||
+       r.left()<-100000 || r.left()>100000 || r.top()<-100000 || r.top()>100000)return;
+    const auto b=FitToWorkArea({r.left(),r.top(),r.right()+1,r.bottom()+1});
+    SetWindowPos(hwnd,nullptr,b.left,b.top,b.right-b.left,b.bottom-b.top,SWP_NOZORDER|SWP_NOACTIVATE);
+  }
+  void SaveLayout() {
+    if(restoredBackup)return;
+    if(BigPicture())return;
+    WINDOWPLACEMENT placement{sizeof(placement)};
+    if(!GetWindowPlacement(hwnd,&placement))return;
+    RECT bounds=placement.rcNormalPosition;
+    if(!IsIconic(hwnd) && !IsZoomed(hwnd))GetWindowRect(hwnd,&bounds);
+    else {
+      MONITORINFO mi{sizeof(mi)};
+      if(GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&mi))
+        OffsetRect(&bounds,mi.rcWork.left-mi.rcMonitor.left,mi.rcWork.top-mi.rcMonitor.top);
+    }
+    renderer.SaveLayout(options.root,QRect(bounds.left,bounds.top,bounds.right-bounds.left,bounds.bottom-bounds.top),
+                        IsZoomed(hwnd) || (IsIconic(hwnd) && (placement.flags&WPF_RESTORETOMAXIMIZED)));
+  }
+  void ToggleSide() {
+    if(renderer.sideView){renderer.CloseSide();return;}
+    if(!busy && !child)ShowSide();
+  }
+  void ShowSide() {
+    if(library.visible.empty() || BigPicture() || renderer.pageView)return;
+    const auto index=selected;
+    renderer.GamePage(nullptr,reinterpret_cast<quintptr>(hwnd),index,rows[index],sdoj_external,false,options.root,
+        [this,index](VersionAction action){
+          try {ApplyVersion(index,action);}
+          catch(const std::exception& error){Log(options.root,error.what());Error(hwnd,error.what(),&renderer);}
+        });
+  }
   void OpenGamePage(size_t index) {
     if(busy||child)return;
-    const auto& game=LauncherCatalogue()[index];
     if(renderer.pageView)return;
+    renderer.CloseSide();
     // Native siblings can paint over the embedded Qt view during WM_SIZE.
     const auto controls=std::array{nickname_control,save_control};
     if(!BigPicture())for(auto control:controls)ShowWindow(control,SW_HIDE);
     const auto restore=qScopeGuard([&]{
       if(!BigPicture())for(auto control:controls)ShowWindow(control,SW_SHOWNA);
     });
-    const auto result=renderer.GamePage(nullptr,reinterpret_cast<quintptr>(hwnd),index,rows[index],sdoj_external,BigPicture());
+    const auto result=renderer.GamePage(nullptr,reinterpret_cast<quintptr>(hwnd),index,rows[index],sdoj_external,BigPicture(),options.root);
     if(menu_controller)menu_controller->Reset();
     InvalidateRect(hwnd,nullptr,FALSE);
-    if(!result || child || busy || renderer.providers.install)return;
-    const auto& action=*result;
+    if(result)ApplyVersion(index,*result);
+  }
+  void ApplyVersion(size_t index,const VersionAction& action) {
+    if(child || busy || renderer.providers.install || (renderer.pageView && !action.install))return;
+    const auto& game=LauncherCatalogue()[index];
     if(action.install) {
       renderer.providers.Install(options.root,*action.provider);
       install_card=index;
+      renderer.RefreshVersions();
       message=T(L"正在安装…");
       InvalidateRect(hwnd,nullptr,FALSE);
       return;
     }
-    if(action.checked || game.id!="sdoj")return;
+    if(action.checked)return;
+    if(game.id!="sdoj") {
+      const IniEdit edit{"game."+std::string(game.id),kProviderKey,action.provider?action.provider->id:"",!action.provider};
+      UpdateConfig(options.root,Ini::ReadText(EnsureConfig(options.root)),{&edit,1});
+      preferences_text=Ini::ReadText(ConfigPath(options.root));
+      rows[index].provider=action.provider;
+      rows[index].configuredProvider=action.provider!=nullptr;
+      RefreshCard(index);
+      message.clear();
+      return;
+    }
     const auto before=Ini::ReadText(EnsureConfig(options.root));
     const std::array changes{IniEdit{"game.sdoj","eandis",sdoj_external?"false":"true"}};
     UpdateConfig(options.root,before,changes);
@@ -983,6 +1154,7 @@ class App : public RunningGame {
     PositionPreferences();
     PopulateDisplay(ResolveSharedSettings(Ini::Parse(preferences_text)));SetWindowTextW(save_control,T(L"保存"));
     UpdateOverrideHint(Ini::Parse(preferences_text));message.clear();
+    if(renderer.sideView)ShowSide();
     InvalidateRect(hwnd,nullptr,FALSE);
   }
   bool BigPicture() const { return desktop_window.has_value(); }
@@ -997,9 +1169,13 @@ class App : public RunningGame {
     SetWindowPos(hwnd,HWND_TOP,area.left,area.top,area.right-area.left,area.bottom-area.top,
                  SWP_NOACTIVATE|SWP_FRAMECHANGED);
   }
-  void SetBigPicture(bool enabled) {
+  void SetBigPicture(bool enabled,bool startup=false) {
     const auto style=GetWindowLongPtrW(hwnd,GWL_STYLE);
     if(BigPicture()==enabled || child || (work && (work->starting || work->copying)))return;
+    if(enabled){
+      if(!startup)SaveLayout();
+      renderer.CloseSide();
+    }
     menu_open=false;
     if(enabled) {
       WINDOWPLACEMENT old{};
@@ -1017,6 +1193,7 @@ class App : public RunningGame {
       SetWindowLongPtrW(hwnd,GWL_STYLE,desktop_style|WS_VISIBLE);
       SetWindowPos(hwnd,nullptr,0,0,0,0,SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOMOVE|SWP_NOSIZE|SWP_FRAMECHANGED);
       SetWindowPlacement(hwnd,&placement);
+      if(renderer.reopenSide)ShowSide();
     }
     for(auto control:{nickname_control,save_control})
       ShowWindow(control,enabled?SW_HIDE:SW_SHOWNA);
@@ -1176,7 +1353,10 @@ class App : public RunningGame {
   void InspectionDone() {
     if(!scanWorker.joinable())return;
     scanWorker.join();
-    if(const auto index=scanQueue.Finish())rows[*index]=std::move(*scanResult);
+    if(const auto index=scanQueue.Finish()) {
+      rows[*index]=std::move(*scanResult);
+      if(*index==selected)renderer.UpdateSideStatus(rows[*index].inspection);
+    }
     scanResult.reset();
     InvalidateRect(hwnd,nullptr,FALSE);
     StartNextInspection();
@@ -1199,7 +1379,8 @@ class App : public RunningGame {
     if (worker.joinable()) worker.join();
     busy=true;EnablePreferences();work=std::make_shared<Work>();work->starting=launch;
     work->copying=!copy_source.empty();
-    work->external=launch&&(ExternalSelected()||SelectedArcade());
+    const auto* provider=rows[selected].provider;
+    work->external=launch&&(provider||ExternalSelected()||SelectedArcade());
     work->selected=selected;
     if (work->external) {
       // Acquire on the UI thread, which also releases the Windows mutex after the game exits.
@@ -1208,7 +1389,7 @@ class App : public RunningGame {
     }
     const auto task=work;const auto root=options.root;const auto id=std::string(LauncherCatalogue()[selected].id);const auto profile=options.profile;
     const auto window=hwnd;const auto data=options.data;
-    worker=std::thread([task,root,id,profile,window,data,copy_source] {
+    worker=std::thread([task,root,id,profile,window,data,copy_source,provider] {
       try {
         const auto progress=[task,window](uint64_t done,uint64_t total){
           task->copied=done;task->total=total;if(task->alive)PostMessageW(window,kCopyProgress,0,0);
@@ -1217,12 +1398,13 @@ class App : public RunningGame {
         if(task->copying)task->copy_result=CopyDataToCollection(root,FindGame(id),copy_source,progress,cancelled);
         if (task->starting) {
           const auto ini=Ini::Load(ConfigPath(root));
-          if(const auto* arcade=FindArcadeRecomp(id)) {
+          if(provider)task->launch=PrepareNativeWindows(*provider,root,ini,profile,data);
+          else if(const auto* arcade=FindArcadeRecomp(id)) {
             task->launch=cave::launcher::PrepareArcadeRecomp(*arcade,root,ini,profile,data);
             task->arcade_fullscreen=ResolveSharedSettings(ini).fullscreen;
           }
-          else if(task->external)task->launch=cave::launcher::PrepareSdojRecomp(root,ini,data,GetDpiForSystem());
-          else task->launch=PrepareLaunch(FindGame(id),root,ini,profile,data);
+          else if(task->external)task->launch=cave::launcher::PrepareSdojRecomp(root,ini,data,GetDpiForSystem(),profile);
+          else task->launch=PrepareLaunch(FindGame(id),root,ini,LaunchProfile(root,ini,FindGame(id),profile,data),data);
           auto shortcuts=ReadGameExitShortcuts(ini,root,id);
           if(shortcuts.keyboard[0] || !shortcuts.buttons.empty() || !shortcuts.controller_bindings.empty())
             task->game_exit_shortcuts=std::move(shortcuts);
@@ -1254,7 +1436,7 @@ class App : public RunningGame {
         active_game=work->launch->game;
         close_shortcut=cave::launcher::reports::CloseShortcut::None;
         message=T(L"正在运行：")+Wide(FindLauncherGame(work->launch->game).DisplayName());SetTimer(hwnd,kChildTimer,250,nullptr);
-        const std::string engine=!work->external?"":" engine="+(FindArcadeRecomp(active_game)?active_game:"eandis");
+        const std::string engine=!work->external?"":" engine="+(rows[index].provider?rows[index].provider->id:FindArcadeRecomp(active_game)?active_game:"eandis");
         Log(options.root,"launch game="+work->launch->game+engine+" pid="+std::to_string(child->pid()));
       } else if(work->copy_result) {
         message=T(L"数据已复制并逐文件校验，配置已更新");
@@ -1283,7 +1465,7 @@ class App : public RunningGame {
       const auto detail=T(L"游戏异常退出（退出码 ")+std::to_wstring(*code)+T(L"）。\n\n日志目录：logs/")+Wide(active_game)+T(L"/\n启动器可以继续使用。");
       Log(options.root,"child-exit code="+std::to_string(*code));
       if(failed && FindArcadeRecomp(active_game))message=T(L"游戏异常退出，请查看外部程序安装目录内的日志");
-      else message=failed?(external?T(L"SDOJ-Recomp 已退出，请查看其目录内的日志"):T(L"游戏异常退出，请查看该游戏的日志")):L"";
+      else message=failed?(external && active_game=="sdoj"?T(L"SDOJ-Recomp 已退出，请查看其目录内的日志"):T(L"游戏异常退出，请查看该游戏的日志")):L"";
       if(game_exit_shortcuts) {
         std::ranges::transform(game_exit_shortcuts->keyboard,exit_keys_awaiting_release.begin(),
             [](std::uint16_t key){return KeyHeld(key)?key:0;});
@@ -1308,6 +1490,13 @@ class App : public RunningGame {
   }
   // Use the same scale and palette as the embedded settings panel.
   int SettingsDialog(QDialog& dialog) {
+    if(renderer.pageView) {
+      dialog.setParent(renderer.pageView,Qt::Dialog|Qt::FramelessWindowHint);
+      dialog.setFont(LauncherFont(language));
+      dialog.setStyleSheet(renderer.SettingsStyle());
+      dialog.setAttribute(Qt::WA_QuitOnClose,false);
+      return dialog.exec();
+    }
     auto host=std::unique_ptr<QWindow>(QWindow::fromWinId(WId(hwnd)));
     if(!host)return QDialog::Rejected;
     dialog.setFont(LauncherFont(language));
@@ -1346,18 +1535,14 @@ class App : public RunningGame {
   void Choose(bool copy=false,bool disc_file=false,bool save_file=false) {
     if(busy||child||LauncherCatalogue()[selected].coming_soon)return;
     const auto* arcade=SelectedArcade();
-    QFileDialog dialog;
-    dialog.setOption(QFileDialog::DontUseNativeDialog);
-    const auto file=arcade || disc_file || save_file;
-    dialog.setFileMode(file?QFileDialog::ExistingFile:QFileDialog::Directory);
-    if(!file)dialog.setOption(QFileDialog::ShowDirsOnly);
-    if(arcade)dialog.setNameFilter(arcade->game.id=="donpachi"?QString::fromStdWString(Wide(arcade->rom)):"*.zip");
-    if(save_file)dialog.setNameFilter("PSU (*.psu)");
-    if(disc_file)dialog.setNameFilter("ISO / CHD (*.iso *.chd)");
+    QStringList patterns;
+    if(arcade)patterns<<(arcade->game.id=="donpachi"?QString::fromStdWString(Wide(arcade->rom)):"*.zip");
+    if(save_file)patterns<<"*.psu";
+    if(disc_file)patterns<<"*.iso"<<"*.chd";
     const auto title=T(arcade?L"选择 ROM…":save_file?L"导入记忆卡存档…":disc_file?L"选择光盘镜像…":
                        copy?L"选择要复制到合集的游戏原始数据目录":L"选择游戏数据目录");
-    dialog.setLabelText(QFileDialog::Accept,QString::fromWCharArray(title));
-    dialog.setLabelText(QFileDialog::Reject,QString::fromWCharArray(T(L"取消")));
+    FilePicker dialog(nullptr,language,renderer.SettingsStyle(),QString::fromWCharArray(title),
+                      patterns.empty()?FilePicker::Folder:FilePicker::File,QString::fromStdWString(options.root.native()),patterns);
     if(SettingsDialog(dialog)!=QDialog::Accepted || dialog.selectedFiles().empty())return;
     fs::path path(dialog.selectedFiles().front().toStdWString());
     if(save_file) {
@@ -1389,14 +1574,14 @@ class App : public RunningGame {
     SetDataDirectory(options.root,LauncherCatalogue()[selected],path);
     ReloadPreferences();Log(options.root,"data-directory-updated game="+std::string(LauncherCatalogue()[selected].id));RefreshCard(selected);
   }
-  void DataMenu() {
+  void DataMenu(QWidget* anchor) {
     if(busy||child||library.visible.empty()||LauncherCatalogue()[selected].coming_soon)return;
     if(SelectedArcade()) {
       if(ArcadeNeedsSetup(rows[selected].inspection))ShowArcadeSetup();
       else Choose();
       return;
     }
-    QMenu menu;
+    QMenu menu(anchor);
     menu.setWindowFlag(Qt::NoDropShadowWindowHint);
     menu.setFont(LauncherFont(language));
     menu.setStyleSheet(renderer.SettingsStyle());
@@ -1409,7 +1594,7 @@ class App : public RunningGame {
     add(1,L"选择数据目录…");
     add(2,L"复制到合集…")->setEnabled(game.integrated);
     if(game.backend=="ps2"){menu.addSeparator();add(4,L"导入记忆卡存档…");}
-    auto* picked=menu.exec(QCursor::pos());
+    auto* picked=menu.exec(anchor->mapToGlobal(QPoint(0,anchor->height())));
     const int selection=picked?picked->data().toInt():0;
     if(selection)Choose(selection==2,selection==3,selection==4);
   }
@@ -1575,6 +1760,7 @@ class App : public RunningGame {
     UpdateConfig(options.root,Ini::ReadText(EnsureConfig(options.root)),edits);
     preferences_text=Ini::ReadText(ConfigPath(options.root));
     ApplyDesktopTheme(Ini::Parse(preferences_text));
+    if(renderer.sideView)ShowSide();
   }
   void EnsureVisible() {
     if(BigPicture()){InvalidateRect(hwnd,nullptr,FALSE);return;}
@@ -1590,7 +1776,7 @@ class App : public RunningGame {
     InvalidateGameList();
   }
   // The right margin is outside the cards. Keep its full 16 DIP hit area
-  // even though the rounded handle itself is only 6 DIP wide.
+  // even though the handle itself is only 6 DIP wide.
   bool OnScrollTrack(float x,float y) const {
     return layout.max_scroll()>0 && x>=layout.width-16 && x<layout.width &&
            y>=layout.header() && y<layout.footer();
@@ -1630,6 +1816,14 @@ class App : public RunningGame {
     if(previous.control==ExternalControl::ProjectLink || hit.control==ExternalControl::ProjectLink)InvalidateRect(hwnd,nullptr,FALSE);
     else InvalidateGameList();
   }
+  DesktopFrame chrome;
+  void PaintFrame() const {
+    if(!BigPicture())chrome.Paint(hwnd,renderer.Colors(),language);
+  }
+  void HoverCaption(int hit) {
+    if(!DesktopFrame::Button(hit))hit=0;
+    if(std::exchange(chrome.hover,hit)!=hit)PaintFrame();
+  }
   void Paint() {
     PAINTSTRUCT paint{};BeginPaint(hwnd,&paint);
     try {
@@ -1649,7 +1843,7 @@ class App : public RunningGame {
         canvas.setRenderHint(QPainter::Antialiasing);
         canvas.setPen(Qt::NoPen);
         canvas.setBrush(QColor::fromRgb(thumb_grab?colors.accent:scroll_hover?colors.muted_text:colors.hover_border));
-        canvas.drawRoundedRect(QRectF(layout.width-11,ThumbTop(),6,ThumbHeight()),3,3);
+        canvas.drawRect(QRectF(layout.width-11,ThumbTop(),6,ThumbHeight()));
       }
       canvas.end();
       BITMAPINFO image{};
@@ -1682,11 +1876,12 @@ class App : public RunningGame {
         InvalidateRect(hwnd,nullptr,FALSE);
       });
       result=renderer.SettingsPage(nullptr,reinterpret_cast<quintptr>(hwnd),options.root,selected,
-          rows[selected].provider || SelectedArcade() || (LauncherCatalogue()[selected].id=="sdoj" && sdoj_external),failure);
+          rows[selected].provider || SelectedArcade() || (LauncherCatalogue()[selected].id=="sdoj" && sdoj_external),
+          [this](QWidget* anchor){DataMenu(anchor);},failure,[this](const fs::path& path){OpenPath(hwnd,path);});
     }
-    if(result==Result::Config)OpenPath(hwnd,EnsureConfig(options.root));
-    if(result==Result::Data && !library.visible.empty())DataMenu();
-    if(result==Result::Saved) {
+    if(result==Result::Restored)restoredBackup=true;
+    if(result==Result::DataSaved)Refresh();
+    if(result==Result::Saved || result==Result::DataSaved || result==Result::Restored) {
       preferences_text=Ini::ReadText(ConfigPath(options.root));
       const auto ini=Ini::Parse(preferences_text);
       auto shared=ResolveSharedSettings(ini);
@@ -1712,6 +1907,7 @@ class App : public RunningGame {
       }
       return;
     }
+    if(Inside(layout.side_button(),x,y)){ToggleSide();return;}
     if(Inside(layout.settings_button(),x,y)){OpenSettings();return;}
     if(UpdateVisible() && Inside(layout.update_badge(),x,y)){ShowUpdate();return;}
     if(Inside(layout.hidden_games(),x,y)){ToggleHiddenGames();return;}
@@ -1730,7 +1926,60 @@ class App : public RunningGame {
         return 1;
       }
       switch(message) {
+        case WM_NCCALCSIZE:{
+          if(!app->BigPicture()) {
+            // rgrc[0] is also the first RECT in NCCALCSIZE_PARAMS.
+            auto& box=*reinterpret_cast<RECT*>(second);
+            box=DesktopFrame::Visible(window,box);
+            const int border=IsZoomed(window)?0:1;
+            box.top+=DesktopFrame::Height(GetDpiForWindow(window));
+            box.left+=border;box.right-=border;box.bottom-=border;
+          }
+          return 0;}
+        case WM_NCPAINT:app->PaintFrame();return 0;
+        case WM_NCACTIVATE:app->PaintFrame();return TRUE;
+        case WM_NCHITTEST:
+          if(app->BigPicture())return HTCLIENT;
+          return DesktopFrame::Hit(window,{GET_X_LPARAM(second),GET_Y_LPARAM(second)});
+        case WM_NCMOUSEMOVE:{
+          app->HoverCaption(int(first));
+          TRACKMOUSEEVENT tracking{sizeof(tracking),TME_LEAVE|TME_NONCLIENT,window,0};
+          TrackMouseEvent(&tracking);
+          return 0;}
+        case WM_NCMOUSELEAVE:app->HoverCaption(0);return 0;
+        case WM_NCLBUTTONDBLCLK:
+          if(first==HTCAPTION) {
+            SendMessageW(window,WM_SYSCOMMAND,IsZoomed(window)?SC_RESTORE:SC_MAXIMIZE,0);
+            return 0;
+          }
+          [[fallthrough]];
+        case WM_NCLBUTTONDOWN:
+          if(DesktopFrame::Button(int(first))) {
+            SetForegroundWindow(window);
+            SetCapture(window);
+            app->chrome.pressed=app->chrome.hover=int(first);
+            app->PaintFrame();
+            return 0;
+          }
+          break;
+        case WM_DROPFILES:{
+          auto drop=reinterpret_cast<HDROP>(first);
+          const auto count=DragQueryFileW(drop,0xffffffff,nullptr,0);
+          std::wstring file(DragQueryFileW(drop,0,nullptr,0)+1,L'\0');
+          file.resize(DragQueryFileW(drop,0,file.data(),UINT(file.size())));
+          DragFinish(drop);
+          if(count!=1 || app->child || app->busy || app->renderer.pageView)return 0;
+          if(auto index=app->renderer.DropPackage(nullptr,app->options.root,file)) {
+            app->install_card=*index;
+            app->message=T(L"正在安装…");
+            InvalidateRect(window,nullptr,FALSE);
+          }
+          return 0;
+        }
         case WM_CREATE:{
+          DragAcceptFiles(window,TRUE);
+          const auto policy=DWMNCRP_DISABLED;
+          DwmSetWindowAttribute(window,DWMWA_NCRENDERING_POLICY,&policy,sizeof(policy));
           SetWindowTextW(window,LauncherCaption().c_str());
           app->CreatePreferences();
           app->Refresh();
@@ -1744,11 +1993,15 @@ class App : public RunningGame {
           info->ptMinTrackSize={LONG(720*scale),LONG(520*scale)};
           MONITORINFO monitor{};monitor.cbSize=sizeof(monitor);
           if(GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&monitor)) {
+            info->ptMaxPosition={monitor.rcWork.left-monitor.rcMonitor.left,monitor.rcWork.top-monitor.rcMonitor.top};
+            info->ptMaxSize={monitor.rcWork.right-monitor.rcWork.left,monitor.rcWork.bottom-monitor.rcWork.top};
             info->ptMinTrackSize.x=std::min(info->ptMinTrackSize.x,(monitor.rcWork.right-monitor.rcWork.left)*9/10);
             info->ptMinTrackSize.y=std::min(info->ptMinTrackSize.y,(monitor.rcWork.bottom-monitor.rcWork.top)*9/10);
           }
           return 0;}
-        case WM_SIZE:{app->SetButtonHover(-1);app->SetExternalHover({});if(first==SIZE_MINIMIZED)return 0;
+        case WM_MOVE:app->renderer.AlignSide();break;
+        case WM_SIZE:{app->renderer.AlignSide();app->SetButtonHover(-1);app->SetExternalHover({});if(first==SIZE_MINIMIZED)return 0;
+          app->chrome.ResizeRegion(window);
           const auto scale=float(GetDpiForWindow(window))/96;app->layout.width=LOWORD(second)/scale;app->layout.height=HIWORD(second)/scale;
           if(auto* page=app->renderer.pageView;page && page->isVisible())
             MoveWindow(reinterpret_cast<HWND>(page->winId()),0,0,LOWORD(second),HIWORD(second),TRUE);
@@ -1799,6 +2052,19 @@ class App : public RunningGame {
           }
           return 0;}
         case WM_LBUTTONUP:{
+          if(const int hit=std::exchange(app->chrome.pressed,0)) {
+            POINT point{GET_X_LPARAM(second),GET_Y_LPARAM(second)};
+            ClientToScreen(window,&point);
+            if(GetCapture()==window)ReleaseCapture();
+            app->chrome.hover=0;
+            app->PaintFrame();
+            if(DesktopFrame::Hit(window,point)==hit) {
+              const auto command=hit==HTCLOSE?SC_CLOSE:hit==HTMINBUTTON?SC_MINIMIZE:
+                                 IsZoomed(window)?SC_RESTORE:SC_MAXIMIZE;
+              SendMessageW(window,WM_SYSCOMMAND,command,0);
+            }
+            return 0;
+          }
           if(app->thumb_grab) {
             app->thumb_grab.reset();
             if(GetCapture()==window)ReleaseCapture();
@@ -1823,7 +2089,13 @@ class App : public RunningGame {
             if(const auto target=app->DropGameAt(x,y))app->MoveGame(press->game,*target);
           } else app->Click(x,y);
           return 0;}
-        case WM_CAPTURECHANGED:case WM_CANCELMODE:app->CancelPointerPress();return 0;
+        case WM_CAPTURECHANGED:case WM_CANCELMODE:
+          if(std::exchange(app->chrome.pressed,0)) {
+            if(GetCapture()==window)ReleaseCapture();
+            app->chrome.hover=0;
+            app->PaintFrame();
+          }
+          app->CancelPointerPress();return 0;
         case WM_ACTIVATEAPP:
           if(!first){app->CancelPointerPress();app->SetButtonHover(-1);app->SetExternalHover({});}break;
         case WM_CONTEXTMENU:
@@ -1847,6 +2119,12 @@ class App : public RunningGame {
           break;
         case WM_MOUSEMOVE:{
           if(app->BigPicture())return 0;
+          if(app->chrome.pressed) {
+            POINT point{GET_X_LPARAM(second),GET_Y_LPARAM(second)};
+            ClientToScreen(window,&point);
+            app->HoverCaption(DesktopFrame::Hit(window,point));
+            return 0;
+          }
           const auto scale=float(GetDpiForWindow(window))/96;const float x=GET_X_LPARAM(second)/scale,y=GET_Y_LPARAM(second)/scale;
           if(!app->tracking_mouse_leave) {
             TRACKMOUSEEVENT tracking{sizeof(tracking),TME_LEAVE,window,0};
@@ -1972,19 +2250,8 @@ class App : public RunningGame {
           if(header.hwndFrom==app->save_control && header.code==NM_CUSTOMDRAW) {
             const auto& item=*reinterpret_cast<const NMCUSTOMDRAW*>(second);
             if(item.dwDrawStage!=CDDS_PREPAINT)break;
-            const auto& colors=app->renderer.Colors();
-            const int saved=SaveDC(item.hdc);
-            const auto brush=static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
-            SetDCBrushColor(item.hdc,NativeColor(colors.background));FillRect(item.hdc,&item.rc,brush);
-            SelectObject(item.hdc,brush);SelectObject(item.hdc,GetStockObject(DC_PEN));
-            const bool enabled=IsWindowEnabled(app->save_control);
-            SetDCBrushColor(item.hdc,NativeColor(enabled?colors.action:colors.disabled));SetDCPenColor(item.hdc,NativeColor(colors.border));
-            const int radius=MulDiv(10,GetDpiForWindow(window),96);
-            RoundRect(item.hdc,item.rc.left,item.rc.top,item.rc.right,item.rc.bottom,radius,radius);
-            auto bounds=item.rc;
-            SetBkMode(item.hdc,TRANSPARENT);SetTextColor(item.hdc,NativeColor(enabled?colors.action_text:colors.disabled_text));
-            DrawTextW(item.hdc,T(L"保存"),-1,&bounds,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
-            RestoreDC(item.hdc,saved);
+            if(!app->PaintPreference(header.hwndFrom,item.hdc,item.uItemState&CDIS_SELECTED))
+              return CDRF_DODEFAULT;
             return CDRF_SKIPDEFAULT;
           }
           break;
@@ -2027,7 +2294,7 @@ class App : public RunningGame {
           if(app->renderer.providers.install){app->message=T(L"正在安装…");InvalidateRect(window,nullptr,FALSE);return 0;}
           if(app->work && app->work->copying) {app->close_requested=true;app->work->cancelled=true;app->message=T(L"正在取消复制，请稍候…");InvalidateRect(window,nullptr,FALSE);return 0;}
           if(app->child){ShowWindow(window,SW_HIDE);return 0;}DestroyWindow(window);return 0;
-        case WM_DESTROY:if(app->work)app->work->alive=false;app->PersistSelection();
+        case WM_DESTROY:app->SaveLayout();app->renderer.CloseSide();if(app->work)app->work->alive=false;app->PersistSelection();
           if(app->form_font)DeleteObject(app->form_font);
           PostQuitMessage(0);return 0;
       }
@@ -2078,6 +2345,7 @@ class App : public RunningGame {
   std::shared_ptr<Row> scanResult;
   std::thread scanWorker;
   update::State update_state;
+  bool check_catalogue=true;
   std::function<update::Result()> update_fetch=update::Fetch;
   std::optional<update::Request> update_request,program_download;
   std::string download_failed_tag;
@@ -2143,28 +2411,45 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
       try {return update::RunProgramWorker(options.root,options.update_action,options.update_parent);}
       catch(const std::exception& error) {
         Log(options.root,"program-update-install: "+std::string(error.what()));
-        MessageBoxW(nullptr,T(L"更新未完成。请关闭正在使用合集文件的程序，然后重新打开启动器。"),
-                    kWindowTitle,MB_OK|MB_ICONWARNING);
+        StartupNotice(T(L"更新未完成。请关闭正在使用合集文件的程序，然后重新打开启动器。"));
         return 2;
       }
     }
     const auto recovery=update::RecoveryPending(options.root);
     if(!options.game.empty()) {
       if(recovery)throw std::runtime_error("Open the launcher to finish update recovery.");
-      EnsureConfig(options.root);
-      const auto ini=Ini::Load(ConfigPath(options.root));
+      try {backup::UpgradeConfig(options.root);}
+      catch(const std::exception& e){Log(options.root,e.what());}
+      const auto ini=Ini::Load(EnsureConfig(options.root));
       const auto* arcade=FindArcadeRecomp(options.game);
       const bool eandis=options.game=="sdoj" && cave::launcher::ReadSdojRecomp(ini);
       RunningGame running(options.root);
-      if(arcade || eandis)running.external_session.emplace(options.root);
+      const auto* provider=NativeChoice(nativeRegistry.providers,ini,options.game,FindLauncherGame(options.game).backend=="external");
+      std::unique_ptr<QTemporaryDir> playback;
+      bool xbox=false;
+      if(!options.watch.empty() && !provider) {
+        if(eandis || options.game!="sdoj" || options.watch.contains(':'))throw std::runtime_error("Select EVAC for native replay playback.");
+        const auto parent=options.root/"user-data"/"sdoj";
+        if(DataChild(options.root,"user-data/sdoj")!=parent)throw std::runtime_error("Invalid replay profile path");
+        fs::create_directories(parent);
+        playback=std::make_unique<QTemporaryDir>(QString::fromStdWString((parent/"watch-XXXXXX").native()));
+        if(!playback->isValid())throw std::runtime_error("Cannot create temporary replay profile");
+        options.profile=Utf8(fs::path(playback->path().toStdWString()).filename());
+      }
+      if(arcade || eandis || provider)running.external_session.emplace(options.root);
       LaunchSpec spec;
-      if(arcade)spec=cave::launcher::PrepareArcadeRecomp(*arcade,options.root,ini,options.profile,options.data);
-      else if(eandis)spec=cave::launcher::PrepareSdojRecomp(options.root,ini,options.data,GetDpiForSystem());
-      else spec=PrepareLaunch(FindGame(options.game),options.root,ini,options.profile,options.data);
+      if(provider)spec=PrepareNativeWindows(*provider,options.root,ini,options.profile,options.data,options.watch);
+      else if(arcade)spec=cave::launcher::PrepareArcadeRecomp(*arcade,options.root,ini,options.profile,options.data);
+      else if(eandis)spec=cave::launcher::PrepareSdojRecomp(options.root,ini,options.data,GetDpiForSystem(),options.profile);
+      else spec=PrepareLaunch(FindGame(options.game),options.root,ini,
+          LaunchProfile(options.root,ini,FindGame(options.game),options.profile,options.data),options.data);
+      if(playback)xbox=StageSdojReplay(spec.paths,options.watch);
       running.active_game=spec.game;
       if(arcade)cave::launcher::SetArcadeFullscreen(spec,ResolveSharedSettings(ini).fullscreen);
       auto shortcuts=ReadGameExitShortcuts(ini,options.root,spec.game);
       running.child.emplace(StartGame(spec,running.external_session?spec.executable.parent_path():fs::path{}));
+      if(playback && !NavigateSdojReplay(*running.child,ResolveSettings(ini,"sdoj"),xbox))
+        Log(options.root,"Replay navigation cancelled or timed out");
       running.WaitDirect(std::move(shortcuts));
       const auto& child=*running.child;
       const auto code=child.ExitCode().value_or(1);
@@ -2174,8 +2459,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
     cave::launcher::LauncherInstance instance_guard(options.root);
     if(!instance_guard.ActivateOrAcquire(options.big_picture))return 0;
     if(recovery){update::StartProgramWorker(options.root,L"recover");return 0;}
+    try {backup::UpgradeConfig(options.root);}
+    catch(const std::exception& e){Log(options.root,e.what());}
     App app(std::move(options));
-    WNDCLASSEXW definition{};definition.cbSize=sizeof(definition);definition.style=CS_HREDRAW|CS_VREDRAW;definition.lpfnWndProc=App::Window;definition.hInstance=instance;
+    WNDCLASSEXW definition{};definition.cbSize=sizeof(definition);definition.style=CS_HREDRAW|CS_VREDRAW|CS_DBLCLKS;definition.lpfnWndProc=App::Window;definition.hInstance=instance;
     definition.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     definition.hIcon=BrandIcon(instance,GetSystemMetrics(SM_CXICON));
     definition.hIconSm=BrandIcon(instance,GetSystemMetrics(SM_CXSMICON));definition.lpszClassName=kWindowClass;
@@ -2185,11 +2472,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
         rectangle.right-rectangle.left,rectangle.bottom-rectangle.top,nullptr,nullptr,instance,&app);
     if(!window)throw std::runtime_error("Cannot create launcher window");
     FitInitialWindow(window,app.saved_window_size,app.layout.game_count);
-    if(app.options.big_picture)app.SetBigPicture(true);
+    app.RestoreLayout();
+    if(app.options.big_picture)app.SetBigPicture(true,true);
     // Compose the grid and its native controls together before the first reveal.
     BOOL cloak=TRUE;
     const bool cloaked=SUCCEEDED(DwmSetWindowAttribute(window,DWMWA_CLOAK,&cloak,sizeof(cloak)));
-    ShowWindow(window,app.BigPicture()?SW_SHOWNORMAL:show);
+    ShowWindow(window,app.BigPicture()?SW_SHOWNORMAL:app.renderer.restoreMaximized?SW_SHOWMAXIMIZED:show);
     if(IsWindowVisible(window) && !IsIconic(window)) {
       RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_ALLCHILDREN);
       GdiFlush();
@@ -2198,6 +2486,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
       cloak=FALSE;
       Check(DwmSetWindowAttribute(window,DWMWA_CLOAK,&cloak,sizeof(cloak)),"Reveal launcher window");
     }
+    if(!app.BigPicture() && app.renderer.reopenSide)app.ShowSide();
     instance_guard.Publish(window);
     MSG message{};while(GetMessageW(&message,nullptr,0,0)>0){if(app.Input(message))continue;TranslateMessage(&message);DispatchMessageW(&message);}
     return 0;

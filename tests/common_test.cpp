@@ -1,4 +1,5 @@
 #include "common/catalogue.h"
+#include "backends/ps4/startup_load.h"
 #include "common/ini.h"
 #include "common/paths.h"
 #include "common/ps4_program.h"
@@ -7,6 +8,10 @@
 #include "common/verification_cache.h"
 #include "launcher/arrange_status.h"
 #include "common/settings.h"
+#include "third_party/rexglue/include/rex/system/save_read_delay.h"
+#include "third_party/rexglue/include/rex/input/intro_pacing.h"
+#include "games/sdoj/performance/boot_read.h"
+#include "games/sdoj/performance/replay_wake.h"
 #include "common/window_geometry.h"
 #include "common/config_update.h"
 #include "launcher/window_size.h"
@@ -449,6 +454,168 @@ void Ps4ProgramChecks(Fixture& fixture) {
             report.reason.find("decrypted game folder")!=std::string::npos,"PS4 raw disc did not direct player to decrypted folder");
   }
 }
+void BootReadChecks() {
+    using Wake = sdoj::performance::ReplayWake;
+    Wake wake;
+    Wake::Window window;
+    std::uint32_t delay = 10;
+    Require(!wake.Wake(window,1,delay) && delay==10,"SDOJ normal worker timing");
+    wake.Start(1);
+    Require(!wake.Wake(window,2,delay) && delay==10,"SDOJ ignores other workers");
+    Require(!wake.ServiceUntil(Wake::Clock::now()),"SDOJ expired frame budget");
+    bool served = false;
+    std::thread worker([&] {
+        const auto end = Wake::Clock::now() + std::chrono::seconds(2);
+        while (!served && Wake::Clock::now() < end) {
+            delay = 10;
+            if (wake.Wake(window,1,delay)) served = wake.Done(window,1);
+        }
+    });
+    const bool signalled = wake.ServiceUntil(Wake::Clock::now()+std::chrono::seconds(2));
+    worker.join();
+    wake.Stop();
+    Require(served && signalled && !wake.Wake(window,1,delay) && !window.object,
+            "SDOJ service handshake and return to normal scheduling");
+    sdoj::performance::BootRead boot;
+    const auto system=[](unsigned offset) { return offset==7088 ? 17 : offset==7112 ? 6 : 0; };
+    const auto replay=[](unsigned offset) {
+        switch(offset) {
+        case 7088: return 101;
+        case 7144: return 2;
+        case 7152: return 10;
+        case 7164: return 20;
+        case 7168: return 4;
+        default: return 0;
+        }
+    };
+    Require(!boot.System(1,180,system),"SDOJ original timing by default");
+    boot.Configure(true);
+    Require(!boot.Replay(1,180,replay),"SDOJ new profile preserves timing");
+    Require(!boot.System(1,179,system) && boot.System(1,180,system),"SDOJ initial read only");
+    Require(!boot.System(1,180,system) && boot.Replay(1,180,replay) &&
+            !boot.Replay(1,180,replay),"SDOJ only one startup scan");
+    using Step = sdoj::performance::BootRead::Step;
+    auto change = [&](unsigned field, int value) {
+        return boot.AfterCheck(1,[&](unsigned o){return o==field ? value : replay(o);});
+    };
+    Require(boot.AfterCheck(1,replay)==Step::Poll && change(7152,0)==Step::Dispatch,
+            "SDOJ replay poll and dispatch");
+    for (const auto field : {7148u,8232u,7152u,7156u,7160u})
+        Require(change(field,100)==Step::NextFrame,"SDOJ waits on timers, busy or unexpected slots");
+    Require(change(7088,5)==Step::Stop && boot.AfterCheck(1,replay)==Step::Stop,
+            "SDOJ stops batching when the notice changes");
+    boot.Configure(true);
+    Require(boot.System(1,180,system) && !boot.Replay(2,180,replay),"SDOJ different save context");
+    boot.Configure(true);
+    Require(boot.System(1,180,system) &&
+            !boot.Replay(1,180,[&](unsigned o){return o==7160 ? 1 : replay(o);}),
+            "SDOJ later slot keeps its timing");
+    boot.Configure(true);
+    Require(!boot.System(1,180,[](unsigned){return 0;}) && !boot.Replay(1,180,replay),
+            "SDOJ unknown workflow preserves timing");
+}
+void SaveReadDelayChecks() {
+    BootReadChecks();
+    using namespace rex::system;
+    constexpr auto save=XContentType::kSavedGame;
+    static_assert(DeferredDelayMs(ContentListWork(save),true)==16);
+    static_assert(DeferredDelayMs(ContentOpenWork(save,0x103),true)==16);
+    static_assert(DeferredDelayMs(ContentListWork(XContentType::kMarketplaceContent),true)==100);
+    static_assert(DeferredDelayMs(ContentOpenWork(XContentType::kMarketplaceContent,3),true)==100);
+    static_assert(DeferredDelayMs(ContentListWork(save),false)==100);
+    for(unsigned mode=0;mode<16;++mode) {
+        Require(DeferredDelayMs(ContentOpenWork(save,mode),true)==(mode==3?16u:100u),"Save disposition delay");
+        Require(DeferredDelayMs(ContentOpenWork(save,mode),false)==100,"Original save delay");
+    }
+    Require(!ParseSettings(DefaultConfig(),"ketsui").ps4_fast_startup,"PS4 normal startup by default");
+    const auto ps4=Ini::Parse("[ps4]\nfast_startup=true\n[game.ketsui.ps4]\nfast_startup=false\n");
+    Require(ResolveSharedSettings(ps4).ps4_fast_startup && !ResolveSettings(ps4,"ketsui").ps4_fast_startup,
+            "PS4 startup override");
+    Reject([]{ ParseSettings("[ps4]\nfast_startup=invalid\n","garegga"); },"Invalid startup option");
+    constexpr auto index="/app0/ps4data_info.psb.m";
+    for (auto game : {"ketsui","garegga","esprade","feveron","daioujou"}) {
+        kt::StartupLoad load;
+        load.Configure(game);
+        Require(!load.Active(),"No acceleration before index");
+        load.Opened(index,0);
+        load.Mount("0008-0000",1);
+        load.Opened("/app0/ps4data_body.bin",800);
+        Require(load.ActiveAt(1300),"System read during loading");
+        load.Mount("0013-0000",1,1300);
+        const bool slots = std::string_view(game)=="ketsui" || std::string_view(game)=="esprade";
+        Require(load.ActiveAt(1301)==slots,"Only verified save prefixes remain accelerated");
+        load.Mount("0015-0002",1,1310);
+        load.Opened(index,1400);
+        Require(!load.ActiveAt(1401),"No restart on reopening resource pack");
+    }
+    for (auto game : {"ketsui","esprade"}) {
+        kt::StartupLoad slots,timeout,creation;
+        for (auto* load : {&slots,&timeout,&creation}) {
+            load->Configure(game);
+            load->Opened(index,1);
+            load->Mount("0008-0000",1,5);
+            load->Mount("0013-0000",1,20);
+        }
+        Require(timeout.ActiveAt(219) && !timeout.ActiveAt(220),"Slot phase timeout");
+        creation.Mount("0014-0001",6,25);
+        Require(!creation.ActiveAt(26),"Write ends slot acceleration");
+        for (auto slot : {"0014-0001","0015-0002","0016-0003","0017-0004"}) slots.Mount(slot,1,30);
+        if (std::string_view(game)=="ketsui") {
+            for (auto slot : {"0018-0005","0019-0000","0020-0001","0021-0002","0022-0003"}) slots.Mount(slot,1,40);
+            Require(slots.ActiveAt(41),"Ketsui prefix");
+            slots.Mount("0023-0004",1,50);
+        } else {
+            for (auto slot : {"0018-0000","0019-0001","0020-0002","0021-0003"}) slots.Mount(slot,1,40);
+            Require(slots.ActiveAt(41),"ESP prefix");
+            slots.Mount("0022-0004",1,50);
+        }
+        Require(!slots.ActiveAt(51),"Normal timing before last read");
+    }
+    kt::StartupLoad idle,write,unknown,limit;
+    idle.Configure("esprade"); write.Configure("feveron"); unknown.Configure("other"); limit.Configure("ketsui");
+    for (auto* load : {&idle,&write,&unknown,&limit}) load->Opened(index,0);
+    write.Mount("0008-0000",6);
+    limit.Opened("/app0/ps4data_patch_body.bin",14900);
+    Require(!idle.ActiveAt(900) && !write.ActiveAt(1) && !unknown.ActiveAt(1) && !limit.ActiveAt(15000),
+            "Idle, creation, unknown games and long loads use normal speed");
+    using Intro=rex::input::IntroPacing;
+    using Change=Intro::Change;
+    Require(!ParseSettings(DefaultConfig(),"guwange").xbox360_fast_intro,"Default logo timing");
+    const auto logos=Ini::Parse("[xbox360_intro]\nenabled=true\n[game.espgaluda2.xbox360_intro]\nenabled=false\n");
+    Require(ResolveSettings(logos,"futari").xbox360_fast_intro &&
+            !ResolveSettings(logos,"espgaluda2").xbox360_fast_intro &&
+            !ResolveSettings(logos,"futari").fast_save_reads,"Logo timing overrides and independent storage");
+    Reject([]{ ParseSettings("[xbox360_intro]\nenabled=3\n","futari"); },"Invalid logo timing");
+    for (int budget : {230,235,575}) {
+        Intro intro;
+        Require(intro.Advance(10,0,budget,false,false,1)==Change::None &&
+                intro.Advance(20,100,budget,true,false,1)==Change::None &&
+                intro.Advance(43,483,budget,true,false,1)==Change::None,"Wait for controller initialization");
+        Require(intro.Advance(44,500,budget,true,false,1)==Change::Start &&
+                intro.Advance(45,502,budget,true,false,Intro::speed)==Change::None,"Logo acceleration begins once");
+        Require(intro.Advance(20+budget,1800,budget,true,false,Intro::speed)==Change::Restore &&
+                intro.Advance(21+budget,1820,budget,true,false,1)==Change::None,"Normal title timing");
+    }
+    Intro disabled,held,late,custom,interrupted,expired;
+    disabled.Advance(1,0,0,true,false,1);
+    held.Advance(1,0,230,true,true,1);
+    late.Advance(121,0,230,true,false,1);
+    custom.Advance(1,0,230,true,false,2);
+    custom.Advance(25,400,230,true,false,2);
+    Require(disabled.done() && held.done() && late.done() && custom.done(),"Keep normal, late or custom startup untouched");
+    for(auto* intro:{&interrupted,&expired}) {
+        intro->Advance(1,0,230,true,false,1);
+        intro->Advance(25,400,230,true,false,1);
+    }
+    Require(interrupted.Advance(26,402,230,true,true,Intro::speed)==Change::Restore &&
+            expired.Advance(26,2400,230,true,false,Intro::speed)==Change::Restore,"Input and timeout restore pacing");
+    Require(!ParseSettings(DefaultConfig(),"sdoj").fast_save_reads,"Original timing by default");
+    const auto overrides=Ini::Parse("[xbox360]\nfast_save_reads=true\n[game.futari.xbox360]\nfast_save_reads=false\n");
+    Require(ResolveSharedSettings(overrides).fast_save_reads &&
+            ResolveSettings(overrides,"espgaluda2").fast_save_reads &&
+            !ResolveSettings(overrides,"futari").fast_save_reads,"Save delay overrides");
+    Reject([]{ ParseSettings("[xbox360]\nfast_save_reads=invalid\n","guwange"); },"Invalid save delay");
+}
 void SettingsChecks(Fixture& fixture) {
     const auto install = fixture.temporary/"amd-edition";
     fs::create_directories(install/"runtime");
@@ -801,6 +968,19 @@ void ProviderChecks() {
     using namespace launcher;
     Fixture fixture;
     const auto& root=fixture.root;
+    const auto inherited=Ini::Parse("[collection]\ngame_data_root=other/game-data\n"
+        "[game.futari]\ndata_dir=game-data/futari\n[game.sdoj]\ndata_dir=private-disc\n");
+    Require(inherited.DataDirectory(FindGame("futari"))=="other/game-data/futari" &&
+            inherited.DataDirectory(FindGame("sdoj"))=="private-disc" &&
+            inherited.DataDirectory(FindLauncherGame("donpachi"))=="other/game-data/donpachi",
+            "Global library should preserve overrides and replace shipped defaults");
+    Require(inherited.ContentDirectory(FindGame("futari"))=="other/game-data/futari/dlc","DLC inheritance");
+    const auto other=root/"other/external/SDOJ-Recomp/game_data";
+    Write(other/"default.xex");
+    Require(OtherCollectionData(SdojProvider(),root,inherited)==other,"Separate SDOJ data not detected");
+    const auto custom=Ini::Parse("[provider.eandis.sdoj]\ndata_dir=private-recomp\n");
+    Require(ProviderDataOverride(SdojProvider(),root,custom)==root/"private-recomp" &&
+            custom.DataDirectory(FindGame("sdoj"))=="game-data/sdoj","Provider overwrote EVAC data");
     Require(BundledProviders().size()==6,"Expected six registered projects");
     Require(LauncherCatalogue().size()==Catalogue().size()+3,"Provider duplicated an existing card");
     Require(FindArcadeRecomp("esprade-arcade")->eeprom=="esprade.eeprom" &&
@@ -811,9 +991,16 @@ void ProviderChecks() {
     auto native=ReadRegistry(root,Catalogue()).providers;
     Require(ReadSdojRecomp(Ini::Parse(before)) && !NativeChoice(native,Ini::Parse(before),"futari") &&
             SdojProvider().executable=="external/SDOJ-Recomp/DoDonPachi SaiDaiOuJou.exe","Legacy selection changed");
+#ifdef _WIN32
+    const IniEdit choice{"game.futari",kProviderKey,"test.futari"};
+    Require(!NativeChoice(native,Ini::Parse("[game.futari]\nlinux_provider=cerroverb.futari"),"futari"),
+            "Windows must ignore the Linux provider");
+#else
     const IniEdit choice{"game.futari","linux_provider","cerroverb.futari"};
+#endif
     const auto after=EditIni(before,{&choice,1});
     const auto ini=Ini::Parse(after);
+#ifndef _WIN32
     const auto* p=NativeChoice(native,ini,"futari");
     Require(p && p->Program("linux-x64")=="external/futari-linux/futari" &&
             ini.DataDirectory(FindGame("futari"))=="custom" && ReadSdojRecomp(ini),"Invalid selection");
@@ -831,22 +1018,48 @@ void ProviderChecks() {
     Require(InspectNative(*p,root,fixture.data,true).argument==plan.argument,"Ignored explicit data override");
     Reject([&]{NativeChoice(native,Ini::Parse("[game.futari]\nlinux_provider=cerroverb.espgaluda2"),"futari");},
            "Cross-edition provider accepted");
+#endif
     const auto file=root/"user-data/providers.json";
     std::string manifest=R"({"format":1,"providers":[{"id":"test.futari","title":"futari","edition":"futari",
         "adapter":"native","repository":"example/test","directory":"test-build","data":"game_root",
-        "builds":{"linux-x64":"test"}}]})";
+        "builds":{"linux-x64":"test","windows-x64":"test.exe"}}]})";
     Write(file,manifest);
     const auto local=ReadRegistry(root,Catalogue()).providers;
-    Require(NativeChoice(local,Ini::Parse("[game.futari]\nlinux_provider=test.futari"),"futari")!=nullptr,
+    Require(NativeChoice(local,ini,"futari")!=nullptr,
             "Local registration unavailable");
 
+#ifdef _WIN32
+    const auto* p=NativeChoice(local,ini,"futari");
+    Write(root/p->Program(kProviderTarget));
+    Write(root/"external/test-build/game_root/default.xex");
+    Require(InspectNative(*p,root,fixture.data).program==root/"external/test-build/test.exe","Windows native layout");
+    const auto alternate=Ini::Parse("[provider.test.futari]\ndata_dir=alternate\n");
+    Write(root/"alternate/default.xex");
+    Require(InspectNative(*p,root,fixture.data,false,&alternate).argument.empty(),"Fixed layout must ignore override");
+    auto configurable=*p;
+    configurable.acceptsDataRoot=true;
+    Require(InspectNative(configurable,root,fixture.data,false,&alternate).data==root/"alternate","Independent project path");
+    Require(InspectNative(configurable,root,fixture.data,false,&inherited).data==root/"external/test-build/game_root",
+            "Auto selection must honor adjacent data");
+#endif
     const auto extra=R"({"format":1,"editions":[{"id":"demo-arcade","title":"demo","name":"Demo Arcade",
         "platform":"arcade","marker":"demo.zip","cover":"demo.png"}],"providers":[{"id":"example.demo",
         "title":"demo","edition":"demo-arcade","adapter":"native","repository":"example/demo",
-        "directory":"demo","data":"roms","builds":{"linux-x64":"demo"}}]})";
+        "directory":"demo","data":"roms","builds":{"linux-x64":"demo","windows-x64":"demo.exe"}}]})";
     Write(file,extra);
     const auto registry=ReadRegistry(root,Catalogue());
-    const auto removed=Ini::Parse("[game.futari]\nlinux_provider=test.futari\n");
+    const auto cache=root/"user-data/providers-online.cache";
+    const auto remote=std::string(R"({"format":1,"providers":[{"id":"online.futari","title":"futari","edition":"futari",
+        "adapter":"native","repository":"example/online","directory":"online-build","data":"game_root",
+        "builds":{"linux-x64":"test","windows-x64":"online.exe"}}]})");
+    Write(cache,std::string(kCatalogueUrl)+"\n"+remote);
+    const auto cached=ReadRegistry(root,Catalogue());
+    Require(cached.Find("demo-arcade") && cached.providers.size()==registry.providers.size()+1,"Offline catalogue lost local registrations");
+    Write(cache,std::string(kCatalogueUrl)+"\n{");
+    Require(ReadRegistry(root,Catalogue()).providers.size()==registry.providers.size(),"Invalid catalogue disabled local projects");
+    Reject([&]{ReadRegistry(root,Catalogue(),extra);},"Remote overwrote a local edition");
+
+    const auto removed=ini;
     Reject([&]{NativeChoice(registry.providers,removed,"futari");},"Missing project silently switched saves");
     Require(!NativeChoice(registry.providers,Ini::Parse("[game.futari]\nlinux_provider=evac\n"),"futari"),
             "Failed to restore built-in runtime after removal");
@@ -861,10 +1074,25 @@ void ProviderChecks() {
     }
 }
 }  // namespace
-int main() {
+int main(int argc,char** argv) {
   try {
+    SaveReadDelayChecks();
+    if(argc==2 && std::string_view(argv[1])=="--save-read-delay") {
+      std::cout << checks << " save delay checks passed.\n";
+      return 0;
+    }
     InspectionQueueChecks();
     ProviderChecks();
+    const DisplaySelection uhd{false,3840,2400};
+    for(auto current:{DisplaySelection{},uhd,DisplaySelection{false,1536,960}}) {
+      const auto choices=launcher::GameDisplayChoices(current,false);
+      Require(std::ranges::count(choices,uhd)==1 && std::ranges::count(choices,current)==1,
+              "4K 16:10 preset or custom resolution missing or duplicated");
+    }
+    if(argc==2 && std::string_view(argv[1])=="--data-locations") {
+      std::cout << checks << " headless checks passed.\n";
+      return 0;
+    }
     for(const auto value:{"", "-40", "9999999999999999", "1000px"}) {
       const auto text=std::string("[collection]\nlauncher_covers_width=")+value+"\nlauncher_covers_height=700\n";
       Require(!launcher::ReadWindowSize(Ini::Parse(text)),"Invalid remembered width must fall back to automatic sizing");

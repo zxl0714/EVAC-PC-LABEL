@@ -146,6 +146,9 @@ static Settings ResolveSettingsImpl(const Ini& ini, std::string_view game_id) {
                 ParseBinding((second?result.keyboard_p2_right_stick:result.keyboard_right_stick)[direction-kRightStickButtons.begin()],value,line,key,section);
             }
         } else if (category=="display" && key=="fullscreen") result.fullscreen=boolean();
+        else if (category=="xbox360_intro" && key=="enabled") result.xbox360_fast_intro=boolean();
+        else if (category=="xbox360" && key=="fast_save_reads") result.fast_save_reads=boolean();
+        else if (category=="ps4" && key=="fast_startup") result.ps4_fast_startup=boolean();
         else if (category=="display" && key=="vsync") result.vsync=boolean();
         else if (category=="display" && key=="amd_anti_lag") result.amd_anti_lag=boolean();
         else if (category=="display" && key=="reflex") {
@@ -183,7 +186,7 @@ static Settings ResolveSettingsImpl(const Ini& ini, std::string_view game_id) {
                 Error(line,section,key,"use 1..64 UTF-8 bytes without control characters");
         } else Error(line,section,key,"unknown key");
     };
-    constexpr std::array<std::string_view,7> categories{"display","audio","gamepad","keyboard","keyboard_p2","community","logging"};
+    constexpr std::array<std::string_view,10> categories{"xbox360_intro","ps4","xbox360","display","audio","gamepad","keyboard","keyboard_p2","community","logging"};
     // Validate public values first; an override does not hide malformed public
     // configuration. Other games' values are not interpreted by this launch.
     for (bool override : {false,true}) for (auto category : categories) {

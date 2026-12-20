@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <bcrypt.h>
+#include "startup_load.h"
 #include "loader/preparation_policy.h"
 #include "loader/image_reader.h"
 #include "loader/native_services.h"
@@ -1833,6 +1834,9 @@ int NativeCommand(int argc, wchar_t** argv, const cave::ps4::CollectionConfigura
             collection=resolved_configuration ? *resolved_configuration : cave::ps4::LoadCollectionConfiguration(collection_config,
                 collection_game ? cave::Utf8(std::filesystem::path(collection_game)) : "ketsui");
             cave::ps4::ApplyCollectionConfiguration(*collection);
+            if (collection->shared.ps4_fast_startup && !diagnostic_unpaced &&
+                !cpu_compatibility_test && std::wstring_view(argv[2])==L"--enter")
+                kt::startup_load.Configure(collection->game);
         } else if (std::wstring(argv[2]) == L"--enter") { LoadKeyboardConfiguration(input_config); }
         if (diagnostic_unpaced) {
             // Never mix a speed experiment with normal progress or scores.

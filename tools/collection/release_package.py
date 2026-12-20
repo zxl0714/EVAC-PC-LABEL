@@ -702,6 +702,8 @@ def stage_program_files(directory, flavor, version, package_format, selection, g
         copy_checked(ffmpeg_source, ffmpeg_license_dir / ffmpeg_source.name, 'license', entries)
         text_new(ffmpeg_license_dir / 'COPYING.LGPLv2.1', ps2_movie.license_text(ffmpeg_source), 'license', entries)
         text_new(ffmpeg_license_dir / 'SOURCE.txt', ps2_movie.source_notice(), 'license', entries)
+    copy_checked(ROOT / 'launcher/fonts/saira/LICENSE.txt',
+                 directory / 'licenses/saira/LICENSE.txt', 'license', entries)
     copy_checked(ROOT / 'launcher/fonts/wenyuan/LICENSE.txt',
                  directory / 'licenses/wenyuan/LICENSE.txt', 'license', entries)
     copy_checked(ROOT / 'launcher/artwork.json', directory / 'licenses/artwork-sources.json', 'license', entries)

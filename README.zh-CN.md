@@ -70,12 +70,14 @@ EVAC PC LABEL 是将经典射击游戏移植到 PC 的开源项目，提供统�
 Xbox 360 游戏在 Windows x64 上使用 Direct3D 12 或 Vulkan，在 Linux x86-64 上使用 Vulkan。PS4 和 PS2 游戏需要 Vulkan 1.3。[Linux 系统要求（英文）](docs/LINUX.md#run)
 
 1. **下载并解压程序包**。在[发布页](https://github.com/zxl0714/EVAC-PC-LABEL/releases/latest)选择以 `-win-x64.zip`（Windows）或 `-linux-x64.tar.gz`（Linux）结尾的文件。发布页提供 SHA-256 校验文件，游戏数据自行准备。
-2. **打开启动器**。Windows 上打开 `EVAC PC LABEL.exe`，Linux 上打开 `EVAC PC LABEL`。选中游戏，点击「游戏数据…」。Xbox 360 和 PS4 选择已解包的游戏目录。PS2 可点「选择光盘镜像…」选择 ISO 或 CHD。
+2. **打开启动器**。Windows 上打开 `EVAC PC LABEL.exe`，Linux 上打开 `EVAC PC LABEL`。进入「设置 → 游戏数据」，选择已有 EVAC 根目录或 `game-data` 文件夹，也可以逐项指定路径并保存。Xbox 360 和 PS4 选择已解包的游戏目录。PS2 可点「选择光盘镜像…」选择 ISO 或 CHD。
 3. **点击“启动游戏”**。首次启动会校验数据并自动准备运行文件；后续启动和更新会复用未变化文件的校验结果。
 
-Windows 包还提供备用启动入口 `Launch.bat`、Xbox 360 ISO 提取工具 `tools/Extract-Xbox360.exe` 和 PS4 PKG 提取工具 `tools/Extract-PS4.exe`。Linux 可在启动器的「游戏数据…」中导入这两种格式。[目录示例、XBLA 和 DLC 说明](docs/GAME_DATA.md)
+Windows 包还提供备用启动入口 `Launch.bat`、Xbox 360 ISO 提取工具 `tools/Extract-Xbox360.exe` 和 PS4 PKG 提取工具 `tools/Extract-PS4.exe`。Linux 可在启动器的「设置 → 游戏数据 → 更多操作」中导入这两种格式。[目录示例、XBLA 和 DLC 说明](docs/GAME_DATA.md)
 
-点击卡片右下角的「详情」，可安装、更新或切换运行版本。卡片上的外链图标可直达第三方项目。查看攻略时，先选游戏版本，再选模式，即可查看对应的得分和奖命规则。切换攻略标签不会改变运行版本。启动器会记住每款游戏的选择。红点表示当前版本有更新，绿点表示其他已安装版本有更新。Linux 下的虫姬二和 ESPGaluda II 还可选择 cerroverb 的原生版本。请单独备份不同版本的存档。[安装目录和第三方项目注册](docs/PROVIDERS.md)
+点击卡片右下角的「详情」，可安装、更新或切换运行版本。卡片上的外链图标可直达第三方项目。查看攻略时，先选游戏版本，再选模式，即可查看对应的得分和奖命规则。切换攻略标签不会改变运行版本。启动器会记住每款游戏的选择。红点表示当前版本有更新，绿点表示其他已安装版本有更新。Linux 下的虫姬二和 ESPGaluda II 还可选择 cerroverb 的原生版本。「设置 → 备份与恢复」可备份已识别的第三方存档，支持托管存档的兼容版本还可以选择共用目录。[安装目录和第三方项目注册](docs/PROVIDERS.md)
+
+在 `user-data/providers.json` 中可注册 Windows 和 Linux 项目。通过「设置 → 社区与项目 → 刷新项目目录」获取新增项目及已有项目的更新，重启后生效。刷新目录不会自动安装程序。
 
 ### 命令行启动
 
@@ -91,18 +93,18 @@ Windows 包还提供备用启动入口 `Launch.bat`、Xbox 360 ISO 提取工具 
 
 ## 配置与存档
 
-在启动器中选择窗口分辨率或全屏，设置排行榜昵称，用 `CN / EN / JP` 切换语言。底部「输入设置」可以修改键盘、手柄和摇杆绑定，支持共同设置和单游戏设置。音量和联网选项在「配置文件」中。
+点击右上角的地球图标切换语言。点击齿轮进入设置，在「画面」中选择分辨率或全屏，在「输入设置」中修改键盘、手柄和摇杆绑定。游戏详情页的「社区排行榜」支持查看成绩、下载录像和校验本地录像。
 
 - **操作**：方向键移动，`Z / X / C / V` 对应手柄四个主按钮，`Enter` 为 Start。[完整按键与特殊模式 →](docs/SETTINGS.md#配置与操作)
 - **Radeon 玩家**可在 `[display]` 下设 `amd_anti_lag = true` 试用 Anti-Lag 2，标准包默认关闭。[设置说明](docs/SETTINGS.md#amd-radeon-anti-lag-2)
 - **低延迟设置**：[NEO](docs/SETTINGS.md#neo-模式) · [最大往生 Frame Delay](docs/SETTINGS.md#最大往生-frame-delay) · [G2 Frame Delay](docs/SETTINGS.md#g2-frame-delay)
 - **社区排行榜**：默认联网，无须注册。先把默认昵称 `Player` 改为自己的名字。[排行榜与录像 →](docs/SETTINGS.md#社区排行榜)
-- 导入 [PS2 记忆卡存档](docs/GAME_DATA.md#ps2-游戏)时，选中游戏，点击「游戏数据 → 导入记忆卡存档…」，选择同一游戏、同一地区的 `.psu` 文件，再从游戏内菜单读档。
+- 导入 [PS2 记忆卡存档](docs/GAME_DATA.md#ps2-游戏)时，选中游戏，点击「设置 → 游戏数据 → 更多操作 → 导入记忆卡存档…」，选择同一游戏、同一地区的 `.psu` 文件，再从游戏内菜单读档。
 - **更新与备份**：下载好更新后，点击启动器右上角的红点，选择「重启并更新」。从 v0.10.8 Linux 测试版升级时，先关闭启动器和游戏，再把新包解压到原来放 `evac-pc-label` 的目录，覆盖同名文件。备份时保留整个 `user-data/`，其中包含配置、存档和录像。[更新说明 →](docs/SETTINGS.md#更新与备份)
 
 ## 遇到问题
 
-退出游戏后，点击启动器底部“上传日志”，选择对应的一局并简单描述问题。上传成功后，向 [Issues](https://github.com/zxl0714/EVAC-PC-LABEL/issues) 提供报告编号；如有画面异常，可附截图。
+打开「设置 → 反馈 / 提交 Bug」，填写问题描述。可移除默认选中的日志，也可附加文件。上传成功后，向 [Issues](https://github.com/zxl0714/EVAC-PC-LABEL/issues) 提供报告编号；如有画面异常，可附截图。
 
 无法启动时也能上传日志。“详情”会显示缺少的数据或运行组件及处理方法。[数据识别与版本检查](docs/GAME_DATA.md#无法识别时怎么检查) · [Windows 上的 Vulkan 启动错误](docs/SETTINGS.md#windows-上排查-vulkan-启动失败)
 
@@ -114,8 +116,12 @@ Windows 包还提供备用启动入口 `Launch.bat`、Xbox 360 ISO 提取工具 
 
 [开发说明](FOR_AGENT.md) · [贡献约定](AGENTS.md) · [实施计划](docs/IMPLEMENTATION_PLAN.md)
 
-在做游戏重编译移植？[接入 EVAC-PC-LABEL 社区 HTTP API（英文）](docs/COMMUNITY_INTEGRATION.md)。
+在做游戏重编译移植？[项目注册与在线目录](docs/PROVIDERS.md) · [社区 SDK](docs/COMMUNITY_SDK.md) · [接入 EVAC-PC-LABEL 社区 HTTP API（英文）](docs/COMMUNITY_INTEGRATION.md)。
 
 项目基于 [ReXGlue](https://github.com/rexglue/rexglue-sdk) 和 [Xenia](https://github.com/xenia-project/xenia) 的相关组件、源自 [shadPS4](https://github.com/shadps4-emu/shadPS4) 的图形组件，以及 [PS2Recomp](https://github.com/ran-j/PS2Recomp)、[paraLLEl-GS](https://github.com/Arntzen-software/parallel-gs)、[SDL](https://github.com/libsdl-org/SDL) 等开源项目。[源码来源](docs/SOURCE_ORIGINS.json) · [ReXGlue 许可](third_party/rexglue/LICENSE) · [PS4 组件声明](third_party/ps4/THIRD_PARTY_NOTICES.txt) · [PS2 组件声明](third_party/ps2/THIRD_PARTY_NOTICES.txt) · [素材来源](launcher/artwork.json)
 
 各组件保留各自许可证。发行包的 `licenses/` 包含许可证，`SOURCE.txt` 提供对应源码与构建说明。
+
+### 第三方版本与备份
+
+将可信的第三方 Release 压缩包拖入游戏库即可离线安装。进入「设置 → 备份与恢复」可回退第三方程序，或一起备份和恢复 EVAC 管理的存档、设置及下载的录像。详见[使用说明](docs/SETTINGS.md#存档设置与第三方程序备份)。新项目可在[注册清单](docs/PROVIDERS.md)提交系统说明、存档和录像格式及社区协议。

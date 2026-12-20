@@ -915,6 +915,7 @@ class ReleaseTests(unittest.TestCase):
                 'tools/Extract-Dlc.ps1':'# authored DLC helper\n',
                 'Launch.bat':'@echo off\nstart "" "%~dp0EVAC PC LABEL.exe" %*\n', 'launcher/artwork.json':'{}',
                 'launcher/fonts/wenyuan/LICENSE.txt':'fixture font license',
+                'launcher/fonts/saira/LICENSE.txt':'fixture Saira license',
                 'tools/sdk-source.lock.json':'{}', 'tools/ps4-source.lock.json':'{}', 'tools/ps2-source.lock.json':'{}'}
         if release.has_ps4_extractor(version):
             dependencies = {name: 'authored ' + name for name in ('PkgTool.exe', 'LibOrbisPkg.dll', 'LICENSE.txt')}
@@ -990,6 +991,8 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(Path(outputs['Public']['archive']).name, release.slug(version)+'-v'+version+'-public.zip')
         for flavor in outputs:
             package_root = Path(outputs[flavor]['archive']).with_suffix('')
+            self.assertEqual((package_root/'licenses/saira/LICENSE.txt').read_text(encoding='utf-8'),
+                             text['launcher/fonts/saira/LICENSE.txt'])
             self.assertEqual((package_root/'licenses/wenyuan/LICENSE.txt').read_text(encoding='utf-8'),
                              text['launcher/fonts/wenyuan/LICENSE.txt'])
             source_notice = (package_root/'SOURCE.txt').read_text(encoding='utf-8')

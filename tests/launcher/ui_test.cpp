@@ -2,6 +2,7 @@
 // windows. No desktop input, external editor, game or network is involved.
 #include <Windows.h>
 #include <shellapi.h>
+#include <ShlObj.h>
 #include <bcrypt.h>
 #include <filesystem>
 #include <cstring>
@@ -10,6 +11,8 @@
 #include <QAbstractButton>
 #include <QApplication>
 #include <QComboBox>
+#include <QTextLayout>
+#include "common/community/sdk/client.h"
 #include <QButtonGroup>
 #include <QPushButton>
 #include <QStackedWidget>
@@ -25,6 +28,7 @@
 #include <QRawFont>
 #include <QLabel>
 #include <QTimer>
+#include <QMouseEvent>
 static std::vector<std::filesystem::path> opened_paths;
 static unsigned unexpected_dialogs{};
 static unsigned show_requests{},foreground_requests{};
@@ -143,6 +147,7 @@ struct Frame {
   App app;
   explicit Frame(const fs::path& root,std::string_view selection={},bool minimized=false):app(Options{.root=root,.selection=std::string(selection)}) {
     // Keep player config bytes intact while replacing only network I/O.
+    app.check_catalogue=false;
     app.update_fetch=[]{return update::Result{false,{},"fixture transport"};};
     Require(CreateWindowExW(0,kWindowClass,kWindowTitle,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN|(minimized?WS_MINIMIZE:0),
         0,0,1080,900,nullptr,nullptr,GetModuleHandleW(nullptr),&app)!=nullptr,"Create hidden production launcher window");
@@ -361,7 +366,7 @@ void WindowSizeChecks() {
     ShowWindow(app.hwnd,SW_SHOWNOACTIVATE);frame.Settle();UpdateWindow(app.hwnd);
     MONITORINFO monitor{};monitor.cbSize=sizeof(monitor);GetMonitorInfoW(MonitorFromWindow(app.hwnd,MONITOR_DEFAULTTONEAREST),&monitor);
     const auto dpi=GetDpiForWindow(app.hwnd);const auto scale=float(dpi)/96;
-    RECT border{};AdjustWindowRectExForDpi(&border,WS_OVERLAPPEDWINDOW,FALSE,0,dpi);
+    const RECT border{0,0,2,DesktopFrame::Height(dpi)+1};
     const auto full_height=(cave::launcher::kCoverHeaderHeight+cave::launcher::kFooterHeight+
         3*cave::launcher::CoverHeight(cave::launcher::kCoverPreferredWidth)+2*cave::launcher::kCoverRowGap)*scale+border.bottom-border.top;
     if(full_height<=monitor.rcWork.bottom-monitor.rcWork.top-24*scale) {
@@ -378,8 +383,28 @@ void WindowSizeChecks() {
     FitInitialWindow(app.hwnd,app.saved_window_size);frame.Settle();
     RECT bounds{},client{};
     Require(GetWindowRect(app.hwnd,&bounds) && GetClientRect(app.hwnd,&client) &&
-            bounds.right-bounds.left>client.right && bounds.bottom-bounds.top>client.bottom,
-            "Reopening the saved cover grid collapsed the native window frame");
+            bounds.right-bounds.left==client.right+2 &&
+            bounds.bottom-bounds.top==client.bottom+DesktopFrame::Height(GetDpiForWindow(app.hwnd))+1,
+            "Restored desktop window did not reserve the custom frame");
+    auto hit=[&](int x,int y){
+      return SendMessageW(app.hwnd,WM_NCHITTEST,0,MAKELPARAM(x,y));
+    };
+    const int mid=(bounds.left+bounds.right)/2;
+    const int bar=bounds.top+DesktopFrame::Height(GetDpiForWindow(app.hwnd))/2;
+    const int button=DesktopFrame::ButtonWidth(GetDpiForWindow(app.hwnd));
+    const auto region=CreateRectRgn(0,0,0,0);
+    const bool square=region && GetWindowRgn(app.hwnd,region)==SIMPLEREGION &&
+        PtInRegion(region,0,0) && PtInRegion(region,bounds.right-bounds.left-1,0);
+    if(region)DeleteObject(region);
+    Require(square,"Title bar corners must reach the outer pixels");
+    Require(hit(bounds.left,bar)==HTLEFT && hit(bounds.right-1,bar)==HTRIGHT &&
+            hit(mid,bounds.top)==HTTOP && hit(mid,bounds.bottom-1)==HTBOTTOM &&
+            hit(bounds.left,bounds.top)==HTTOPLEFT && hit(bounds.right-1,bounds.top)==HTTOPRIGHT &&
+            hit(bounds.left,bounds.bottom-1)==HTBOTTOMLEFT && hit(bounds.right-1,bounds.bottom-1)==HTBOTTOMRIGHT,
+            "All eight resize handles must remain accessible");
+    Require(hit(mid,bar)==HTCAPTION && hit(bounds.right-button/2,bar)==HTCLOSE &&
+            hit(bounds.right-3*button/2,bar)==HTMAXBUTTON && hit(bounds.right-5*button/2,bar)==HTMINBUTTON,
+            "Title bar control hit test");
     SendMessageW(app.hwnd,WM_SYSCOMMAND,SC_CLOSE,0);
     Require(!IsWindow(app.hwnd),"Restored launcher did not accept the native close command");
   }
@@ -642,6 +667,19 @@ void ExternalLauncherControlsChecks() {
   Write(ConfigPath(fixture.root),"[collection]\ncheck_for_updates=false\n[keyboard_p2]\nsouth=B\nright=none\n");
   Write(cave::launcher::SdojRecompExecutable(fixture.root),"");
   const auto launch=cave::launcher::PrepareSdojRecomp(fixture.root,Ini::Load(ConfigPath(fixture.root)),{},96);
+  const auto original=fixture.root/"user-data/sdoj/default";
+  const auto save=fs::path("1234567890ABCDEF/435A07E7/00000001/SYSTEM.DAT/SYSTEM.DAT");
+  Write(original/save,"original");
+  Write(original/".profile.lock","lock");
+  const auto sharedIni=Ini::Parse("[game.sdoj]\nshared_save_copy=true\n");
+  const auto sharedLaunch=cave::launcher::PrepareSdojRecomp(fixture.root,sharedIni,{},96);
+  const auto copy=sharedLaunch.paths.profile;
+  Require(copy!=launch.paths.profile && Ini::ReadText(copy/save)=="original" && !fs::exists(copy/".profile.lock") &&
+          std::ranges::count(sharedLaunch.arguments,L"--user_data_root="+copy.native())==1,"Shared profile seeding");
+  Write(copy/save,"new");
+  Require(LaunchProfile(fixture.root,sharedIni,FindGame("sdoj"),"default",{})=="evac-eandis-v1" &&
+          LaunchProfile(fixture.root,sharedIni,FindGame("sdoj"),"custom",{})=="custom" &&
+          Ini::ReadText(copy/save)=="new" && Ini::ReadText(original/save)=="original","Profile isolation");
   const auto is_backend=[](const auto& a){return a.starts_with(L"--input_backend=");};
   Require(std::ranges::count_if(launch.arguments,is_backend)==1 &&
           (std::ranges::count(launch.arguments,L"--input_backend=xinput") ||
@@ -950,7 +988,7 @@ void FooterHoverChecks() {
   check_repaint(1,-1);
   move(4);
   Require(paint_requests.size()==2,"Moving inside the same button repainted it");
-  for(int slot:{10,14,kThemeFocus,9,8}) {
+  for(int slot:{10,kSideFocus,14,kThemeFocus,9,8}) {
     const auto previous=app.button_hover;
     paint_requests.clear();
     move(slot);
@@ -1219,7 +1257,13 @@ void ExternalExitCleanupChecks() {
   app.external_session.emplace(fixture.root);
   const auto title=L"EVAC lingering game fixture "+std::to_wstring(app.child->pid());
   HWND window{};
-  for(unsigned i=0;i<400 && !window;++i){window=FindWindowW(L"STATIC",title.c_str());if(!window)Sleep(10);}
+  // FindWindow can see the title before CreateWindowEx finishes showing it.
+  for(unsigned i=0;i<400;++i) {
+    window=FindWindowW(L"STATIC",title.c_str());
+    if(window && IsWindowVisible(window))break;
+    Sleep(10);
+  }
+  Require(window && IsWindowVisible(window),"Timed out waiting for the tool window to become visible");
   Require(window && !AllProcessWindowsClosed(app.child->pid()),"Even an owned or tool window must protect a running game");
   app.RequestGameExit(window,cave::launcher::reports::CloseShortcut::Keyboard);
   for(unsigned i=0;i<400 && IsWindow(window);++i)Sleep(10);
@@ -1352,7 +1396,44 @@ void GuideCopyCheck() {
   }
   Require(copied,"Windows clipboard should retain guide text after returning to the library");
 }
+void BackupChecks() {
+  Fixture fixture;
+  auto root=fixture.root;
+  auto cfg=root/"user-data/config.ini";
+  auto save=root/"user-data/sdoj/player/slot.dat";
+  const std::string old="; custom\n[collection]\nlanguage = ja\nother = xyz\ngame_data_root = old/game-data\n"
+      "[display]\nwindow_width = 1440\nwindow_height = 900\n[keyboard]\nsouth = Numpad0\n"
+      "[game.futari]\ndata_dir = private-disc\ndlc_dir = extra\n[provider.eandis.sdoj]\ndata_dir = other-disc\n";
+  Write(root/"config.ini",old);
+  Write(save,"original");
+  backup::UpgradeConfig(root);
+  const auto after=Ini::ReadText(cfg);
+  Require(after.find("; custom")!=std::string::npos && after.find("other = xyz")!=std::string::npos &&
+          after.find("1440")!=std::string::npos && Ini::Parse(after).Get("game.sdoj","shared_save_copy"),"Add missing config keys");
+  const auto upgraded=Ini::Parse(after);
+  Require(upgraded.DataDirectory(FindGame("futari"))=="private-disc" &&
+          upgraded.ContentDirectory(FindGame("futari"))=="extra" &&
+          upgraded.DataDirectory(FindGame("sdoj"))=="old/game-data/sdoj" &&
+          upgraded.Get("provider.eandis.sdoj","data_dir")->text=="other-disc" &&
+          ResolveSettings(upgraded,"futari").keyboard[4].keys[0]==96 &&
+          upgraded.Get("xbox360_intro","enabled") && Ini::ReadText(save)=="original","Legacy settings changed");
+  backup::UpgradeConfig(root);
+  auto backups=fs::directory_iterator(root/"backups/config");
+  Require(backups!=fs::directory_iterator{} && Ini::ReadText(backups->path()/"config.ini")==old &&
+          ++backups==fs::directory_iterator{} && Ini::ReadText(cfg)==after,"Expected one exact config backup");
+  auto first=backup::Create(root);
+  Write(save,"changed");
+  Write(cfg,"[collection]\nlanguage = en\n");
+  auto second=backup::Restore(root,first);
+  Require(Ini::ReadText(cfg)==after && Ini::ReadText(save)=="original" &&
+          Ini::ReadText(second/"sdoj/player/slot.dat")=="changed","Restore settings and saves together");
+  Write(first/"sdoj/player/slot.dat","bad");
+  bool rejected=false;
+  try{backup::Restore(root,first);}catch(...){rejected=true;}
+  Require(rejected && Ini::ReadText(save)=="original","Corrupt backup changed live data");
+}
 void GamePageChecks() {
+  BackupChecks();
   for(const auto& guide:cave::launcher::kModeGuides) {
     const std::string_view edition=guide.edition,mode=guide.mode;
     for(auto lang:{Language::Chinese,Language::Japanese,Language::English}) {
@@ -1408,6 +1489,9 @@ void GamePageChecks() {
       Require(hasSectionText("射击和激光都只降一级")== (mode=="Loop 2"),"DoDonPachi second loop weapon loss");
     }
     if(std::string_view(guide.id)=="futari") {
+      if(edition!="Arrange")
+        Require(QString::fromUtf8(guide.lives.Get(Language::Chinese)).contains("没有雷的效果"),
+                "Futari house checks the bomb state at destruction");
       if(mode!="Ultra")Require(!hasSectionText("9,999,999,999") && !hasSectionText("3,999,999,999"),"Unexpected total score cap");
       if(edition=="Ver.1.5")Require(hasSectionText("两个计数各扣 980")== (mode!="Maniac"),"Dual counter penalties");
       if(mode=="Maniac" && edition=="Ver.1.5")
@@ -1445,6 +1529,16 @@ void GamePageChecks() {
     }
   }
   Fixture fixture;
+  if(auto data=qEnvironmentVariable("EVAC_TEST_DAIOUJOU_DATA");!data.isEmpty()) {
+    const auto& target=FindGame("daioujou");
+    const auto path=fs::canonical(data.toStdWString());
+    SetDataDirectory(fixture.root,target,path);
+    const auto selected=Ini::Load(ConfigPath(fixture.root)).DataDirectory(target);
+    const auto inspection=InspectData(target,fixture.root,selected,CheckLevel::Full);
+    fprintf(stderr,"DaiOuJou external data: %s (%u files, %u hashes)\n",inspection.state.c_str(),
+            inspection.files_checked,inspection.hashes_checked);
+    Require(inspection.data_dir==path && inspection.data_state==DataState::Verified,"External DaiOuJou verification");
+  }
   Frame frame(fixture.root,"futari");
   auto& app=frame.app;
   const auto index=app.selected;
@@ -1477,7 +1571,7 @@ void GamePageChecks() {
     if(!view)return;
     auto child=reinterpret_cast<HWND>(view->winId());
     RECT a{},b{};GetClientRect(app.hwnd,&a);GetClientRect(child,&b);
-    auto* area=view->findChild<QScrollArea*>();
+    auto* area=view->findChild<QScrollArea*>("guideScroll");
     auto* tabs=view->findChild<QTabBar*>("guideEditions");
     app.renderer.PageInput(MenuKey::Right);
     QApplication::processEvents();
@@ -1493,7 +1587,7 @@ void GamePageChecks() {
           && a.right==b.right && a.bottom==b.bottom && area && area->verticalScrollBar()->value()>0
           && !QApplication::activeModalWidget();
     auto* back=view->findChild<QAbstractButton*>("back");
-    embedded=embedded && back && back->isVisible() && back->mapTo(view,QPoint(0,back->height())).y()<=area->y();
+    embedded=embedded && back && back->isVisible() && back->mapTo(view,QPoint(0,back->height())).y()<=area->mapTo(view,QPoint()).y();
     embedded=embedded && tabs && tabs->currentIndex()==1;
     if(area)area->setMaximumHeight(QWIDGETSIZE_MAX);
     QApplication::processEvents();
@@ -1519,6 +1613,7 @@ void GamePageChecks() {
       && linked
       && dialog->findChild<QLabel*>("unsupported") && actions==1;
   };
+  std::map<Language,int> platformColumn;
   Require(game.id=="futari" && game.DisplayName()=="虫姫さまふたり","Futari title should not contain an edition");
   for(auto lang:{Language::Chinese,Language::Japanese,Language::English}) {
     LibraryRenderer renderer(lang);
@@ -1531,7 +1626,7 @@ void GamePageChecks() {
       const auto platforms=dialog->findChildren<QLabel*>("platform");
       if(editions && modes && checkLinuxVersion(dialog,"cerroverb/futari-linux") && platforms[2]->text()=="macOS" && !platforms[2]->isEnabled() && platforms[0]->text()=="Windows" && platforms[1]->text()=="Linux" && editions->count()==4 && modes->count()==3 &&
          editions->tabText(0)=="Ver.1.5" && modes->tabText(2)=="Ultra") {
-        auto* area=dialog->findChild<QScrollArea*>();
+        auto* area=dialog->findChild<QScrollArea*>("guideScroll");
         auto* manual=dialog->findChild<QLabel*>("manual");
         auto wheel=[&](QWidget* target) {
           const auto pos=target->rect().center();
@@ -1542,23 +1637,31 @@ void GamePageChecks() {
         bool scrolled=area && manual && manual->isVisible() && !manual->text().isEmpty();
         if(auto folder=qEnvironmentVariable("EVAC_DETAIL_PREVIEW");!folder.isEmpty())
           fprintf(stderr,"guide font %.3f %s / %s\n",dialog->devicePixelRatioF(),qPrintable(manual->font().family()),qPrintable(selectedFont.familyName()));
-        scrolled=scrolled && selectedFont.isValid() && selectedFont.supportsCharacter(QChar(0x7433)) &&
-                 selectedFont.familyName()==LauncherFont(lang).family() &&
-                 selectedFont.familyName().contains("WenYuan");
+        QTextLayout mixed(QStringLiteral("EVAC 琳 ゲーム"),manual->font());
+        mixed.beginLayout();mixed.createLine();mixed.endLayout();
+        bool english=false,cjk=false;
+        for(const auto& run:mixed.glyphRuns()) {
+          english|=run.rawFont().familyName().contains("Saira");
+          cjk|=run.rawFont().familyName().contains("WenYuan");
+        }
+        scrolled=scrolled && selectedFont.isValid() && english && cjk;
         scrolled=scrolled && manual->text().startsWith("<p") &&
                  manual->text().contains(QStringLiteral("<b>%1</b>").arg(QString::fromWCharArray(Translate(lang,L"奖命")))) &&
                  !manual->text().contains("得分系统");
+        auto* outer=dialog->findChild<QScrollArea*>("detailsScroll");
+        const QPoint tabsAt=editions->mapTo(dialog,QPoint());
         for(QWidget* target:{static_cast<QWidget*>(editions),static_cast<QWidget*>(modes),static_cast<QWidget*>(manual)}) {
           const int previous=area->verticalScrollBar()->value();
           wheel(target);
           if(area->verticalScrollBar()->value()<=previous)fprintf(stderr,"wheel %s failed at %d of %d\n",qPrintable(target->objectName()),previous,area->verticalScrollBar()->maximum());
           scrolled=scrolled && area->verticalScrollBar()->value()>previous &&
-                    editions->currentIndex()==0 && modes->currentIndex()==0;
+                    editions->currentIndex()==0 && modes->currentIndex()==0 &&
+                    outer && outer->verticalScrollBar()->value()==0 && editions->mapTo(dialog,QPoint())==tabsAt;
         }
         area->verticalScrollBar()->setValue(0);
         scrolled=scrolled && area->horizontalScrollBar()->maximum()==0 && !manual->text().contains("黑版");
         auto* back=dialog->findChild<QAbstractButton*>("back");
-        scrolled=scrolled && back && back->isVisible() && back->mapTo(dialog,QPoint(0,back->height())).y()<=area->y();
+        scrolled=scrolled && back && back->isVisible() && back->mapTo(dialog,QPoint(0,back->height())).y()<=area->mapTo(dialog,QPoint()).y();
         const auto first=manual->text();
         modes->setCurrentIndex(1);
         const bool changed=first!=manual->text();
@@ -1592,7 +1695,7 @@ void GamePageChecks() {
         if(!dialog)return;
         auto* editions=dialog->findChild<QTabBar*>("guideEditions");
         auto* manual=dialog->findChild<QLabel*>("manual");
-        auto* area=dialog->findChild<QScrollArea*>();
+        auto* area=dialog->findChild<QScrollArea*>("guideScroll");
         checked=checkLinuxVersion(dialog,"cerroverb/espgaluda2-recomp") && manual && area && editions && editions->count()==3 &&
            manual->text().contains("48 px") && manual->text().contains("Lv.3") &&
            !manual->text().contains("Zahhak") && area->horizontalScrollBar()->maximum()==0;
@@ -1606,14 +1709,21 @@ void GamePageChecks() {
                   text.indexOf("单面结算")<text.indexOf("通关奖励");
         }
         if(checked) {
+          auto* fold=dialog->findChild<QPushButton*>("foldVersions");
+          if(fold && fold->isVisible() && !fold->isChecked())fold->click();
           QApplication::processEvents();
+          auto* project=dialog->findChild<QAbstractButton*>("link");
+          auto* badge=dialog->findChildren<QLabel*>("platform")[3];
+          platformColumn[lang]=badge->mapTo(dialog,QPoint()).x();
+          checked=project && project->isVisible() && std::abs(project->mapTo(dialog,project->rect().center()).y()-
+              badge->mapTo(dialog,badge->rect().center()).y())<=1;
           if(auto folder=qEnvironmentVariable("EVAC_DETAIL_PREVIEW");!folder.isEmpty())
             dialog->grab().save(folder+"/esp-versions-"+QString::fromLatin1(LanguageCode(lang))+".png");
           area->verticalScrollBar()->setValue(manual->mapTo(area->widget(),QPoint()).y()-12);
           if(auto folder=qEnvironmentVariable("EVAC_DETAIL_PREVIEW");!folder.isEmpty())
             dialog->grab().save(folder+"/esp-"+QString::fromLatin1(LanguageCode(lang))+".png");
           editions->setCurrentIndex(1);
-          checked=area->verticalScrollBar()->isVisible() && manual->text().contains("1,000") && !manual->text().contains("48 px");
+          checked=checked && area->verticalScrollBar()->isVisible() && manual->text().contains("1,000") && !manual->text().contains("48 px");
         }
         dialog->reject();
       });
@@ -1659,15 +1769,24 @@ void GamePageChecks() {
       auto* editions=dialog->findChild<QTabBar*>("guideEditions");
       auto* modes=dialog->findChild<QTabBar*>("guideModes");
       auto* manual=dialog->findChild<QLabel*>("manual");
+      auto* fold=dialog->findChild<QPushButton*>("foldVersions");
+      if(fold && fold->isVisible()) {
+        fold->click();
+        QApplication::processEvents();
+      }
       auto tags=dialog->findChildren<QLabel*>("platform");
-      single=tags.size()==6;
+      single=tags.size()==6 && tags.front()->isVisible();
       for(int k=0;single && k<3;++k)
         single=tags[k]->mapTo(dialog,QPoint()).x()==tags[k+3]->mapTo(dialog,QPoint()).x()
             && tags[k]->isEnabled()==(k!=2) && tags[k+3]->isEnabled()==(k!=2);
       single=single && editions && modes && manual && editions->count()==3 && manual->text().contains("朱理");
       if(auto folder=qEnvironmentVariable("EVAC_DETAIL_PREVIEW");!folder.isEmpty()) {
         dialog->grab().save(folder+"/os-zh.png");
-        auto* area=dialog->findChild<QScrollArea*>();
+        if(fold && fold->isChecked()) {
+          fold->click();
+          QApplication::processEvents();
+        }
+        auto* area=dialog->findChild<QScrollArea*>("guideScroll");
         area->verticalScrollBar()->setValue(area->verticalScrollBar()->maximum());
         dialog->grab().save(folder+"/sources-zh.png");
       }
@@ -1677,27 +1796,83 @@ void GamePageChecks() {
       }
       dialog->reject();
     });
-    renderer.GamePage(nullptr,reinterpret_cast<quintptr>(app.hwnd),i,app.rows[i],false);
+    renderer.GamePage(nullptr,reinterpret_cast<quintptr>(app.hwnd),i,app.rows[i],false,false,fixture.root);
     Require(single,"SDOJ ship variants belong in the text, not a second row");
+    for(auto lang:{Language::Chinese,Language::Japanese,Language::English}) {
+      LibraryRenderer view(lang);
+      const auto& provider=BundledProvider("sdoj",Adapter::Sdoj);
+      bool called=false,valid=false;
+      view.installVersion=[&](size_t n,const Provider& p){called=n==i && p.id==provider.id;};
+      QTimer::singleShot(80,[&] {
+        auto* dialog=view.pageView;
+        if(!dialog)return;
+        auto* fold=dialog->findChild<QPushButton*>("foldVersions");
+        if(fold && fold->isVisible() && !fold->isChecked())fold->click();
+        QApplication::processEvents();
+        auto* install=dialog->findChild<QPushButton*>("install");
+        auto selections=dialog->findChildren<QPushButton*>("select");
+        auto* dates=dialog->findChild<QLabel*>("versionDates");
+        auto* error=dialog->findChild<QLabel*>("versionError");
+        auto t=[&](const wchar_t* key){return QString::fromWCharArray(Translate(lang,key));};
+        if(install && dates && error && selections.size()==2) {
+          const int width=install->width();
+          valid=install->isVisible() && install->isEnabled() && install->text()==t(L"安装");
+          for(auto* b:selections)valid=valid && b->isVisible() && b->width()==selections.front()->width() &&
+              b->text()==t(b->isEnabled()?L"选用":L"使用中");
+          install->click();
+          auto& state=view.providers.states[provider.id];
+          state={true,"v1.2.3","v1.2.3",1797163200,"2026-12-12T10:00:00Z"};
+          view.RefreshVersions();
+          valid=valid && called && !install->isEnabled() && install->width()==width &&
+              install->text()==t(L"已安装") && dates->text().count("2026")==2;
+          state.latest="v1.3.0";
+          view.RefreshVersions();
+          QApplication::processEvents();
+          auto* badge=dialog->findChild<QLabel*>("platform");
+          valid=valid && badge && badge->mapTo(dialog,QPoint()).x()==platformColumn[lang];
+          valid=valid && install->isEnabled() && install->width()==width && install->text()==t(L"更新");
+          if(auto folder=qEnvironmentVariable("EVAC_DETAIL_PREVIEW");!folder.isEmpty())
+            dialog->grab().save(folder+"/provider-"+QString::fromLatin1(LanguageCode(lang))+".png");
+          state.error="GitHub HTTP 403";
+          view.RefreshVersions();
+          valid=valid && error->isVisible() && error->text().contains("403");
+        }
+        dialog->reject();
+      });
+      view.GamePage(nullptr,reinterpret_cast<quintptr>(app.hwnd),i,app.rows[i],false,false,fixture.root);
+      Require(valid,"Provider actions, localized dates and inline errors");
+    }
   }
   for(auto lang:{Language::Chinese,Language::Japanese,Language::English}) {
     LibraryRenderer view(lang);
+    QString white,ps2,psi,arcade;
     for(size_t i=0;i<LauncherCatalogue().size();++i) {
       const auto id=LauncherCatalogue()[i].id;
-      if(id!="garegga" && id!="ketsui" && id!="daioujou")continue;
+      if(id!="garegga" && id!="ketsui" && id!="daioujou" && id!="daioujou-ps2" &&
+         id!="esprade" && id!="esprade-arcade" && id!="donpachi" && id!="dodonpachi")continue;
       bool ok=false;
       QTimer::singleShot(60,[&] {
         auto* dialog=view.pageView;
         if(!dialog)return;
         auto* editions=dialog->findChild<QTabBar*>("guideEditions");
         auto* manual=dialog->findChild<QLabel*>("manual");
-        auto* area=dialog->findChild<QScrollArea*>();
+        auto* area=dialog->findChild<QScrollArea*>("guideScroll");
         ok=manual && editions && area && area->horizontalScrollBar()->maximum()==0;
         if(ok) {
           const auto html=manual->text();
-          if(id=="garegga") {
+          auto* modes=dialog->findChild<QTabBar*>("guideModes");
+          if(id=="daioujou-ps2")ps2=html;
+          else if(id=="esprade")psi=html;
+          else if(id=="esprade-arcade")arcade=html;
+          else if(id=="donpachi" || id=="dodonpachi") {
+            if(lang==Language::Japanese)
+              ok=modes && modes->tabText(0)=="1周目" && modes->tabText(1)=="2周目";
+          } else if(id=="garegga") {
             const bool ja=lang==Language::Japanese;
-            ok=html.contains(ja?"ホーミング":"Homing") && html.contains(ja?"サーチ":"Search")
+            auto* tabs=dialog->findChild<QTabBar*>("guideModes");
+            ok=tabs && tabs->count()==1 && tabs->isHidden() &&
+               html.contains("Normal") && html.contains("Harder") && html.contains("Extended") && html.contains("Special") &&
+               html.contains("Homing") && html.contains("Search")
                && html.contains(ja?"グロウスクイード":"Glow Squid")
                && html.contains("Silver Sword") && area->verticalScrollBar()->maximum()>area->height();
             if(auto folder=qEnvironmentVariable("EVAC_DETAIL_PREVIEW");!folder.isEmpty()) {
@@ -1705,16 +1880,33 @@ void GamePageChecks() {
               dialog->grab().save(folder+"/garegga-"+QString::fromLatin1(LanguageCode(lang))+".png");
             }
             editions->setCurrentIndex(1);
-            ok=ok && editions->tabText(1)=="Premium" && !manual->text().contains(ja?"シャドー":"Shadow");
+            ok=ok && editions->tabText(1)=="Premium" && tabs->count()==2 && !tabs->isHidden() &&
+               tabs->tabText(1)=="Blast Branch" && !manual->text().contains("Shadow");
           } else {
             ok=html.contains(lang==Language::Chinese?"A机":lang==Language::Japanese?"A-タイプ":"A-Type") &&
                html.contains(lang==Language::Chinese?"B机":lang==Language::Japanese?"B-タイプ":"B-Type");
             if(id=="daioujou") {
+              white=html;
               ok=ok && html.contains("<table") && !html.contains("2→4");
               if(auto folder=qEnvironmentVariable("EVAC_DETAIL_PREVIEW");!folder.isEmpty()) {
                 area->verticalScrollBar()->setValue(manual->mapTo(area->widget(),QPoint()).y()-10);
                 dialog->grab().save(folder+"/dolls-"+QString::fromLatin1(LanguageCode(lang))+".png");
               }
+            }
+            if(lang==Language::Japanese && id=="ketsui")
+              ok=ok && modes && modes->tabText(0)=="1周目" && modes->tabText(1)=="表2周目" && modes->tabText(2)=="裏2周目";
+            if(lang==Language::Japanese && id=="daioujou") {
+              editions->setCurrentIndex(1);
+              ok=ok && modes && modes->tabText(0)=="1周モード" && modes->tabText(1)=="2周モード";
+            }
+            if(id=="daioujou" && modes) {
+              for(int n=0;n<editions->count();++n)if(editions->tabText(n)=="Arrange")editions->setCurrentIndex(n);
+              modes->setCurrentIndex(0);
+              ok=ok && manual->text().contains("RINNE!") &&
+                 manual->text().contains(lang==Language::Chinese?"蜂道具的得分倍率":
+                     lang==Language::Japanese?"蜂アイテムの倍率":"bee multiplier");
+              modes->setCurrentIndex(1);
+              ok=ok && manual->text().contains("TENSEI!") && !manual->text().contains("RINNE!");
             }
             if(lang==Language::Chinese && id=="ketsui")ok=ok && html.contains("同型机") && !html.contains("仿自机");
           }
@@ -1725,6 +1917,8 @@ void GamePageChecks() {
       view.GamePage(nullptr,reinterpret_cast<quintptr>(app.hwnd),i,app.rows[i],false);
       Require(ok,"Ship names, stage routes and platform-specific guide sections");
     }
+    Require(!white.isEmpty() && white==ps2,"White Label must have identical guides across ports");
+    Require(!psi.isEmpty() && psi==arcade && !psi.contains("先让强化射击"),"ESP Ra.De. arcade guide mismatch");
   }
 }
 void MainChecks() {
@@ -1822,7 +2016,7 @@ void MainChecks() {
       auto* stack=page->findChild<QStackedWidget*>();
       auto folder=qEnvironmentVariable("EVAC_DETAIL_PREVIEW");
       visited=nav && note && resolution && resolution->findText("1280 × 800",Qt::MatchStartsWith)>0 && stack;
-      for(int n=0;visited && n<4;++n) {
+      for(int n=0;visited && n<stack->count();++n) {
         nav->button(n)->click();
         QApplication::processEvents();
         visited=stack->currentIndex()==n;
@@ -1835,7 +2029,7 @@ void MainChecks() {
         note->setPlainText("test");
         visited=visited && submit->isEnabled();
         nav->button(2)->click();
-        for(auto* btn:page->findChildren<QPushButton*>())if(btn->text()=="設定ファイルを開く"){btn->click();return;}
+        for(auto* btn:page->findChildren<QPushButton*>())if(btn->text()=="設定ファイルを開く"){btn->click();visited=visited && page->isVisible();break;}
       }
       page->reject();
     });
@@ -1853,7 +2047,7 @@ void MainChecks() {
       const auto folder=qEnvironmentVariable("EVAC_DETAIL_PREVIEW");
       resolution->setCurrentIndex(resolution->findText("1920 × 1200",Qt::MatchStartsWith));
       if(local->currentIndex()!=1){page->reject();return;}
-      for(int i=0;i<4;++i) {
+      for(int i=0;i<nav->buttons().size();++i) {
         nav->button(i)->click();
         QApplication::processEvents();
         if(!folder.isEmpty())page->grab().save(folder+"/zh-settings-"+QString::number(i)+".png");
@@ -2208,7 +2402,346 @@ void MenuControllerChecks() {
   update_foreground=nullptr;
 }
 
+void CommunityChecks(const std::string& url) {
+  Require(url.starts_with("http://127.0.0.1:"),"Test requires a loopback endpoint");
+  Fixture fixture;
+  Write(fixture.root/"user-data/config.ini","[collection]\nlanguage=zh\ncheck_for_updates=false\nprovider_catalogue="+url+
+        "/directory\n[community]\nenabled=true\nendpoint="+url+"\n");
+  Require(RefreshCatalogue(fixture.root,true).get()==CatalogueStatus::Updated,"Catalogue update");
+  Require(RefreshCatalogue(fixture.root,true).get()==CatalogueStatus::Failed,"Broken catalogue was accepted");
+  nativeRegistry=ReadRegistry(fixture.root,Catalogue());
+  Require(nativeRegistry.Find("demo-test")!=nullptr,"Offline catalogue was lost");
+  const auto& game=FindLauncherGame("demo-test");
+  Write(fixture.root/"external/test-app/test.exe","fixture");
+  Write(fixture.root/"external/test-app/roms/test.zip","fixture");
+  auto ini=Ini::Load(ConfigPath(fixture.root));
+  auto* provider=NativeChoice(nativeRegistry.providers,ini,game.id,true);
+  Require(provider,"Missing registered Windows provider");
+  const auto plan=PrepareNativeWindows(*provider,fixture.root,ini,"default",{});
+  Require(plan.executable.filename()=="test.exe" && evac::Json::parse(plan.community_context).at("endpoint")==url,
+          "Registered Windows provider not launchable");
+  Require(evac::Json::parse(ProviderCommunity(*provider,Ini::Parse("[community]\nenabled=false\n"))).size()==2,
+          "Disabled service exposed nickname or endpoint");
+  Require(provider->saveFormat=="demo-save-v1" && nativeRegistry.Find("demo-test")->tips.at(0).text.at("en")=="Demo guide",
+          "Provider formats and system tips");
+  evac::Client demo(url,provider->leaderboard,provider->protocol,provider->replayFormat);
+  Require(demo.DownloadReplay(demo.Leaderboard(100).at("rows").at(0)).size()==11,"Custom protocol replay");
+  for(const auto* id:{"futari","espgaluda2","sdoj","guwange","ketsui","garegga","esprade","feveron","daioujou"}) {
+    evac::Client api(url,id);
+    auto board=api.Boards().at(0);
+    bool ps4=board.contains("id");
+    auto page=api.Leaderboard(board.at(ps4?"id":"view").get<int>());
+    auto row=page.at(ps4?"entries":"rows").at(0);
+    auto bytes=api.DownloadReplay(row);
+    Require(std::string(bytes.begin(),bytes.end())=="test-replay","Downloaded replay differs");
+    auto score=api.SubmitScore({{ps4?"board":"view",1},{"score","12345"}});
+    Require(score.at("ok")==true,"Score receipt");
+    auto receipt=api.UploadReplay({{"format",evac::Client::ReplayFormat(id)}},bytes);
+    Require(receipt.at("ok")==true,"Upload failed");
+    row[ps4?"entry_id":"replay_id"]=std::string(32,'b');
+    bool rejected=false;
+    try {(void)api.DownloadReplay(row);}catch(const std::exception&){rejected=true;}
+    Require(rejected,"Replay integrity failure was ignored");
+  }
+  Frame frame(fixture.root,"futari");
+  auto& app=frame.app;
+  for(size_t i=0;i<LauncherCatalogue().size();++i)if(LauncherCatalogue()[i].id=="demo-test") {
+    bool guide=false;
+    QTimer::singleShot(80,[&]{
+      auto* page=app.renderer.pageView;
+      if(!page)return;
+      auto* manual=page->findChild<QLabel*>("manual");
+      guide=manual && manual->text()=="Demo guide" && manual->textFormat()==Qt::PlainText &&
+            page->findChild<QTabBar*>("openRankings");
+      page->reject();
+    });
+    app.renderer.GamePage(nullptr,reinterpret_cast<quintptr>(app.hwnd),i,app.rows[i],false,false,fixture.root);
+    Require(guide,"Custom guide or ranking missing");
+  }
+  if(auto file=qEnvironmentVariable("EVAC_DROP_FIXTURE");!file.isEmpty()) {
+    auto path=file.toStdWString();
+    auto drop=GlobalAlloc(GHND,sizeof(DROPFILES)+(path.size()+2)*sizeof(wchar_t));
+    auto* files=static_cast<DROPFILES*>(GlobalLock(drop));
+    files->pFiles=sizeof(DROPFILES);files->fWide=TRUE;
+    std::copy(path.begin(),path.end(),reinterpret_cast<wchar_t*>(files+1));
+    GlobalUnlock(drop);
+    QTimer::singleShot(100,[]{
+      if(auto* notice=QApplication::activeModalWidget()) {
+        if(auto* ok=notice->findChild<QPushButton*>("primary"))ok->click();
+        else notice->close();
+      }
+    });
+    SendMessageW(app.hwnd,WM_DROPFILES,reinterpret_cast<WPARAM>(drop),0);
+    for(int i=0;i<300 && app.renderer.providers.install;++i){Sleep(10);app.UpdateTick();}
+    Require(Ini::ReadText(fixture.root/"external/test-app/test.exe")=="offline-program" &&
+            app.renderer.providers.states["demo.provider"].version=="v2.0.0","Release drag/drop install failed");
+  }
+  const auto folderPath=QString::fromStdWString(fixture.root.native());
+  for(auto mode:{FilePicker::File,FilePicker::Folder,FilePicker::Multiple}) {
+    FilePicker picker(nullptr,Language::Chinese,app.renderer.SettingsStyle(),QStringLiteral("选择文件"),mode,folderPath,
+                      mode==FilePicker::Folder?QStringList{}:QStringList{"*.ini"});
+    picker.show();
+    QApplication::processEvents();
+    auto* path=picker.findChild<QLineEdit*>("pickerPath");
+    auto* ok=picker.findChild<QPushButton*>("primary");
+    Require(path && ok && picker.findChild<QListView*>("pickerList"),"File picker controls");
+    if(mode==FilePicker::File) {
+      path->setText(folderPath+"/external/test-app/test.exe");
+      path->setModified(true);
+      ok->click();
+      Require(picker.selectedFiles().isEmpty(),"File filter bypass");
+      if(auto folder=qEnvironmentVariable("EVAC_DETAIL_PREVIEW");!folder.isEmpty())
+        picker.grab().save(folder+"/file-picker.png");
+    }
+    path->setText(folderPath+(mode==FilePicker::Folder?"/user-data":"/user-data/config.ini"));
+    path->setModified(true);
+    ok->setFocus();
+    ok->click();
+    Require(picker.result()==QDialog::Accepted && picker.selectedFiles().size()==1,"File selection");
+  }
+  bool opened=false,download=false,done=false;
+  int switched=0;
+  QTimer tick;
+  int elapsed=0;
+  QObject::connect(&tick,&QTimer::timeout,[&]{
+    auto* view=app.renderer.pageView;
+    if(!view)return;
+    if(++elapsed>150){view->reject();return;}
+    if(!opened) {
+      auto* toggle=view->findChild<QTabBar*>("openRankings");
+      if(!toggle){view->reject();return;}
+      view->findChild<QTabBar*>("guideEditions")->setCurrentIndex(1);
+      view->findChild<QTabBar*>("guideModes")->setCurrentIndex(1);
+      toggle->setCurrentIndex(1);
+      opened=true;
+      return;
+    }
+    auto* b=view->findChild<QPushButton*>("downloadReplay");
+    if(!b)return;
+    auto* versions=view->findChild<QTabBar*>("boardModes");
+    auto* modes=view->findChild<QTabBar*>("boardDifficulty");
+    auto* ships=view->findChild<QTabBar*>("boardShips");
+    if(!versions || versions->count()!=2 || !modes || !ships || modes->count()!=3){view->reject();return;}
+    if(!download && b->isEnabled()) {
+      if(!switched && ships->count()==5){
+        const auto names=view->findChildren<QLabel*>("scoreShip");
+        if(names.size()!=4 || names[0]->text()!="Reco Normal" || names[1]->text()!="Palm Normal" ||
+           names[2]->text()!="Reco Abnormal" || names[3]->text()!=QStringLiteral("—")){
+          view->reject();return;
+        }
+        if(auto folder=qEnvironmentVariable("EVAC_DETAIL_PREVIEW");!folder.isEmpty()) {
+          auto* area=view->findChild<QScrollArea*>();
+          area->verticalScrollBar()->setValue(area->verticalScrollBar()->maximum());
+          view->grab().save(folder+"/rankings-all.png");
+        }
+        ++switched;
+        modes->setCurrentIndex(2);
+        modes->setCurrentIndex(1);
+        return;
+      }
+      if(switched==1 && ships->count()==2){++switched;ships->setCurrentIndex(1);return;}
+      download=true;b->click();return;
+    }
+    if(!download || b->text()!=QStringLiteral("已下载"))return;
+    const auto path=fixture.root/"user-data/replays/futari"/("futari-xstorage-v1-"+std::string(32,'a')+".replay");
+    done=fs::exists(path) && Ini::ReadText(path)=="test-replay";
+    if(auto folder=qEnvironmentVariable("EVAC_DETAIL_PREVIEW");!folder.isEmpty()) {
+      auto* area=view->findChild<QScrollArea*>();
+      area->verticalScrollBar()->setValue(area->verticalScrollBar()->maximum());
+      view->grab().save(folder+"/rankings-zh.png");
+    }
+    auto* local=view->findChild<QPushButton*>("localReplays");
+    if(local)local->click();
+    auto* record=view->findChild<QLabel*>("localReplay");
+    auto* verify=view->findChild<QPushButton*>("verifyReplay");
+    if(verify)verify->click();
+    done=done && record && record->text().contains("482953119") && verify && verify->text()==QStringLiteral("完整");
+    Write(path,"bad-replay!");
+    if(verify)verify->click();
+    done=done && verify && verify->text()==QStringLiteral("异常");
+    view->reject();
+  });
+  tick.start(80);
+  app.OpenGamePage(app.selected);
+  tick.stop();
+  Require(done && switched==2,"Ranking view or replay download failed");
+  bool restored=false;
+  QTimer::singleShot(90,[&]{
+    auto* view=app.renderer.pageView;
+    auto* local=view->findChild<QPushButton*>("localReplays");
+    restored=local && local->isVisible() && local->isChecked() &&
+        view->findChild<QTabBar*>("guideEditions")->currentIndex()==1 &&
+        view->findChild<QTabBar*>("guideModes")->currentIndex()==1;
+    local->click();
+    view->reject();
+  });
+  app.OpenGamePage(app.selected);
+  Require(restored,"Reopening details lost the replay or guide selection");
+  auto sideIcon=app.layout.side_button();
+  frame.Click(sideIcon);
+  QApplication::processEvents();
+  auto* side=app.renderer.sideView.data();
+  Require(side && side->isVisible() && side->isWindow() && !side->isModal() && !app.renderer.pageView,
+          "Independent details must leave the library interactive");
+  auto* sections=side->findChild<QTabBar*>("openRankings");
+  Require(sections && sections->currentIndex()==1,"Independent details lost the selected section");
+  sections->setCurrentIndex(0);
+  side->findChild<QTabBar*>("guideEditions")->setCurrentIndex(0);
+  side->findChild<QTabBar*>("guideEditions")->setCurrentIndex(1);
+  sections->setCurrentIndex(1);
+  SetWindowPos(app.hwnd,nullptr,24,36,1050,825,SWP_NOACTIVATE|SWP_NOZORDER);
+  QApplication::processEvents();
+  // Exercise the actual Win32 pump, without a nested Qt exec().
+  const auto deadline=GetTickCount64()+4000;
+  while(GetTickCount64()<deadline && !side->findChild<QLabel*>("scoreShip")) {
+    MSG message{};
+    while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){
+      TranslateMessage(&message);
+      DispatchMessageW(&message);
+    }
+    Sleep(10);
+  }
+  Require(side->findChild<QLabel*>("scoreShip"),"Detached leaderboard stopped outside Qt exec");
+  QApplication::processEvents();
+  RECT mainRect{},sideRect{};
+  GetWindowRect(app.hwnd,&mainRect);
+  GetWindowRect(reinterpret_cast<HWND>(side->winId()),&sideRect);
+  if(GetSystemMetrics(SM_CXSCREEN)>2200 && GetSystemMetrics(SM_CYSCREEN)>950)
+  {
+    Require(sideRect.left==mainRect.right && sideRect.top==mainRect.top && sideRect.bottom==mainRect.bottom,
+            "Detached details must match the exact library edges");
+    auto checkMove=[&](int x,int y) {
+      SetWindowPos(app.hwnd,nullptr,x,y,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+      QApplication::processEvents();
+      RECT after{},anchor{};
+      GetWindowRect(app.hwnd,&anchor);
+      GetWindowRect(reinterpret_cast<HWND>(side->winId()),&after);
+      Require(after.left==anchor.right && after.top==anchor.top && after.bottom==anchor.bottom &&
+              after.right-after.left==sideRect.right-sideRect.left,"Moving a docked pair resized or flipped details");
+    };
+    checkMove(GetSystemMetrics(SM_CXSCREEN)-1250,-20);
+    checkMove(mainRect.left,mainRect.top);
+  }
+  if(auto folder=qEnvironmentVariable("EVAC_DETAIL_PREVIEW");!folder.isEmpty())
+    side->grab().save(folder+"/independent.png");
+  QWidget* header=side->findChild<QFrame*>("navigation");
+  Require(header && !header->findChild<QLabel*>(),"Detached header should only show the close button");
+  auto* closeButton=header->findChild<QPushButton*>("back");
+  Require(closeButton && closeButton->isVisible(),"Detached close button missing");
+  const auto center=closeButton->rect().center();
+  QEnterEvent enterClose(center,closeButton->mapTo(side,center),closeButton->mapToGlobal(center));
+  QApplication::sendEvent(closeButton,&enterClose);
+  const auto red=QColor(210,48,55);
+  Require(closeButton->grab().toImage().pixelColor(5,5)==red,"Close hover missing");
+  QEvent leaveClose(QEvent::Leave);
+  QApplication::sendEvent(closeButton,&leaveClose);
+  Require(closeButton->grab().toImage().pixelColor(5,5)!=red,"Close hover persisted after leave");
+  auto drag=[&](QPoint offset){
+    const QPointF start=header->mapToGlobal(QPoint(45,18));
+    auto send=[&](QEvent::Type type,QPointF global){
+      QMouseEvent mouse(type,header->mapFromGlobal(global),global,
+                        type==QEvent::MouseMove?Qt::NoButton:Qt::LeftButton,
+                        type==QEvent::MouseButtonRelease?Qt::NoButton:Qt::LeftButton,Qt::NoModifier);
+      QApplication::sendEvent(header,&mouse);
+    };
+    send(QEvent::MouseButtonPress,start);
+    send(QEvent::MouseMove,start+offset);
+    send(QEvent::MouseButtonRelease,start+offset);
+  };
+  if(GetSystemMetrics(SM_CXSCREEN)>2200 && GetSystemMetrics(SM_CYSCREEN)>950) {
+    auto origin=side->pos();
+    drag(QPoint(65,45));
+    Require(side->pos()!=origin,"Title bar did not detach details");
+    drag(origin-side->pos()+QPoint(5,8));
+    QApplication::processEvents();
+    RECT snapped{};
+    GetWindowRect(reinterpret_cast<HWND>(side->winId()),&snapped);
+    if(snapped.left!=sideRect.left || snapped.top!=sideRect.top)
+      fprintf(stderr,"Side before %ld,%ld after %ld,%ld origin %d,%d current %d,%d\n",sideRect.left,sideRect.top,
+              snapped.left,snapped.top,origin.x(),origin.y(),side->x(),side->y());
+    Require(snapped.left==sideRect.left && snapped.top==sideRect.top,"Dragging to an edge did not reattach details");
+  }
+  auto* grip=side->findChild<QWidget*>(QStringLiteral("edge%1").arg(int(Qt::RightEdge)));
+  Require(grip && grip->isVisible(),"Pane must have a right resize edge");
+  header=grip;
+  const int oldWidth=side->width();
+  drag(QPoint(55,0));
+  QApplication::processEvents();
+  Require(side->width()>=oldWidth+52,"Dragging the right edge did not resize details");
+  const auto resized=side->geometry();
+  const auto initialGame=app.selected;
+  const auto otherGame=initialGame==app.library.visible.front()?app.library.visible.at(1):app.library.visible.front();
+  app.Select(otherGame);
+  QApplication::processEvents();
+  Require(app.renderer.sideView && app.renderer.sideView->property("gameIndex").toInt()==int(otherGame),
+          "Detached pane did not follow selection");
+  app.SelectLanguage(1);
+  QApplication::processEvents();
+  Require(app.renderer.sideView && app.renderer.sideView->windowTitle().contains("Game details"),
+          "Detached pane did not follow language");
+  app.SelectLanguage(0);
+  app.Select(initialGame);
+  QApplication::processEvents();
+  Require(app.renderer.sideView && app.renderer.sideView->geometry()==resized,"Selection changed pane geometry");
+  app.SaveLayout();
+  app.renderer.CloseSide();
+  app.renderer.pane={};
+  app.RestoreLayout();
+  Require(app.renderer.reopenSide,"Open state not saved");
+  app.ShowSide();
+  QApplication::processEvents();
+  Require(app.renderer.sideView && app.renderer.sideView->geometry()==resized,"Docked geometry not restored");
+  frame.Click(app.layout.side_button());
+  Require(!app.renderer.sideView && IsWindowEnabled(app.hwnd),"Second click must close independent details");
+  app.SetBigPicture(true);
+  QTimer check;
+  elapsed=0;
+  bool split=false;
+  QObject::connect(&check,&QTimer::timeout,[&]{
+    auto* view=app.renderer.pageView;
+    if(!view)return;
+    if(++elapsed>80){view->reject();return;}
+    auto* b=view->findChild<QPushButton*>("downloadReplay");
+    if(!b || !b->isEnabled())return;
+    auto* left=view->findChild<QScrollArea*>("detailsScroll");
+    auto* right=view->findChild<QScrollArea*>("rankingScroll");
+    split=left && right && left->isVisible() && right->isVisible() && left->geometry().right()<right->x() &&
+          view->findChild<QTabBar*>("boardModes")->currentIndex()==0 &&
+          view->findChild<QTabBar*>("boardDifficulty")->currentIndex()==1 &&
+          view->findChild<QTabBar*>("boardShips")->currentIndex()==1 &&
+          !view->findChild<QTabBar*>("openRankings");
+    if(auto folder=qEnvironmentVariable("EVAC_DETAIL_PREVIEW");!folder.isEmpty())
+      view->grab().save(folder+"/big-rankings.png");
+    if(split) {
+      auto* summary=view->findChild<QWidget*>("gameSummary");
+      split=summary && summary->height()<200;
+      right->setMaximumHeight(200);
+      QApplication::processEvents();
+      view->findChild<QTabBar*>("boardShips")->setFocus();
+      const auto leftY=left->verticalScrollBar()->value();
+      app.renderer.PageInput(MenuKey::Down);
+      split=split && right->verticalScrollBar()->value()>0 && left->verticalScrollBar()->value()==leftY;
+    }
+    view->reject();
+  });
+  check.start(80);
+  app.OpenGamePage(app.selected);
+  check.stop();
+  app.SetBigPicture(false);
+  Require(split,"Split detail columns or saved ranking filters missing");
+  bool settings=false;
+  QTimer::singleShot(100,[&]{
+    if(auto* page=app.renderer.pageView) {
+      settings=page->findChild<QComboBox*>("launchResolution")!=nullptr;
+      page->reject();
+    }
+  });
+  app.OpenSettings();
+  Require(settings,"External catalogue prevented opening settings");
+}
+
 int wmain(int count,wchar_t** arguments) {
+
   try {
     const bool guideCopy=count==2 && std::wstring_view(arguments[1])==L"--guide-copy";
     if(guideCopy) {
@@ -2228,7 +2761,8 @@ int wmain(int count,wchar_t** arguments) {
     };
     WNDCLASSW definition{};definition.lpfnWndProc=App::Window;definition.hInstance=GetModuleHandleW(nullptr);definition.lpszClassName=kWindowClass;
     Require(RegisterClassW(&definition)!=0,"Register production window handler");
-    if(guideCopy)GuideCopyCheck();
+    if(count==3 && std::wstring_view(arguments[1])==L"--community-checks")CommunityChecks(Utf8(arguments[2]));
+    else if(guideCopy)GuideCopyCheck();
     else if(count==8 && std::wstring_view(arguments[1])==L"--readback")ColdReadback(arguments[2],arguments[3],arguments[4],arguments[5],_wtoi(arguments[6]),_wtoi(arguments[7]));
     else if(count==5 && std::wstring_view(arguments[1])==L"--instance-host")InstanceHost(arguments[2],arguments[3],arguments[4]);
     else if(count==4 && std::wstring_view(arguments[1])==L"--instance-probe")InstanceProbe(arguments[2],arguments[3]);

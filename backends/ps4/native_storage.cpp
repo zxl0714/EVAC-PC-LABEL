@@ -1,4 +1,5 @@
 #include "native_storage.h"
+#include "startup_load.h"
 #include "native_memory.h"
 #include "native_diagnostics.h"
 #include "native_user.h"
@@ -278,6 +279,7 @@ int KT_SYSV Terminate() {
         if (input.user != 0x1000) { return kInvalidUser; }
         mode = input.mode;
         if (!DirectoryToken(directory, name) || !(input.mode & 3) || (input.mode & 3) == 3 || input.mode & ~0x3fu) { return kParameter; }
+        kt::startup_load.Mount(name, input.mode);
         if (input.mode != 1 && input.mode != 2 && input.mode != 6 && input.mode != 34) { UnsupportedApi("sceSaveDataMount2_mode", input.mode, caller); }
         const auto free = std::find(mounts.begin(), mounts.end(), nullptr); if (free == mounts.end()) { return static_cast<int>(0x809f000cu); }
         // Existing M2 saves reuse the original directory and allocation when
@@ -294,6 +296,10 @@ int KT_SYSV Terminate() {
         std::printf("{\"event\":\"native_storage_mount\",\"directory\":\"%s\",\"mode\":%u,\"slot\":%u,\"created\":%s,\"result\":0}\n", name.c_str(), input.mode, slot, created ? "true" : "false");
         return 0;
     });
+    // On first launch M2 probes the system slot, then loads the remaining
+    // resources before requesting a write mount. Mount() stops before writes.
+    if (status != 0 && !(status == kNotFound && name == "0008-0000" && mode == 1))
+        kt::startup_load.Stop();
     if (status == kNotFound) { std::printf("{\"event\":\"native_storage_mount\",\"directory\":\"%s\",\"mode\":%u,\"result\":\"not_found\",\"output_modified\":false}\n", name.c_str(), mode); }
     return status;
 }

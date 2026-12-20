@@ -11,6 +11,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <rex/chrono/clock.h>
+#include <rex/input/intro_pacing.h>
 #include <cmath>
 #include <cstring>
 
@@ -31,17 +34,39 @@ REXCVAR_DEFINE_STRING(input_backend, "sdl", "Input", "Input backend: sdl, xinput
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 
 REXCVAR_DEFINE_BOOL(guide_button, false, "Input", "Enable guide button pass-through");
+REXCVAR_DEFINE_INT32(intro_vblanks, 0, "Input", "Initial title logo VBlank budget")
+    .range(0, 600).lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 namespace rex::input {
 
 namespace {
 std::atomic<uint64_t> guest_input_frame{};
+std::atomic<bool> intro_polled{}, intro_input{}, intro_done{};
+IntroPacing intro;
 std::atomic<uint64_t> guest_vblank_deadline{};
 uint32_t RoutedUser(uint32_t user, uint32_t primary) {
   return user == 0 ? primary : user == primary ? 0 : user;
 }
 }
 uint64_t GuestInputFrame() { return guest_input_frame.load(std::memory_order_relaxed); }
-void AdvanceGuestInputFrame() { guest_input_frame.fetch_add(1, std::memory_order_relaxed); }
+void AdvanceGuestInputFrame() {
+  const auto frame = guest_input_frame.fetch_add(1, std::memory_order_relaxed) + 1;
+  if (intro_done.load(std::memory_order_relaxed)) return;
+  using Clock = rex::chrono::Clock;
+  using namespace std::chrono;
+  const auto now = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+  const auto rate = Clock::guest_time_scalar();
+  const auto change = intro.Advance(frame, now, REXCVAR_GET(intro_vblanks),
+                                    intro_polled.load(), intro_input.load(), rate);
+  if (intro.done()) intro_done.store(true);
+  if (change == IntroPacing::Change::Start) {
+    Clock::set_guest_time_scalar(IntroPacing::speed);
+    REXLOG_INFO("INTRO_PACING start frame={} speed={}", frame, Clock::guest_time_scalar());
+  } else if (change == IntroPacing::Change::Restore && rate == IntroPacing::speed) {
+    Clock::set_guest_time_scalar(1.0);
+    REXLOG_INFO("INTRO_PACING restored frame={} input={}", frame, intro_input.load());
+  }
+}
 uint64_t GuestVblankDeadlineMicros() { return guest_vblank_deadline.load(std::memory_order_acquire); }
 void PublishGuestVblankDeadlineMicros(uint64_t deadline) {
   guest_vblank_deadline.store(deadline, std::memory_order_release);
@@ -196,6 +221,13 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
     previous.connected = true;
   }
   merged.packet_number = previous.packet;
+  if (!intro_done.load(std::memory_order_relaxed)) {
+    const auto& pad = merged.gamepad;
+    if (pad.buttons || pad.left_trigger || pad.right_trigger || pad.thumb_lx ||
+        pad.thumb_ly || pad.thumb_rx || pad.thumb_ry)
+      intro_input.store(true);
+    if (!user_index) intro_polled.store(true);
+  }
 
   if (out_state) {
     *out_state = merged;
@@ -236,6 +268,7 @@ X_RESULT InputSystem::GetKeystroke(uint32_t user_index, uint32_t flags,
     }
     // An idle device must not hide a keystroke from another connected driver.
     if (result == X_ERROR_SUCCESS) {
+      if (!intro_done.load(std::memory_order_relaxed)) intro_input.store(true);
       if (out_keystroke)
         out_keystroke->user_index = static_cast<uint8_t>(RoutedUser(out_keystroke->user_index, primary));
       return result;

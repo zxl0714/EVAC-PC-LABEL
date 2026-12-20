@@ -86,7 +86,7 @@ bool Managed(std::string_view name,std::string_view role) {
   if(role!="runtime" && role!="redist" && role!="documentation" && role!="license" && role!="config")return false;
   const auto top=Lower(std::string(name.substr(0,name.find('/'))));
   if(top=="game-data")return role=="documentation" && GameGuideRoot(name).has_value();
-  if(top=="user-data" || top=="prepared" || top=="cache" || top=="logs" || top=="source" ||
+  if(top=="user-data" || top=="backups" || top=="prepared" || top=="cache" || top=="logs" || top=="source" ||
      top=="config.ini" || top=="release.json" || top=="sha256sums.txt")return false;
   if(top=="evac pc label.exe")return name==kLauncher && role=="runtime";
   return true;

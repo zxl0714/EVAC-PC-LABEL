@@ -1,5 +1,7 @@
 # Connect your recomp to EVAC-PC-LABEL
 
+[Community SDK for C and C++](COMMUNITY_SDK.en.md) · [C ABI](../common/community/sdk/evac.h)
+
 EVAC-PC-LABEL hosts community rankings and replays for the nine games below. Choose your game, read a board, and submit an eligible run. To share its recording, attach the original network replay to the score returned by the server.
 
 The launcher's `[community]` section stores the shared API root (`https://xiaolu.life/cave/api/v1`) in `endpoint`. To make HTTP requests for one game, append `/games/{game-id}` to that root.
@@ -173,6 +175,8 @@ GET /leaderboards?board=51&rules=standard&account_id=7782643393547210698
 
 `total` counts nicknames before filtering. `serial_rank` is the 1-based position, earlier submissions first on ties. Equal scores share `rank`. `created_us` and `sorted_us` are decimal strings in Unix microseconds. `sorted_us` is the time of the latest accepted personal best on the board. An empty board returns `total:0`, `"sorted_us":"0"` and `entries:[]`. An unranked account returns an empty `entries` with the board's normal `total`. An attached `replay` is an object with `sha256`, `size` in bytes and `format`.
 
+An entry with a recording may also include `replay_character`, the unsigned 16-bit selector at byte 112 of the decompressed native record. Interpret it using the game's replay profile below. Older servers and entries without readable headers can omit this field. On All boards, show an unknown ship when the selector is missing. Browsing a page does not require fetching the recordings.
+
 ### POST /scores (PS4)
 
 Use the eight fields below for all five PS4 games. Each [game section](#ps4-game-reference) includes a complete JSON body and the correct score units.
@@ -293,6 +297,8 @@ For example, Black Label Xbox 360 / God / Palm uses `view=622`. The character of
 | 8 | `0x10000008` | 1 | Packed name-entry bytes from the game, as a signed integer. |
 | 9 | `0x10000009` | 1 | Replay size from the game's stats write, in bytes. |
 | 32785 | `0x10008011` | 1 | Storage size from the game's stats write, in bytes, when present. |
+
+For Futari, column 4 selects Reco (0) or Palm (1) and column 5 selects Normal (0) or Abnormal (1) on boards with shot variants. Black Label only needs the character. Arrange has no character-specific boards.
 
 The wire ID is the original property ID masked with `0xffff`. An independent ranking client can send only column 1. Copy the additional properties when bridging the original UI. This body submits a Ver.1.5 Arcade / Original score to the All board.
 

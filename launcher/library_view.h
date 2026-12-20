@@ -6,6 +6,8 @@
 #include "launcher/data_state.h"
 #include "launcher/desktop_palette.h"
 #include <QDialog>
+#include <QPointer>
+#include <functional>
 #include <QImage>
 #include <QPainter>
 
@@ -57,10 +59,27 @@ class LibraryRenderer {
  public:
   explicit LibraryRenderer(const Language& language,LauncherFeatures features={}):language(language),features(features) {}
   ProviderUpdates providers;
+  std::function<void(size_t,const Provider&)> installVersion;
+  void RefreshVersions();
+  std::optional<size_t> DropPackage(QWidget* parent,const fs::path& root,const fs::path& package);
   std::vector<VersionAction> VersionActions(const Game& game,const Row& row,bool eandis) const;
-  std::optional<VersionAction> GamePage(QWidget* parent,quintptr nativeOwner,size_t index,const Row& row,bool eandis,bool big=false);
-  enum class SettingsResult { Back, Saved, Data, Config };
-  SettingsResult SettingsPage(QWidget* parent,quintptr nativeOwner,const fs::path& root,size_t index,bool external,QString failure={});
+  std::optional<VersionAction> GamePage(QWidget* parent,quintptr nativeOwner,size_t index,const Row& row,bool eandis,bool big=false,const fs::path& root={},
+                                        std::function<void(VersionAction)> detachedAction={});
+  QPointer<QDialog> sideView;
+  struct PaneState {
+    QByteArray geometry;
+    int dock=1,width=0,overlap=0;
+  } pane;
+  bool reopenSide=false,restoreMaximized=false;
+  QRect LoadLayout(const fs::path& root,QWidget* library=nullptr);
+  void SaveLayout(const fs::path& root,QRect bounds={},bool maximized=false,QWidget* library=nullptr);
+  void AlignSide();
+  void CloseSide();
+  void UpdateSideStatus(const Inspection& inspection);
+  enum class SettingsResult { Back, Saved, DataSaved, Restored };
+  SettingsResult SettingsPage(QWidget* parent,quintptr nativeOwner,const fs::path& root,size_t index,bool external,
+                              std::function<void(QWidget*)> dataMenu,QString failure={},
+                              std::function<void(const fs::path&)> openFile={});
   QString SettingsStyle() const;
   int LanguageMenu(QPoint bottomRight) const;
   QDialog* pageView{};
