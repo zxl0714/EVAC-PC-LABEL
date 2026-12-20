@@ -6,9 +6,13 @@ Prepare data for the games you want to play.
 
 ## Choose a location
 
-- **Use an existing folder:** select a game in the launcher, then choose **Game data… → Choose data folder…** and select its extracted game folder.
+Open **Settings → Game data** to see paths, sources and quick detection results. Save to apply your choices. The launcher verifies data before launch.
+
+- **Reuse a collection.** Select an EVAC root or its `game-data` folder. The launcher looks for each game by ID. Programs, saves and settings stay in the current installation.
+- **Override a path.** Choose a folder for an individual game, DLC or supported project. Existing custom paths take precedence. Shipped defaults follow the global folder. Reset restores automatic selection without deleting files.
+- **External projects.** Projects requiring adjacent data show a fixed path. Compatible projects can also reuse matching data from another collection’s `external` directory.
 - **Place files in the collection:** copy the game files into `game-data/<game ID>/`, then click **Refresh**. If you previously selected an external folder, use **Choose data folder…** to select the new location.
-- **Let the launcher copy them:** choose **Game data… → Copy into collection…**. The destination must be empty or contain only `README.txt`, with enough disk space for the complete game. The original files are kept.
+- **Let the launcher copy them:** choose **Game data → More actions → Copy into collection…**. The destination must be empty or contain only `README.txt`, with enough disk space for the complete game. The original files are kept.
 
 In the examples below, select the folder shown at the top of each tree. The examples show files that identify the correct folder level; `...` represents other game resources to keep.
 

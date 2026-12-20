@@ -191,6 +191,16 @@ void CollectionApp::OnPreSetup(rex::RuntimeConfig& config) {
 #endif
     if (!config.graphics) throw std::runtime_error("Cannot load the Xenos GPU plugin for "+backend);
     Flag("vsync",run_->settings.vsync?"true":"false");
+    // Count from the first controller poll. Reserve the end of the sequence
+    // for the normal transition to the title screen. Never select a profile.
+    const char* intro = game_=="futari" ? "575" : game_=="espgaluda2" ? "230" :
+                        game_=="guwange" ? "235" : nullptr;
+    if (intro && run_->settings.xbox360_fast_intro &&
+        !rex::cvar::SetFlagByName("intro_vblanks",intro))
+        REXLOG_WARN("This runtime does not support fast_intro. Keeping original logo timing.");
+    if(!rex::cvar::SetFlagByName("fast_save_reads",run_->settings.fast_save_reads?"true":"false") &&
+       run_->settings.fast_save_reads)
+        REXLOG_WARN("This runtime does not support fast_save_reads. Keeping original storage timing.");
     Flag("amd_anti_lag",run_->settings.amd_anti_lag?"true":"false");
     Flag("xbox360_reflex",run_->settings.xbox360_reflex?"true":"false");
     const auto settings=run_->settings;

@@ -4,9 +4,11 @@
 
 ## Launcher and controls
 
-Choose fullscreen or a 1280×720, 1600×900, 1920×1080, 2560×1440 or 3840×2160 window above the launch button. The launcher remembers your selection. Edit your leaderboard nickname at the top right. The launcher defaults to English. Select `CN / EN / JP` to change its language. If a game cannot display characters in your nickname, saving shows the affected games and the names passed to them. In-game languages depend on the original game.
+Open the gear at the top right. **Display** offers borderless fullscreen and 16:9 or 16:10 windows. Scroll down to set resolution, VSync and PS4 NEO mode per game. **Game settings** lists title-specific options such as frame delay. Choose **Save settings** to apply changes on the next launch. Edit your leaderboard nickname at the top right. Use the globe to switch between English, Simplified Chinese and Japanese. If a game cannot display characters in your nickname, saving shows the affected games and the names passed to them. In-game languages depend on the original game.
 
 For DonPachi Recomp and DoDonPachi Recomp, the display selector offers **Windowed** and **Fullscreen**. Each game sets its own window size. After editing `config.ini`, press **F5** in the launcher to reload the settings and check the game data again.
+
+The launcher checks the selected game first and updates each card as its background check finishes. Selecting an unchecked game moves it to the next slot. You can launch a ready game while other checks are pending. Switching between checked games does not rescan the library. Press **F5** after changing game files outside the launcher. Built-in runtimes still verify the selected game at launch and reuse cached SHA-256 results for unchanged files.
 
 The launcher remembers its window size when closed and fits it within the available screen area when the display resolution or scaling changes.
 
@@ -14,7 +16,7 @@ To play PS4 DoDonPachi DaiOuJou in TATE mode, turn your monitor on its side and 
 
 Drag game cards to reorder the library, or right-click to hide a game. Use the eye icon to show hidden games and restore them. Cover and banner layouts share the same order and hidden games.
 
-Open **Controls** and choose Keyboard or Controller / stick. Double-click a binding, press a key or move the stick, then select **Save**. Choose **All games** or **Current game** for the scope. Assigning an input that is already in use moves it to the new binding. **Reset to defaults** restores all shared keyboard and controller bindings. **Use shared bindings** removes all overrides for the selected game. Changes apply the next time you start a game.
+Open the gear, select **Input**, and choose Keyboard or Controller / stick. Double-click a binding, press a key or move the stick, then select **Save settings**. Choose **All games** or **Current game** for the scope. Assigning an input that is already in use moves it to the new binding. **Reset to defaults** restores all shared keyboard and controller bindings. **Use shared bindings** removes all overrides for the selected game. Changes apply the next time you start a game.
 
 For two players on one keyboard or arcade keyboard encoder in Xbox 360, PS4 and PS2 games, choose **Player 1** or **Player 2** on the Keyboard tab to bind directions, action buttons and Start. Player 2 starts unassigned. In games with local co-op, press the second player's Start to join. Direct launches with `--game` read the same bindings. In the eandis version of SaiDaiOuJou, Player 2 uses `2` to start.
 
@@ -72,7 +74,7 @@ Place the two music banks from the extracted Xbox 360 Black Label Extra game in 
 
 PS4 games enable NEO (PS4 Pro) mode by default, using 1080p composition. It brings Dangun Feveron's first response forward by about one frame. Matched-scene latency is essentially unchanged in Ketsui, DaiOuJou and ESP Ra.De., with slightly higher GPU cost.
 
-To disable NEO, click **Config file** at the bottom of the launcher and add or change `neo=false` in the game's existing section in `user-data/config.ini`, then restart the game. For Ketsui:
+To disable NEO, find the title under **Display**, turn off NEO mode and save. Alternatively, set `neo=false` in the game's existing section in `user-data/config.ini`, then restart the game. For Ketsui:
 
 ```ini
 [game.ketsui]
@@ -80,6 +82,41 @@ neo = false
 ```
 
 Use `[game.daioujou]`, `[game.esprade]`, `[game.feveron]` or `[game.garegga]` for DaiOuJou, ESP Ra.De., Dangun Feveron or Battle Garegga. Set `neo=true` to enable it again.
+
+## Xbox 360 startup logos
+
+Enable **Faster startup logos (experimental)** in Game settings → Xbox 360 · EVAC for Futari, ESPGaluda II and Guwange. Once controller polling begins, the runtime briefly speeds up the opening logos. Player input ends acceleration early. It never presses Start or selects a profile. If audio or video behaves unexpectedly, disable this option and restart the game.
+
+The global option is `enabled` under `[xbox360_intro]`, off by default. To enable it only for Futari, leave the global option off and add the following override.
+
+```ini
+[game.futari.xbox360_intro]
+enabled = true
+```
+
+**Faster save and replay loading (experimental)** separately reduces the artificial delay on asynchronous listing and opening of existing saves. Write delays are unchanged. Both options require updated runtime components.
+
+## SDOJ startup
+
+Enable **Faster save and replay loading (experimental)** in Game Settings. To enable it for SDOJ alone, add the following to `user-data/config.ini`.
+
+```ini
+[game.sdoj.xbox360]
+fast_save_reads = true
+```
+
+With an existing system save, the EVAC base disc build reduces the minimum display time for the system load and replay space notices from 180 to 12 frames each. While checking replay space, the game can process ready requests within the same frame, with a scheduling budget of 2 ms and up to 16 extra calls per frame. The game still checks the result of each request. The `SDOJ_BOOT replay check ended` log entry reports elapsed milliseconds, frames and slots checked. First-time save creation, writes and error prompts retain their original behavior. This requires an updated game runtime. TU 1.01 keeps the original notice durations. Set the option to `false` to restore the original timing.
+
+## PS4 startup loading (Windows)
+
+Enable “Faster startup loading (experimental)” under Settings → Game settings → PS4 · EVAC. It is off by default and requires updated EVAC runtimes for Ketsui, Battle Garegga, ESP Ra.De., Dangun Feveron and DaiOuJou. It does not speed up first-time data preparation.
+
+The runtime speeds up the display clock and game process timer together for up to 15 seconds while loading initial resource packs. CPU and GPU usage may briefly increase. On first launch, resource loading can continue at the faster rate after a missing system save is detected. Normal timing resumes before save creation. Ketsui and ESP Ra.De. also speed up the known sequence of read-only startup slots for up to 200 ms, returning to normal before the final slot. Other games stop at the first non-system slot. Unexpected slots, write mounts, dialogs and video playback end acceleration. If you encounter problems, turn the option off and restart the game. To enable it for Ketsui alone, leave the global setting off and add the following override.
+
+```ini
+[game.ketsui.ps4]
+fast_startup = true
+```
 
 ## SDOJ Frame Delay
 
@@ -125,7 +162,23 @@ In Futari Ver.1.5, Arcade and Xbox 360 share **Extra Setting → Ultra Score Cap
 
 Xbox 360, PS4 and PS2 titles automatically enable Reflex on supported NVIDIA hardware. To turn it off, set `reflex = off` under `[display]` and restart the game. Set it back to `auto` to enable detection.
 
+## External projects
+
+See [project registration](PROVIDERS.en.md) for local and online catalogues. On Linux the Display page can pass window size, fullscreen and VSync to cerroverb builds of Futari and ESPGaluda II. Each game opts in separately with `cerroverb_display=true` in its game section.
+
+For SaiDaiOuJou, **Game settings → Share a save copy with eandis** is experimental and off by default. Back up both profiles first. With `shared_save_copy=true` under `[game.sdoj]`, the first launch copies the EVAC default profile to `user-data/sdoj/evac-eandis-v1`, starting empty if no default exists. Both builds then use that copy. Existing eandis progress is never imported. Turn it off to return to the originals. Changes stay in the copy. Custom EVAC profiles remain independent. Cross-build progress and replay compatibility still need in-game verification.
+
 ## Community leaderboards
+
+In windowed mode, switch between **System Tips** and **Leaderboard** in game details. In Big Picture, scroll the guide on the left and the rankings on the right independently.
+
+In windowed mode, click the split-window icon between the language and visibility controls to open details for the selected game. Drag the title bar to detach the window. Move it against either edge of the library to snap it back, or double-click the title bar to restore automatic alignment. The window follows game and language changes automatically. Click the icon again to close it.
+
+Drag the outer edge of a docked window to resize its width. Drag another edge or a corner to detach and resize it. On exit, the launcher saves both windows’ positions and sizes and whether the details window is open and docked in `user-data/windows.ini`. When vertical space is limited, the cover and version list collapse. Click **+ Run with** to expand them. Alt + number shortcuts still work. In System Tips, scroll over the text or mode tabs to scroll the document while keeping the tabs in view.
+
+For Futari, choose an edition, difficulty and ship, for example **1.5 Arcade → Original → Reco Normal**. Other games show the filters available for their boards. On **All** boards the Ship column identifies the ship for each score. A dash means the ship is unknown. Some games also offer time periods, dolls, shot styles or scoring rules. The launcher saves the windowed page, guide edition and mode, ranking filters, page numbers and saved replay view for each game in `user-data/details.ini`.
+
+Use **Download** beside a score to save an available recording. **Saved replays** lists recordings offline and checks their SHA-256 against the metadata saved at download time. Keep each `.replay.json` beside its `.replay` file in `user-data/replays/<game>/`. The launcher does not play recordings or import them into saves.
 
 Online features are enabled by default, with no registration required. Set your nickname in the launcher, then use the community service through the game's leaderboard and replay screens. Each title has separate leaderboards, with score eligibility following the game's rules.
 
@@ -157,7 +210,7 @@ The launcher continues checking while open and caches successful checks for six 
 check_for_updates = false
 ```
 
-This setting is separate from community networking.
+This setting is separate from community networking. By default, the launcher checks installed third-party versions in the background at each startup. The details page shows the date of the last successful check and the publication date of the latest compatible release. A failed check keeps the previous results and briefly displays the error below the project.
 
 ## Updating and backups
 
@@ -173,7 +226,7 @@ An older root-level `config.ini` is automatically migrated to `user-data/config.
 
 ## Logs and startup problems
 
-After closing the game, click **Upload logs**. It selects your latest session; you can choose another run. Describe the mode, character and what happened, then click **Upload**. Include the resulting report ID when reporting the issue. **Open local logs** opens the selected session folder.
+Open the gear and select **Feedback / Bug**. Enter a description. The latest log for the current game is selected when available. You may switch or remove the log, attach a file, or submit just the description. Check for private information before sending. Logs and attachments get separate receipts.
 
 Logs can also be uploaded when a game cannot start. If the runtime is unavailable, click **Details** for the affected files and how to restore them. For missing data or unsupported versions, see the [data guide](GAME_DATA.en.md#troubleshooting).
 
@@ -188,4 +241,12 @@ $env:VK_LOADER_DEBUG = 'error,warn,driver'
 & '.\EVAC PC LABEL.exe'
 ```
 
-Start the affected game once. In **Upload logs**, select that session and include the report ID in your issue. The temporary setting ends when you close this launcher and PowerShell window.
+Start the affected game once. In **Feedback / Bug**, select that session and include the report ID in your issue. The temporary setting ends when you close this launcher and PowerShell window.
+
+## Backups and local releases
+
+Save pending settings and close games first. In Settings → Backups, Back up now creates a directory under backups/players with config.ini, details.ini and windows.ini when available, built-in game profiles and downloaded replays. This also covers the three arcade ports, eandis and cerroverb G2 user_data, ~/.local/share/futari for the installed Linux port, and SDK-managed saves. Recognized third-party TOML settings are backed up with saves. Back up custom paths separately. Restore or import selects a folder containing evac-backup.json. Use only trusted backups. Files are staged and checked with SHA-256 before a safety snapshot and replacement of matching files. Other files remain. Restart after restoring.
+
+After extracting an update over the installation, open the launcher or start a game from the command line. The launcher compares the existing configuration with the embedded `config/default.ini` and adds only missing keys. It preserves player values, comments and custom entries. Before replacing the file atomically, it verifies a backup under `backups/config/`. If no keys are missing, it skips both the backup and the write.
+
+Drop one trusted release archive on the library window. Windows accepts ZIP, Linux accepts tar.gz, up to 128 MiB. A unique registered executable must match. Check the displayed digest against the publisher and confirm or enter a version like v1.2.3. Older versions can be installed offline. Failed file replacement triggers rollback. Settings → Backups can swap the current program with the last successful backup. This does not convert saves.

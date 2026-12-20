@@ -1,6 +1,7 @@
 #pragma once
 #include "common/ini.h"
 #include <array>
+#include <cstdio>
 #include <string_view>
 #include <stdexcept>
 
@@ -25,6 +26,38 @@ inline const wchar_t* LanguageLabel(Language language) {
 }
 struct Translation {std::wstring_view key; const wchar_t* japanese; const wchar_t* english;};
 inline constexpr std::array kTranslations{
+  Translation{L"X / F1　详情",L"X / F1　詳細",L"X / F1 · Details"},
+  Translation{L"↑↓ 滚动　←→ 切换　X 切换焦点　A 确认　B 返回",L"↑↓ スクロール　←→ 切替　X フォーカス　A 決定　B 戻る",L"↑↓ Scroll   ←→ Switch   X Focus   A Select   B Back"},
+  Translation{L"详情",L"詳細",L"Details"},
+  Translation{L"独立详情窗口",L"詳細を別ウィンドウで開く",L"Separate details window"},
+  Translation{L"游戏详情",L"ゲーム詳細",L"Game details"},
+  Translation{L"社区排行榜",L"オンラインランキング",L"Leaderboard"},
+  Translation{L"系统说明",L"システム解説",L"System Tips"},
+  Translation{L"奖命",L"エクステンド",L"Extends"},
+  Translation{L"使用中",L"使用中",L"In use"},
+  Translation{L"选用",L"選択",L"Select"},
+  Translation{L"资料来源",L"参考資料",L"Sources"},
+  Translation{L"返回游戏库",L"ライブラリに戻る",L"Back to library"},
+  Translation{L"暂无系统说明",L"システム解説はまだありません",L"No system tips available"},
+  Translation{L"当前系统不支持",L"この環境では利用できません",L"Unsupported on this system"},
+  Translation{L"安装",L"インストール",L"Install"},
+  Translation{L"已安装",L"インストール済み",L"Installed"},
+  Translation{L"更新",L"更新",L"Update"},
+  Translation{L"最新版本的发布日期",L"最新版の公開日",L"Publication date of the latest release"},
+  Translation{L"上次检查",L"最終確認",L"Last checked"},
+  Translation{L"最后更新",L"最終更新",L"Last updated"},
+  Translation{L"检查失败",L"確認失敗",L"Check failed"},
+  Translation{L"安装失败",L"インストール失敗",L"Install failed"},
+  Translation{L"更新失败",L"更新失敗",L"Update failed"},
+  Translation{L"无法识别本地版本，无法比较更新。",L"ローカル版のバージョンを判別できません。",L"Cannot compare updates because the installed version is unknown."},
+  Translation{L"网络连接失败",L"ネットワーク接続に失敗しました",L"Network connection failed"},
+  Translation{L"没有适用于当前系统的安装包",L"この環境に対応したパッケージがありません",L"No compatible package for this system"},
+  Translation{L"下载文件校验失败",L"ダウンロードしたファイルの検証に失敗しました",L"Downloaded file failed verification"},
+  Translation{L"正在安装…",L"インストール中…",L"Installing…"},
+  Translation{L"安装完成",L"インストール完了",L"Installation complete"},
+  Translation{L"运行版本",L"実行バージョン",L"Run with"},
+  Translation{L"设置第三方版本",L"外部版を設定",L"Set up external version"},
+  Translation{L"请完整解压到以下目录，第三方版本使用独立存档。",L"次のフォルダーに展開してください。セーブは外部版専用です。",L"Extract the full release here. This version uses its own saves."},
   Translation{L"安装 SDOJ-Recomp",L"SDOJ-Recomp をセットアップ",L"Set up SDOJ-Recomp"},
   Translation{L"打开官方发布页",L"公式リリースページを開く",L"Open official releases"},
   Translation{L"将 Linux x64 发布包解压到此目录，只保留一个版本。",L"Linux x64 版を次のフォルダーに展開してください。使用するバージョンを一つだけ置いてください。",L"Extract the Linux x64 release into this folder. Keep one version here."},
@@ -49,6 +82,10 @@ inline constexpr std::array kTranslations{
   Translation{L"窗口模式",L"ウィンドウ",L"Windowed"},
   Translation{L"A / Enter　安装",L"A / Enter　セットアップ",L"A / Enter · Set up"},
   Translation{L"DonPachi Recomp 已退出，请查看其安装目录内的日志",L"DonPachi Recomp が終了しました。インストール先のログを確認してください。",L"DonPachi Recomp exited. Check its installation folder for the log."},
+  Translation{L"设置",L"設定",L"Settings"},
+  Translation{L"语言",L"言語",L"Language"},
+  Translation{L"显示已隐藏的游戏",L"非表示のゲームを表示",L"Show hidden games"},
+  Translation{L"收起已隐藏的游戏",L"非表示のゲームを隠す",L"Hide hidden games"},
   Translation{L"大屏模式",L"大画面モード",L"Big Picture"},
   Translation{L"桌面模式",L"デスクトップモード",L"Desktop mode"},
   Translation{L"退出启动器",L"ランチャーを終了",L"Exit launcher"},
@@ -191,9 +228,22 @@ inline constexpr std::array kTranslations{
   Translation{L"正在检测游戏数据…",L"ゲームデータを確認中…",L"Checking game data…"},
   Translation{L" 部作品 · 按需安装游戏数据",L" タイトル · 必要なゲームだけインストール",L" titles · install only the data you need"}
 };
-inline const wchar_t* Translate(Language language, std::wstring_view key) {
-  for(const auto& row:kTranslations)if(row.key==key)
-    return language==Language::Chinese?row.key.data():language==Language::Japanese?row.japanese:row.english;
-  throw std::runtime_error("Missing launcher translation");
+inline const wchar_t* LocalizedText(const Translation& row,Language language) {
+  const auto* text=language==Language::Chinese?row.key.data():
+                   language==Language::Japanese?row.japanese:row.english;
+  return text && *text?text:nullptr;
+}
+inline const Translation* FindTranslation(std::wstring_view key) {
+  for(const auto& row:kTranslations)if(row.key==key)return &row;
+  return nullptr;
+}
+inline const wchar_t* Translate(Language language,std::wstring_view key,
+                                const wchar_t* englishFallback=L"Translation unavailable") {
+  const auto* row=FindTranslation(key);
+  if(row)if(const auto* text=LocalizedText(*row,language))return text;
+  std::fprintf(stderr,"Missing launcher translation (%s): %.*ls\n",LanguageCode(language),
+               static_cast<int>(key.size()),key.empty()?L"":key.data());
+  if(row)if(const auto* english=LocalizedText(*row,Language::English))return english;
+  return englishFallback;
 }
 } // namespace cave::launcher

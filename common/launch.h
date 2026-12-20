@@ -14,6 +14,7 @@ struct LaunchSpec {
   std::string verification;
   std::string controller_mapping_hint;
   bool request_windows_dpi_awareness{};
+  std::string community_context{};
 };
 // Prepare optional title updates for a player launch, then inspect the result.
 Inspection InspectLaunchData(const Game& game, const fs::path& root, const fs::path& data,

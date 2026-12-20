@@ -283,6 +283,15 @@ fs::path Package(const fs::path& root,const Session& session,std::string_view me
   return archive;
 }
 
+std::string SendMessageOnly(const fs::path& root,std::string_view game,const fs::path& text,std::string_view message) {
+    if(message.empty() || message.size()>8000 || !ValidUtf8(message))throw std::runtime_error("Invalid feedback");
+    const auto settings=ResolveSharedSettings(Ini::Load(ConfigPath(root)));
+    const auto body=BuildLogArchive(text, {{"schema",1},{"game",game},{"run","run-feedback"},
+        {"nickname",settings.nickname},{"message",message},{"version",Version(root)},});
+    ReportClient client(settings.endpoint,"/reports");
+    return Receipt(client.Request(L"POST",L"",L"Content-Type: application/zip\r\n",body,201));
+}
+
 std::string Upload(std::string endpoint,const fs::path& archive) {
   ReportClient client(std::move(endpoint),"/reports");
   const auto body=Read(archive,ZipLimit);
@@ -290,7 +299,7 @@ std::string Upload(std::string endpoint,const fs::path& archive) {
 }
 
 namespace {
-constexpr UINT Finished=WM_APP+41,Progress=WM_APP+42;
+
 
 struct FileUpload : FileTransfer {
   std::wstring authorization;
@@ -314,179 +323,12 @@ struct FileUpload : FileTransfer {
     });
   }
 };
-struct Dialog {
-  HWND hwnd{},combo{},edit{},status{},send{},close{};fs::path root;
-  HWND browse{};fs::path selectedFile;std::string game;
-  Language language;std::vector<Session> sessions;std::thread worker;
-  std::unique_ptr<FileUpload> fileUpload;std::atomic_bool cancel{false};
-  std::string result,error;bool uploading=false,succeeded=false;
-  const wchar_t* T(std::wstring_view key)const{return Translate(language,key);}
-  bool Files() const{return !game.empty();}
-  const wchar_t* Title() const{return T(Files()?L"上传文件":L"上传日志");}
-  void Browse() {
-    std::array<wchar_t,32768> name{};
-    auto directory=Resolve(root,Ini::Load(ConfigPath(root)).DataDirectory(FindLauncherGame(game))).wstring();
-    OPENFILENAMEW picker{};
-    picker.lStructSize=sizeof(picker);picker.hwndOwner=hwnd;
-    picker.lpstrFile=name.data();picker.nMaxFile=DWORD(name.size());picker.lpstrInitialDir=directory.c_str();
-    picker.Flags=OFN_EXPLORER|OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
-    if(!GetOpenFileNameW(&picker))return;
-    selectedFile=fs::path(name.data());fileUpload.reset();
-    SetWindowTextW(combo,selectedFile.c_str());SetWindowTextW(status,L"");
-    EnableWindow(edit,TRUE);EnableWindow(send,TRUE);
-  }
-  void CopyReceipt() {
-    const auto id=FromUtf8(result).wstring();
-    if(!OpenClipboard(hwnd))throw std::runtime_error("Cannot open clipboard");
-    const auto bytes=(id.size()+1)*sizeof(wchar_t);
-    const auto storage=GlobalAlloc(GMEM_MOVEABLE,bytes);
-    const auto data=storage?GlobalLock(storage):nullptr;
-    if(data){std::memcpy(data,id.c_str(),bytes);GlobalUnlock(storage);}
-    const bool copied=data && EmptyClipboard() && SetClipboardData(CF_UNICODETEXT,storage);
-    CloseClipboard();
-    if(!copied){if(storage)GlobalFree(storage);throw std::runtime_error("Cannot copy report ID");}
-  }
-  void Start() {
-    const auto selected=Files()?0:SendMessageW(combo,CB_GETCURSEL,0,0);
-    if(selected<0 || (Files() && selectedFile.empty()))return;
-    std::wstring message(GetWindowTextLengthW(edit)+1,L'\0');GetWindowTextW(edit,message.data(),int(message.size()));message.resize(wcslen(message.c_str()));
-    if(Files() && !fileUpload)fileUpload=std::make_unique<FileUpload>(root,game,selectedFile,Utf8(message));
-    if(worker.joinable())worker.join();uploading=true;
-    EnableWindow(send,FALSE);EnableWindow(close,Files());EnableWindow(combo,FALSE);EnableWindow(edit,FALSE);
-    if(browse)EnableWindow(browse,FALSE);
-    SetWindowTextW(status,T(Files()?L"正在上传…":L"正在打包并上传…"));
-    worker=std::thread([this,selected,message=std::move(message)] {
-      try {
-        if(Files())result=fileUpload->Run(cancel,[this](uint64_t sent,uint64_t total){PostMessageW(hwnd,Progress,WPARAM(sent*100/total),0);});
-        else {
-          const auto archive=Package(root,sessions.at(size_t(selected)),Utf8(message));
-          result=Upload(ResolveSharedSettings(Ini::Load(ConfigPath(root))).endpoint,archive);
-        }
-      }catch(const std::exception& e){error=e.what();}
-      PostMessageW(hwnd,Finished,0,0);
-    });
-  }
-  void Close() {
-    if(!uploading)DestroyWindow(hwnd);
-    else if(Files()) {
-      cancel.store(true);EnableWindow(close,FALSE);
-      SetWindowTextW(status,T(L"正在取消上传…"));
-    }
-  }
-  static LRESULT CALLBACK Proc(HWND window,UINT message,WPARAM w,LPARAM l) {
-    auto* self=reinterpret_cast<Dialog*>(GetWindowLongPtrW(window,GWLP_USERDATA));
-    if(message==WM_NCCREATE){self=static_cast<Dialog*>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams);self->hwnd=window;SetWindowLongPtrW(window,GWLP_USERDATA,LONG_PTR(self));}
-    if(!self)return DefWindowProcW(window,message,w,l);
-    if(message==WM_CTLCOLORSTATIC){SetBkMode(reinterpret_cast<HDC>(w),TRANSPARENT);return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));}
-    if(message==WM_COMMAND) {
-      try {
-        if(LOWORD(w)==IDOK) {
-          if(self->succeeded) {if(self->Files())self->CopyReceipt();else DestroyWindow(window);}
-          else self->Start();
-          return 0;
-        }
-        if(LOWORD(w)==IDCANCEL){self->Close();return 0;}
-        if(LOWORD(w)==103) {
-          if(self->Files())self->Browse();
-          else {const auto i=SendMessageW(self->combo,CB_GETCURSEL,0,0);if(i>=0)ShellExecuteW(window,L"open",self->sessions[size_t(i)].directory.c_str(),nullptr,nullptr,SW_SHOWNORMAL);}
-          return 0;
-        }
-      } catch(const std::exception& error){MessageBoxW(window,FromUtf8(error.what()).c_str(),self->Title(),MB_OK|MB_ICONWARNING);return 0;}
-    }
-    if(message==Progress) {
-      if(!self->cancel.load())SetWindowTextW(self->status,(std::wstring(self->T(L"正在上传…"))+L" "+std::to_wstring(w)+L"%").c_str());
-      return 0;
-    }
-    if(message==Finished) {
-      if(self->worker.joinable())self->worker.join();self->uploading=false;
-      if(self->cancel.load() && self->result.empty()){DestroyWindow(window);return 0;}
-      EnableWindow(self->close,TRUE);EnableWindow(self->send,TRUE);
-      if(self->error.empty()) {
-        self->succeeded=true;SetWindowTextW(self->send,self->T(self->Files()?L"复制编号":L"关闭"));
-        if(self->Files())SetWindowTextW(self->close,self->T(L"关闭"));
-        SetWindowTextW(self->status,(std::wstring(self->T(L"已上传，编号："))+FromUtf8(self->result).wstring()).c_str());
-      } else {
-        EnableWindow(self->combo,TRUE);EnableWindow(self->edit,!self->Files());
-        if(self->browse)EnableWindow(self->browse,TRUE);
-        SetWindowTextW(self->status,self->T(L"上传失败，可重试"));
-        MessageBoxW(window,FromUtf8(self->error).c_str(),self->Title(),MB_OK|MB_ICONWARNING);self->error.clear();
-      }
-      return 0;
-    }
-    if(message==WM_CLOSE){self->Close();return 0;}
-    return DefWindowProcW(window,message,w,l);
-  }
-};
 }
 
-static void ShowDialog(HWND owner,const fs::path& root,Language language,std::string_view game,bool files) {
-  Dialog dialog;dialog.root=root;dialog.language=language;
-  if(files)dialog.game=game;
-  else {
-    dialog.sessions=Recent(root);
-    if(!game.empty() && std::ranges::none_of(dialog.sessions,[&](const auto& run){return run.game==game;})) {
-      RecordInspection(root,game,DataReport(root,game));
-      dialog.sessions=Recent(root);
-    }
-    if(dialog.sessions.empty()){MessageBoxW(owner,dialog.T(L"还没有游玩日志"),dialog.Title(),MB_OK);return;}
-  }
-  const auto instance=GetModuleHandleW(nullptr);
-  WNDCLASSW wc{};wc.lpfnWndProc=Dialog::Proc;wc.hInstance=instance;wc.lpszClassName=L"EvacReportDialog";
-  wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hbrBackground=reinterpret_cast<HBRUSH>(COLOR_WINDOW+1);RegisterClassW(&wc);
-  const UINT dpi=GetDpiForWindow(owner);const auto scale=[&](int x){return MulDiv(x,int(dpi),96);};
-  RECT parent{};GetWindowRect(owner,&parent);
-  const auto window=CreateWindowExW(WS_EX_DLGMODALFRAME,wc.lpszClassName,dialog.Title(),
-      WS_CAPTION|WS_SYSMENU,parent.left+scale(35),parent.top+scale(80),scale(570),scale(350),owner,nullptr,instance,&dialog);
-  if(!window)throw std::runtime_error("Cannot create upload dialog");
-  const auto font=CreateFontW(-scale(14),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,0,0,L"Segoe UI");
-  const auto add=[&](const wchar_t* type,const wchar_t* text,DWORD style,int x,int y,int width,int height,int id) {
-    const auto control=CreateWindowExW(type==std::wstring_view(L"EDIT")?WS_EX_CLIENTEDGE:0,type,text,
-       WS_CHILD|WS_VISIBLE|style,scale(x),scale(y),scale(width),scale(height),window,reinterpret_cast<HMENU>(INT_PTR(id)),instance,nullptr);
-    SendMessageW(control,WM_SETFONT,WPARAM(font),TRUE);return control;
-  };
-  if(files) {
-    const auto label=FromUtf8(FindLauncherGame(game).DisplayName()).wstring();
-    add(L"STATIC",label.c_str(),0,20,16,500,20,0);
-    dialog.combo=add(L"EDIT",L"",ES_READONLY|ES_AUTOHSCROLL,20,40,406,28,101);
-    dialog.browse=add(L"BUTTON",dialog.T(L"选择文件…"),WS_TABSTOP,434,40,100,28,103);
-  } else {
-    add(L"STATIC",dialog.T(L"游玩记录"),0,20,16,500,20,0);
-    dialog.combo=add(L"COMBOBOX",L"",WS_TABSTOP|CBS_DROPDOWNLIST|WS_VSCROLL,20,40,514,220,101);
-    size_t initial=0;
-    for(size_t i=0;i<dialog.sessions.size();++i) {
-      const auto& s=dialog.sessions[i];const auto label=SessionLabel(s);
-      SendMessageW(dialog.combo,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
-      if(!game.empty() && s.game==game){initial=i;game={};}
-    }
-    SendMessageW(dialog.combo,CB_SETCURSEL,initial,0);
-    add(L"BUTTON",dialog.T(L"查看本地日志"),WS_TABSTOP,20,263,136,32,103);
-  }
-  add(L"STATIC",dialog.T(L"问题描述（选填）"),0,20,80,500,20,0);
-  dialog.edit=add(L"EDIT",L"",WS_TABSTOP|ES_MULTILINE|ES_AUTOVSCROLL|WS_VSCROLL,20,106,514,104,102);
-  SendMessageW(dialog.edit,EM_SETLIMITTEXT,2000,0);
-  dialog.status=add(L"EDIT",L"",ES_READONLY|ES_AUTOHSCROLL,20,220,514,25,0);
-  dialog.close=add(L"BUTTON",dialog.T(L"取消"),WS_TABSTOP,342,263,90,32,IDCANCEL);
-  dialog.send=add(L"BUTTON",dialog.T(L"上传"),WS_TABSTOP|BS_DEFPUSHBUTTON,444,263,90,32,IDOK);
-  if(files)EnableWindow(dialog.send,FALSE);
-  EnableWindow(owner,FALSE);ShowWindow(window,SW_SHOW);SetFocus(files?dialog.browse:dialog.edit);
-  MSG message{};int quit=0;
-  while(IsWindow(window) && (quit=GetMessageW(&message,nullptr,0,0))>0) {
-    if(!IsDialogMessageW(window,&message)){TranslateMessage(&message);DispatchMessageW(&message);}
-  }
-  if(dialog.worker.joinable())dialog.worker.join();
-  if(IsWindow(window))DestroyWindow(window);
-  DeleteObject(font);EnableWindow(owner,TRUE);SetForegroundWindow(owner);
-  if(quit==0)PostQuitMessage(int(message.wParam));
-}
-void Show(HWND owner,const fs::path& root,Language language,std::string_view preferred_game) {
-  ShowDialog(owner,root,language,preferred_game,false);
-}
 std::string UploadFile(const fs::path& root,std::string_view game,const fs::path& path,std::string_view message,
                        const std::function<void(uint64_t,uint64_t)>& progress) {
   FileUpload upload(root,game,path,message);
   return upload.Run(std::atomic_bool{false},progress);
 }
-void ShowFile(HWND owner,const fs::path& root,Language language,std::string_view game) {
-  ShowDialog(owner,root,language,game,true);
-}
+
 }

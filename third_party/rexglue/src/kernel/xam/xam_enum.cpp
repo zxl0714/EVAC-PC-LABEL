@@ -66,7 +66,8 @@ uint32_t xeXamEnumerate(uint32_t handle, uint32_t flags, mapped_void buffer_ptr,
     return result;
   } else if (overlapped_ptr) {
     assert_true(!items_returned);
-    REX_KERNEL_STATE()->CompleteOverlappedDeferredEx(run, overlapped_ptr);
+    REX_KERNEL_STATE()->CompleteOverlappedDeferredEx(run, overlapped_ptr, nullptr, nullptr,
+                                                    e->deferred_work());
     return X_ERROR_IO_PENDING;
   } else {
     assert_always();

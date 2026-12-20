@@ -72,6 +72,8 @@ class VideoDeadlineWait final {
   bool precise() const {
 #if defined(_WIN32)
     return timer_ != nullptr;
+#elif REX_PLATFORM_GNU_LINUX
+    return precise_wait_;
 #else
     return false;
 #endif
@@ -84,6 +86,13 @@ class VideoDeadlineWait final {
       if (SetWaitableTimerEx(timer_, &due, 0, nullptr, nullptr, nullptr, 0) &&
           WaitForSingleObject(timer_, 150) == WAIT_OBJECT_0) return;
     }
+#elif REX_PLATFORM_GNU_LINUX
+    // GuestVblankHostWaitMicros already accounts for guest speed and bounds
+    // shutdown latency. Recheck the guest clock after waking, just as on Windows.
+    if (precise_wait_ && micros) {
+      rex::thread::Sleep(std::chrono::microseconds(micros));
+      return;
+    }
 #endif
     // Unsupported hosts keep the previous bounded polling behavior.
     rex::thread::Sleep(std::chrono::milliseconds(1));
@@ -91,6 +100,8 @@ class VideoDeadlineWait final {
  private:
 #if defined(_WIN32)
   HANDLE timer_ = nullptr;
+#elif REX_PLATFORM_GNU_LINUX
+  const bool precise_wait_ = REXCVAR_GET(gpu_precise_vblank);
 #endif
 };
 

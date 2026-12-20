@@ -1,0 +1,11 @@
+{
+  "futari": {"protocol":"xstorage-v1","format":"futari-xstorage-v1","alternate":"futari-replaydata-v1"},
+  "espgaluda2": {"protocol":"native-v1","format":"espgaluda2-native-v2"},
+  "sdoj": {"protocol":"native-v1","format":"sdoj-disc-native-v1"},
+  "guwange": {"protocol":"native-v1","format":"guwange-base-native-v1"},
+  "ketsui": {"protocol":"ps4-v1","format":"ketsui-npscore-1.02"},
+  "daioujou": {"protocol":"ps4-v1","format":"daioujou-npscore-1.04"},
+  "esprade": {"protocol":"ps4-v1","format":"esprade-npscore-1.04"},
+  "feveron": {"protocol":"ps4-v1","format":"feveron-npscore-1.00"},
+  "garegga": {"protocol":"ps4-v1","format":"garegga-npscore-1.00"}
+}

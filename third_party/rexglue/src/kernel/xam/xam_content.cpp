@@ -78,6 +78,7 @@ u32 XamContentCreateEnumerator_entry(u32 user_index, u32 device_id, u32 content_
   uint64_t xuid = REX_KERNEL_STATE()->user_profile()->xuid();
 
   auto e = make_object<XStaticEnumerator<XCONTENT_DATA>>(REX_KERNEL_STATE(), items_per_enumerate);
+  e->SetContentType(XContentType(uint32_t(content_type)));
   auto result = e->Initialize(0xFF, 0xFE, 0x20005, 0x20007, 0);
   if (XFAILED(result)) {
     return result;
@@ -233,7 +234,9 @@ u32 xeXamContentCreate(u32 user_index, mapped_string root_name, mapped_void cont
     uint32_t extended_error, length;
     return run(extended_error, length);
   } else {
-    REX_KERNEL_STATE()->CompleteOverlappedDeferredEx(run, overlapped_ptr.guest_address());
+    REX_KERNEL_STATE()->CompleteOverlappedDeferredEx(
+        run, overlapped_ptr.guest_address(), nullptr, nullptr,
+        ContentOpenWork(content_data.content_type, flags));
     return X_ERROR_IO_PENDING;
   }
 }

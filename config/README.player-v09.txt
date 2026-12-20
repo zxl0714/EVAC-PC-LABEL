@@ -6,7 +6,7 @@ EVAC PC LABEL v0.11.3
 Windows x64。Xbox 360 自动选择 Direct3D 12 或 Vulkan，PS4／PS2 使用 Vulkan 1.3。
 
 游戏数据
-只需准备想玩的作品，放到对应目录，或在启动器点击“游戏数据…”选择目录。
+打开“设置 → 游戏数据”，可选择另一套 EVAC 的根目录或 game-data，也可以单独指定各游戏、DLC 及支持的第三方版本。点击“保存设置”生效。
 每个目录中的 README.txt 有完整结构和支持版本。
 
   game-data/futari/      虫姬二 Ver.1.5；Black Label／Ver.1.01 DLC 可选
@@ -29,13 +29,14 @@ PS2 直接放 ISO 或 CHD，文件名不限；首次启动自动准备缓存。�
   game-data/daioujou-ps2/DoDonPachi Dai-Ou-Jou (Japan).iso
 
 同时安装两版大往生后，可从 PS4 版的 DIRECT MENU 进入 PS2 的 DEATH LABEL。
-最大往生可选 eandis 版。按 external/SDOJ-Recomp/EVAC-Setup.txt 安装，然后开启封面上的 eandis 开关。
-首领蜂通过 DonPachi Recomp 启动。按 external/DonPachi-Recomp/EVAC-Setup.txt 安装程序，
+最大往生可选 eandis 版。点击卡片右下角的「详情」，在 eandis 一行点击「安装」，完成后再点击「选用」。
+三款街机游戏也可以在「详情」中安装程序。红点表示当前版本有更新，绿点表示其他已安装版本有更新。
+首领蜂通过 DonPachi Recomp 启动。手动安装可按 external/DonPachi-Recomp/EVAC-Setup.txt 安装程序，
 再把美版 donpachi.zip 放入 game-data/donpachi/，或在启动器中选择 ZIP。
 怒首领蜂支持国际版、日版和合并 ZIP。程序安装说明见 external/DoDonPachi-Recomp/EVAC-Setup.txt。
-街机版 ESP Ra.De. 请按 external/ESPRaDe-Recomp/EVAC-Setup.txt 安装，ZIP 放在 game-data/esprade-arcade/。
-Windows 下 eandis 版默认沿用已有输入设置，未配置时自动选择。右键最大往生卡片可手动切换 XInput 或 SDL。
-PS2 记忆卡存档可通过「游戏数据 → 导入记忆卡存档」导入 .psu 文件。同名旧档会自动备份。
+街机版 ESP Ra.De. 也可按 external/ESPRaDe-Recomp/EVAC-Setup.txt 安装，ZIP 放在 game-data/esprade-arcade/。
+Windows 下 eandis 版默认沿用已有输入设置，未配置时自动选择。齿轮 → 游戏设置可手动切换 XInput 或 SDL。共享存档副本为实验选项，默认关闭。
+PS2 记忆卡存档可通过「游戏数据 → 更多操作 → 导入记忆卡存档」导入 .psu 文件。同名旧档会自动备份。
 
 解包
 ZIP／RAR 用常规工具解压。PS2 的 ISO 或 CHD 可直接放入对应目录。
@@ -57,12 +58,18 @@ XBLA：打开 tools/Extract-XBLA.exe，选择内容包并提取，把结果放�
 kkj_arr_*.xma 复制到 game-data/ketsui/x-arrange/，在 BGM SET 选择 X Arrange (Xbox 360)。
 
 配置与操作
-CN／EN／JP 切换界面语言，页头可修改排行榜昵称。
+右上角地球图标切换界面语言，页头可修改排行榜昵称。
 启动器关闭时会记住窗口大小。拖动卡片调整顺序，右键隐藏游戏，眼睛图标显示隐藏项。
-启动按钮上方选择全屏或窗口分辨率。底部“配置文件”打开 user-data/config.ini。
-底部“输入设置”可修改键盘、手柄和摇杆绑定。选择所有游戏或当前游戏，双击一项后按键，保存后下次启动生效。
+齿轮 → 画面选择全屏或窗口分辨率。游戏设置可打开 user-data/config.ini。
+本地项目注册使用 user-data/providers.json。社区与项目 → 刷新项目目录，重启后加载。
+齿轮 → 输入设置可修改键盘、手柄和摇杆绑定。选择所有游戏或当前游戏，双击一项后按键，保存后下次启动生效。
 退出游戏快捷键默认留空。要从游戏返回启动器，可在「输入设置 → 所有游戏 → 退出游戏」设置单键或双键组合。
 备份、换目录时保留整个 user-data/，包含配置、存档和录像。
+
+齿轮 → 游戏设置 → Xbox 360 · EVAC → 加快片头播放（实验），适用于虫姬 2、ESP Galuda II 和 Guwange。默认关闭，检测到输入会提前结束加速。
+齿轮 → 游戏设置 → Xbox 360 · EVAC → 加快存档和录像读取（实验），默认关闭。
+开启后，内置 Xbox 360 游戏异步列出、打开已有存档和录像时，运行时的固定等待从 100 毫秒缩短到 16 毫秒。
+需配套新版运行时。若出现读档异常，请关闭此项并重启游戏。也可在 [xbox360] 下设置 fast_save_reads = false。
 
 ESPGaluda II、最大往生和狱门山默认使用 0V。要恢复原作时序，在对应区段修改 frame_delay 后重启：
 
@@ -91,7 +98,8 @@ ESPGaluda ARCADE 默认 C 射击，V 觉圣，X 护罩，Z 连射；按键可在
 F11／Alt+Enter 切换全屏；Alt+F4 退出；F8 标记日志时间。
 
 联网
-支持的游戏从原菜单进入社区排行榜和录像，默认昵称 Player。
+游戏详情 → 社区排行榜可以下载录像，本地录像支持离线校验。下载目录为 user-data/replays/。
+游戏内联网功能仍由各游戏提供，默认昵称 Player。
 在启动器中改成自己的昵称并固定使用；配置位于 [community]：
   enabled = true
   endpoint = https://xiaolu.life/cave/api/v1
@@ -99,7 +107,7 @@ F11／Alt+Enter 切换全屏；Alt+F4 退出；F8 标记日志时间。
 PS2 游戏使用原作本地成绩与记忆卡。
 
 反馈
-退出游戏后点击“上传日志”，选择游玩记录，选填留言并上传。
+齿轮 → 反馈 / 提交 Bug，必须填写说明。可移除默认选中的日志，也可附加文件。
 反馈问题时提供上传成功后显示的报告编号。
 游戏无法启动时也可以上传日志；提示运行组件不可用时，点击“详情”查看具体文件和处理方法。
 源码与构建入口见 SOURCE.txt，组件许可证见 licenses/。
@@ -123,7 +131,7 @@ Windows x64. Xbox 360 selects Direct3D 12 or Vulkan automatically. PS4 and PS2 u
 
 Game data
 Place each game's files in its game-data folder listed above, or choose an external
-folder with Game data. Each folder's README.txt lists the structure and supported version.
+folder in Settings > Game data. Select an EVAC root or its game-data folder to reuse a whole library. Save to apply. Each folder's README.txt lists the structure and supported version.
 Xbox 360 folders contain default.xex directly; PS4 folders contain eboot.bin directly.
 Keep all resources and subfolders.
 
@@ -136,11 +144,15 @@ The filename is your choice. First launch prepares the runtime cache automatical
 
 With both editions of DaiOuJou installed, select DEATH LABEL in the PS4 edition's
 DIRECT MENU to play the PS2 mode. The Korean Battle Garegga release uses English menus.
+Click Details at the bottom right of a game card to install, update or select a build.
+A red dot indicates an update for your selection. A green dot indicates one for another installed build.
+Supply your own game data. The launcher remembers your choice for each game.
+
 For arcade DoDonPachi, install the program as described in external/DoDonPachi-Recomp/EVAC-Setup.txt.
 Select the World, Japan or merged ZIP in the launcher.
 For arcade ESP Ra.De., follow external/ESPRaDe-Recomp/EVAC-Setup.txt and place your ZIP in game-data/esprade-arcade/.
-On Windows, the launcher uses your eandis input settings or detects the controllers if no backend is set. Right-click SaiDaiOuJou to override this with XInput or SDL.
-For PS2 saves, select Game data > Import memory card save and choose a .psu file. Existing saves are backed up before replacement.
+On Windows, the launcher uses your eandis input settings or detects the controllers if no backend is set. Select XInput or SDL under Settings > Game settings. Sharing a save copy is experimental and off by default.
+For PS2 saves, select Game data > More actions > Import memory card save and choose a .psu file. Existing saves are backed up before replacement.
 
 Extraction
 Unpack ZIP/RAR normally. PS2 ISO images are ready to use.
@@ -153,12 +165,19 @@ Use Open game files and copy the contents into the corresponding game-data folde
 For Futari's original DLC packages, follow game-data/futari/README.txt; launch extracts them.
 
 Settings and controls
-CN / EN / JP selects the UI language. Edit your leaderboard nickname in the header.
+Use the globe to change the UI language. Edit your leaderboard nickname in the header.
 The launcher remembers its window size when closed.
-Choose fullscreen or a window size above Launch game. Config opens user-data/config.ini.
-Open Controls to remap your keyboard, gamepad or arcade stick. Choose a scope, double-click a binding and press an input. Changes apply the next time you start a game.
+Use Settings > Display for fullscreen and window sizes. Game settings opens user-data/config.ini.
+Register local projects in user-data/providers.json. Refresh the catalogue under Community and restart.
+Details > Leaderboard downloads recordings to user-data/replays/. Verify them offline in Saved replays.
+Open Settings > Input to remap your keyboard, gamepad or arcade stick. Choose a scope, double-click a binding and press an input. Changes apply the next time you start a game.
 The exit shortcut is unbound by default. To return to the launcher from a game, assign one or two inputs under Controls → All games → Exit game.
 Keep the whole user-data/ folder when updating or moving your installation.
+
+Settings → Game settings → Xbox 360 · EVAC → Faster startup logos (experimental) supports Futari, ESPGaluda II and Guwange. Off by default. Input ends acceleration early.
+Settings → Game settings → Xbox 360 · EVAC → Faster save and replay loading (experimental) is off by default.
+With an updated EVAC runtime, this shortens the delay for asynchronous local save listing and opening from 100 ms to 16 ms.
+If loading fails, turn it off or set fast_save_reads = false under [xbox360], then restart the game.
 
 ESPGaluda II, SaiDaiOuJou and Guwange default to 0V. To restore original timing, change frame_delay in the matching section and restart:
 
@@ -188,8 +207,7 @@ the default is Player. The [community] settings above control the connection.
 PS2 games use their original local scores and memory cards.
 
 Feedback
-After closing the game, click Upload logs, select a session, add an optional message,
-and upload. Include the report ID when reporting an issue.
+Open Settings > Feedback / Bug. A description is required. You can remove the selected log or attach a file. Include the report ID when reporting an issue.
 Startup failures can also be uploaded. Click Details for missing or inaccessible runtime files and recovery steps.
 Source and build instructions: SOURCE.txt. Component licenses: licenses/.
 Performance comparisons: https://github.com/zxl0714/EVAC-PC-LABEL#readme
