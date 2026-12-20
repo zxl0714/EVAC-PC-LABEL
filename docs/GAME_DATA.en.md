@@ -2,26 +2,26 @@
 
 [简体中文](GAME_DATA.md) | [English](GAME_DATA.en.md)
 
-Prepare data for the games you want to play.
+In [v0.11.3](https://github.com/zxl0714/EVAC-PC-LABEL/blob/v0.11.3/docs/GAME_DATA.en.md), select a game and click **Game data…**. In the new launcher, open **Settings → Game data**. Both versions use the same game folders.
 
 ## Choose a location
 
-Open **Settings → Game data** to see paths, sources and quick detection results. Save to apply your choices. The launcher verifies data before launch.
+Choose a game folder and click **Save settings**. Your files stay where they are. The launcher checks each folder and verifies the game files at launch.
 
 - **Reuse a collection.** Select an EVAC root or its `game-data` folder. The launcher looks for each game by ID. Programs, saves and settings stay in the current installation.
-- **Override a path.** Choose a folder for an individual game, DLC or supported project. Existing custom paths take precedence. Shipped defaults follow the global folder. Reset restores automatic selection without deleting files.
-- **External projects.** Projects requiring adjacent data show a fixed path. Compatible projects can also reuse matching data from another collection’s `external` directory.
-- **Place files in the collection:** copy the game files into `game-data/<game ID>/`, then click **Refresh**. If you previously selected an external folder, use **Choose data folder…** to select the new location.
-- **Let the launcher copy them:** choose **Game data → More actions → Copy into collection…**. The destination must be empty or contain only `README.txt`, with enough disk space for the complete game. The original files are kept.
+- **Use another folder for one game or DLC.** Click **Choose…** beside its name. This path takes priority over the library folder. Click **Reset** to follow the library folder again. Your files stay in place.
+- **External projects.** The list shows versions available on your system. Some projects require data next to the program. Others can reuse files in another collection’s `external` folder.
+- **Place files in the collection.** Copy the files into `game-data/<game ID>/` and press `F5` in the library. If the game still points to another folder, click **Reset** on its row and save.
+- **Let the launcher copy the files.** Select the game, then open **Settings → Game data → More actions… → Copy into collection…**. The target folder must be empty or contain only `README.txt`. Keep enough space for a full copy. The originals stay in place.
 
-In the examples below, select the folder shown at the top of each tree. The examples show files that identify the correct folder level; `...` represents other game resources to keep.
+The examples below show which folder to select. Keep the other files marked by `...` as well.
 
 ## Set up the game folder
 
-1. **Prepare the data.** Use an ISO or CHD for PS2. Extract Xbox 360 ISOs and PS4 PKGs into game files. Unpack ZIP/RAR archives first.
+1. Use an ISO or CHD for PS2. Extract Xbox 360 ISOs and PS4 PKGs first. If the disc image is inside a ZIP or RAR, unpack the archive. Keep arcade ROMs zipped.
 2. **Find the game root.** For Xbox 360 games, this is the folder directly containing `default.xex`. For PS4 games, it directly contains `eboot.bin`.
 3. **Copy all contents** into `game-data/<game ID>/`, preserving filenames and internal folders. Apply updates as specified for each game below.
-4. **Click Refresh**, select the game, and launch it. If using an external location, select it through **Game data… → Choose data folder…** first.
+4. **Press `F5` in the library**, select the game and click **Launch game**.
 
 For example, Futari's files should look like this:
 
@@ -52,7 +52,7 @@ If you have already applied a backport that only changes firmware or SDK version
 2. Click **Browse…** and select the base PKG. A new output folder is suggested automatically; use **Location…** to choose another location, then click **Extract**.
 3. When finished, click **Open game files**. Copy **all files and folders inside** the opened directory into `game-data/<game>/`.
 4. If you have an update PKG, extract it separately with the same tool, then overlay all its game files onto the base, replacing matching files and keeping base-only resources.
-5. Click **Refresh** in the launcher and start the game. For ESP Ra.De., the final folder should directly contain `game-data/esprade/eboot.bin` and `game-data/esprade/sce_sys/param.sfo`.
+5. Press `F5` in the launcher and start the game. For ESP Ra.De., the final folder should directly contain `game-data/esprade/eboot.bin` and `game-data/esprade/sce_sys/param.sfo`.
 
 Use a new output folder for each extraction. Game files are inside its `uroot/`; **Open game files** opens that folder directly. Dependencies are included in `tools/pkgtool/`. Keep the entire `tools/` folder.
 
@@ -78,7 +78,7 @@ Unpack the ZIP/RAR first. If it contains a large file with a long name and no ex
 1. Double-click the tool, click **Select package...**, and select the content package.
 2. Choose an output location. The tool creates a new `xbla-extracted` folder.
 3. Click **Open game files** when finished and copy all contents into `game-data/guwange/`. This folder should directly contain `default.xex`, `module/`, `game_res/`, and `res/`.
-4. Click **Refresh** in the launcher, select Guwange, and start it.
+4. Press `F5` in the launcher, select Guwange, and start it.
 
 Use base version 0.0.0.4 without a Title Update. For scripted extraction, `tools/Extract-Xbla.ps1` is also available in the repository and included under `tools/` in the player package.
 
@@ -130,7 +130,7 @@ For example, selecting `D:/Games/Futari` searches `D:/Games/Futari/dlc`. An expl
 dlc_dir = D:/Games/Futari/DLC
 ```
 
-Select Futari and click **Details** at the bottom of the launcher to see the actual DLC search path and the status of Black Label and Ver.1.01. Replace missing or mismatched files with the correct resources.
+Right-click the Futari card and choose **Game data details** to see the DLC folder and the status of Black Label and Ver.1.01. Replace missing or mismatched files.
 
 <a id="espgaluda2"></a>
 
@@ -162,7 +162,9 @@ Use the complete extracted Xbox 360 disc. For **TU 1.01**, unzip the update and 
 
 When the launcher opens, it extracts `default.xexp`, `CA022100.binp`, and `CA022110.binp` into the same folder. The folder must be writable for the first extraction. The launcher and game then use those three files directly. You can also place the three extracted patches there yourself.
 
-On Windows, if a controller does not respond in the eandis edition, right-click the SaiDaiOuJou card and choose **eandis controller input → XInput**. Try **SDL** for arcade sticks. **Use eandis settings** restores the upstream choice.
+To use **eandis/SDOJ-Recomp**, click the version name on the SaiDaiOuJou card or open **Details → Run with**. Click **Install** if needed, then **Select**. In v0.11.3, use the eandis switch on the card.
+
+On Windows, if a controller does not respond in the eandis edition, right-click the card and try **eandis controller input → XInput** or **SDL** for arcade sticks. Choose **Automatic** to restore detection.
 
 Coins, the shop, and unlockable content follow the original game's progression.
 
@@ -204,7 +206,7 @@ game-data/ketsui/
 
 Copy the contents of the base-game folder into `game-data/ketsui/`, with `eboot.bin` directly inside it. To apply an update, copy the contents of the update folder into the same game root and replace matching files.
 
-Select the folder containing `eboot.bin` in the launcher. Open **Details** to see the detected version.
+Right-click the Ketsui card and choose **Game data details** to see which version the launcher found.
 
 If your extraction has separate `CUSA09062-app/` and `CUSA09062-patch/` folders, copy everything inside `CUSA09062-app/` into a new folder, then overlay the contents of `CUSA09062-patch/` if desired. Select the merged folder. To return to 01.00, extract the complete base game into a new folder. Saves and replays remain in `user-data/ketsui/`.
 
@@ -316,11 +318,13 @@ Extract your PKG with `tools/Extract-PS4.exe` or use your unpacked console expor
 
 ## Arcade games
 
+In the new launcher, open **Details → Run with** on the game card and click **Install** if a compatible release is available. This installs the program only. Keep the ROM in its ZIP. For a manual installation, follow the steps below.
+
 <a id="donpachi"></a>
 ### DonPachi (donpachi)
 
 1. Download the Windows ZIP and extract it to `external/DonPachi-Recomp/` so `donpachi.exe` is next to `EVAC-Setup.txt`. [CapsLock4284's DonPachi Recomp releases](https://github.com/CapsLock4284/DonPachi-Recomp/releases/latest)
-2. Place the US `donpachi.zip` in `game-data/donpachi/`, or select the ZIP via DonPachi's **Game data** button.
+2. Place the US `donpachi.zip` in `game-data/donpachi/` or select the ZIP in **Settings → Game data** on the DonPachi row.
 3. Choose fullscreen or windowed mode in the launcher, then select **Launch game**. Controls and window scale are available in the game. Settings and EEPROM are saved in `user-data/donpachi/default/`.
 
 <a id="dodonpachi"></a>
@@ -340,9 +344,9 @@ Extract your PKG with `tools/Extract-PS4.exe` or use your unpacked console expor
 
 ## PS2 games
 
-To import a memory card save, select the game and choose **Game data → Import memory card save…**. Choose a `.psu` for the same game and region. The launcher writes to the current profile’s `mc0` folder and shows the backup location if a save was replaced. Load it from the game’s own menu. This does not change quick saves.
+To import a memory card save, select the game and choose **Settings → Game data → More actions… → Import memory card save…**. Choose a `.psu` for the same game and region. The launcher writes to the current profile’s `mc0` folder and shows the backup location if a save was replaced. Load it from the game’s own menu. This does not change quick saves.
 
-Under **Game data… → Choose disc image…**, select an ISO or a CHD made from the supported disc. All four games read CHD directly. You can also keep one matching image in the game's data folder. Extract ZIP or 7z archives first. If you keep both formats together, use the file picker to choose one.
+Under **Settings → Game data**, click **Choose… → Select disc image…** beside the game and select your ISO or CHD. All four games read CHD directly. You can also keep one matching image in the game's data folder. Extract ZIP or 7z archives first. If you keep both formats together, use the file picker to choose one.
 
 <a id="espgaluda"></a>
 
@@ -396,11 +400,11 @@ game-data/rtype-final/
 
 ### I only have an ISO, PKG, or ZIP
 
-Place the PS2 ISO or CHD in the game's folder. Extract Xbox 360 ISOs and PS4 PKGs using the steps above. Unpack ZIP/RAR archives first, then follow the layout for your game.
+Use the ISO or CHD for PS2. Extract Xbox 360 ISOs and PS4 PKGs first. If the image is inside a ZIP or RAR, unpack the archive. For arcade games, select the ROM ZIP as is.
 
 ### Does the folder name matter?
 
-For default locations, use the paths shown above, such as `game-data/futari/`. With **Choose data folder…**, the outer folder can have any name, including spaces and non-Latin characters. Preserve the game's internal filenames and relative paths.
+For default locations, use the paths shown above, such as `game-data/futari/`. When choosing a custom folder, the outer folder can have any name, including spaces and non-Latin characters. Preserve the game's internal filenames and relative paths.
 
 ### The files are present, but the launcher reports missing data
 

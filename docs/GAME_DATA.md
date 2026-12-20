@@ -2,89 +2,86 @@
 
 [简体中文](GAME_DATA.md) | [English](GAME_DATA.en.md)
 
-按需准备要玩的游戏数据即可。
+## 游戏文件放在哪
 
-## 先选哪一种放法
+游戏文件可以留在原来的位置，也可以放进启动器旁边的 `game-data/` 文件夹。
 
-打开「设置 → 游戏数据」。每行列出路径、来源和快速识别结果。选择路径后点击「保存设置」，原始文件留在原处。启动游戏前仍会校验数据。
+[Xbox 360](#xbox-360-游戏) · [PS4](#ps4-游戏) · [PS2](#ps2-游戏) · [街机](#街机游戏)
 
-- **复用整套数据**。全局目录可选已有 EVAC 根目录或其中的 `game-data`。启动器按游戏 ID 查找子目录。游戏程序、存档和设置仍使用当前安装目录。
-- **单独指定**。每个游戏、DLC 和允许外部路径的项目可以分别选择。原有的自定义路径优先于全局目录，旧配置中的默认路径会跟随全局目录。点击「重置」恢复自动查找，不删除文件。
-- **第三方项目**。要求数据与程序放在一起的项目显示固定目录。支持独立路径的项目可以复用另一套 EVAC 中对应的 `external` 数据。
-- **集中放入合集**：把游戏文件放到对应的 `game-data/<游戏 ID>/`，然后在启动器点“刷新”。若此前设置过外部目录，再用“选择数据目录…”切换到这里。
-- **由启动器复制**：“游戏数据”→“更多操作”→“复制到合集…”会检查并复制游戏数据，原目录保留。PS2 只复制识别出的游戏镜像；360／PS4 保留完整游戏目录。目标须为空或仅含 `README.txt`，并有足够磁盘空间。
+### 直接用现有文件
 
-下面示例中的游戏目录，就是选择文件夹时应选的那一层。示例只列出辨认层级的文件，省略号代表仍须保留的其他原始资源。
+用 [v0.11.3](https://github.com/zxl0714/EVAC-PC-LABEL/blob/v0.11.3/docs/GAME_DATA.md) 时，选中游戏后点「游戏数据…」。新版启动器把这个入口移到了右上角的齿轮里。
 
-## 按目录放置：先看这四步
+- **选择游戏目录**　打开「游戏数据」，在游戏名旁点「选择…」。Xbox 360 选能直接看到 `default.xex` 的文件夹，PS4 选能直接看到 `eboot.bin` 的文件夹。PS2 可以直接选 ISO 或 CHD，街机版选 ROM ZIP。
+- **沿用旧游戏库**　在「全局游戏数据目录」选原来的 `game-data` 文件夹或它的上一级目录。启动器仍从当前安装目录读取设置和存档。
+- **个别游戏或 DLC 放在别处**　给它单独选目录。以后改全局目录时，这一项会保留。点「重置」就能恢复自动查找，文件不会被删除。
 
-1. **准备数据。** PS2 使用 ISO 或 CHD；Xbox 360 ISO／PS4 PKG 提取成游戏文件。ZIP／RAR 先解压。
-2. **找到游戏根目录。** Xbox 360 作品以直接包含 `default.xex` 的那层为准，PS4 作品以直接包含 `eboot.bin` 的那层为准。
-3. **复制里面的全部内容。** 放到对应的 `game-data/<游戏 ID>/`，保留全部资源的文件名和相对层级，不要只复制入口程序。需要更新的作品按下面各自的版本要求处理。
-4. **在启动器点“刷新”。** 选择游戏并启动。若此前选择过外部目录，先通过“游戏数据…”→“选择数据目录…”改选新位置。
+选好后点「保存设置」。文件会留在原处。
 
-以虫姬二为例：
+这里仅显示当前系统支持的第三方版本。有些版本要求数据和程序放在一起，允许自选目录的版本可以直接用旧游戏库里对应的 `external` 子目录。
+
+### 手动放进 `game-data`
+
+以《虫姬二》为例，把解包后的文件和子目录一起复制到 `game-data/futari/`，保留原来的文件名和目录结构。回到游戏库按 `F5` 刷新，再点「启动游戏」。
 
 ```text
-正确：game-data/futari/default.xex
-      game-data/futari/media/...
-
-多套一层：game-data/futari/解压目录/default.xex
+game-data/futari/
+  default.xex
+  media/
+  ...
 ```
 
-已经多套一层时，可以直接在启动器选择那个实际包含入口文件的目录，无须重新解压。下载的压缩包名称、通过启动器选择的外层目录名称不影响识别；默认 `game-data/<游戏 ID>/` 路径及游戏内部文件名则按本文保留。程序会检查实际内容和版本，不是仅按名字识别。
+如果路径是 `game-data/futari/解压目录/default.xex`，就多了一层。直接在启动器里选「解压目录」就行，不用重新解包。下文的 `...` 代表省略的游戏文件，复制时也要保留。
+
+想让启动器代为复制，选中游戏后点「设置 → 游戏数据 → 更多操作… → 复制到合集…」。PS2 只复制游戏镜像，Xbox 360 和 PS4 会复制整个游戏目录。请留足磁盘空间，目标文件夹应为空或只含 `README.txt`。原文件会保留。
 
 ## ISO 和 PKG 解包
 
-已经有 `default.xex`／`eboot.bin` 和完整资源目录时，无须再次解包。ZIP／RAR 用常规解压软件完整展开；若得到 ISO／PKG，再按下面处理。
+PS2 直接用 ISO 或 CHD。Xbox 360 ISO 和 PS4 PKG 需要先解包。镜像装在 ZIP 或 RAR 里时，先解压取出镜像。街机 ROM 保留 ZIP。
 
-PS4 的已支持地区和版本可使用不同工具导出的完整游戏目录。程序可为 ELF 或明文 SELF，启动器按程序内容、游戏版本和运行资源识别。
+已经有解包好的游戏目录，里面有 `default.xex` 或 `eboot.bin` 和其他资源，就可以直接使用。PS4 支持不同工具导出的 ELF 和明文 SELF，游戏地区和版本要与下文一致。
 
-如果已经合并了只调整固件或 SDK 版本标记的补丁，直接选择合并后的游戏目录即可。例如《绊地狱》的 01.00 本体叠加标为 01.01 的低固件补丁后，仍按 01.00 运行。
+如果补丁只改了固件或 SDK 版本标记，直接选打过补丁的目录。例如《绊地狱》01.00 打上标为 01.01 的低固件补丁后，仍按 01.00 运行。
 
-### Xbox 360：Extract Xbox 360
+### Xbox 360 光盘
 
 1. 双击程序包中的 `tools/Extract-Xbox360.exe`。
 2. 点击 **Browse…** 选择 ISO，再点 **Extract**。需要更改新文件夹的位置时，点击 **Location…**。
-3. 完成后点击 **Open game files**。在启动器选择这个目录，或按游戏将里面的内容复制到 `game-data/futari/`、`game-data/espgaluda2/`、`game-data/sdoj/`。
+3. 点 **Open game files**，在启动器里选打开的文件夹。也可以把里面的文件和子目录复制到 `game-data/futari/`、`game-data/espgaluda2/` 或 `game-data/sdoj/`，按游戏选择。
 
-### PS4：Extract PS4
+### PS4 游戏包
 
 1. 双击程序包中的 `tools/Extract-PS4.exe`。
-2. 点击“Browse…”选中本体 PKG。工具会填好一个新输出目录，可用“Location…”更改输出位置，再点击“Extract”。
-3. 完成后点击“Open game files”，将打开目录**里面的全部文件和文件夹**复制到对应的 `game-data/<游戏>/`。
-4. 有更新 PKG 时，用同一工具另行解包，再将更新提取的全部内容覆盖到本体目录，替换同名文件、保留本体独有文件。
-5. 在启动器点“刷新”并启动。以 ESP Ra.De. 为例，最终直接看到 `game-data/esprade/eboot.bin` 和 `game-data/esprade/sce_sys/param.sfo`。
+2. 点 **Browse…** 选择本体 PKG，再点 **Extract**。要更改输出目录，点 **Location…**。
+3. 点 **Open game files** 打开输出目录里的 `uroot/`。把里面的文件和子目录复制到 `game-data/<游戏 ID>/`。
+4. 有更新 PKG 时，解包到另一个空目录。把更新的 `uroot/` 里的内容复制到本体目录，覆盖同名文件，保留其余文件。
+5. 回到启动器按 `F5` 刷新。以《ESP Ra.De. Ψ》为例，检查 `game-data/esprade/eboot.bin` 和 `game-data/esprade/sce_sys/param.sfo` 是否都在。
 
-本体和更新分别使用新输出目录。实际游戏文件在输出目录的 `uroot/` 中；“Open game files”会直接打开这一层。所需组件在 `tools/pkgtool/`，保留整个 `tools/` 文件夹。
+从 PS4 导出的已解密游戏文件也可以直接用。选包含 `eboot.bin` 和 `sce_sys/param.sfo` 的文件夹。如果手上只有原始光盘 ISO，请先从主机导出已解密的游戏文件。
 
-从 PS4 导出的已解密数据可以直接放入对应的 `game-data/<游戏>/`，或在启动器选择包含 `eboot.bin` 和 `sce_sys/param.sfo` 的目录。持有原始光盘 ISO 时，请先从主机导出已解密的游戏文件。
+请保留整个 `tools/` 文件夹，解包要用到 `tools/pkgtool/`。PKG 的 passcode 通常用默认的 32 个零。只有 PKG 另设了 passcode 才需要改，ZIP 或 RAR 的解压密码不能用在这里。解包失败时，窗口会提示原因，详细记录在输出目录的 `extract.log`。原始 PKG 不会改动。
 
-PKG passcode 通常保留默认的 32 个零；只有 PKG 使用其他 passcode 时才修改，它与 ZIP／RAR 的解压密码不同。解包失败时，窗口显示原因，详细输出在新目录的 `extract.log`。原始 PKG 保持不变。
+#### 用 PowerShell 解包
 
-#### 高级用法：脚本
-
-在程序包根目录打开 PowerShell，替换以下输入和输出路径。脚本会自动找到随包的 PkgTool：
+在程序包根目录打开 PowerShell，把示例路径换成自己的文件和输出目录。脚本会自动找到随包的 PkgTool。
 
 ```powershell
 .\tools\Extract-Ps4Pkg.ps1 -InputPkg "D:\Games\base.pkg" -OutputDir "D:\GameExtract\base"
 .\tools\Extract-Ps4Pkg.ps1 -InputPkg "D:\Games\update.pkg" -OutputDir "D:\GameExtract\update"
 ```
 
-源码仓库中的脚本位于 `tools/Extract-Ps4Pkg.ps1`；开发环境依赖准备见 `tools/README.md`。可用 `-PkgTool` 指定外部工具、`-Passcode` 指定 PKG passcode。
+源码中的脚本在 `tools/Extract-Ps4Pkg.ps1`，依赖见 [tools/README.md](../tools/README.md)。用 `-PkgTool` 指定其他工具，用 `-Passcode` 指定 PKG passcode。
 
-### Xbox 360 XBLA：狱门山
+### Xbox 360 XBLA《狱门山》
 
-先解压 ZIP／RAR。若里面是一个长文件名、没有扩展名的大文件，用随包的 `tools/Extract-XBLA.exe` 提取：
+解压 ZIP 或 RAR。如果里面是一个文件名很长、没有扩展名的大文件，用 `tools/Extract-XBLA.exe` 解包。
 
 1. 双击工具，点击 **Select package...**，选择这个内容包。
 2. 选择输出位置，工具会创建新的 `xbla-extracted` 文件夹。
 3. 完成后点击 **Open game files**，把里面的全部内容复制到 `game-data/guwange/`。该目录应直接包含 `default.xex`、`module/`、`game_res/` 和 `res/`。
-4. 在启动器点击“刷新”，选择狱门山并启动。
+4. 在启动器按 `F5` 刷新，选择狱门山并启动。
 
-使用本体 0.0.0.4，不叠加 Title Update。自动化提取仍可使用仓库中的 `tools/Extract-Xbla.ps1` 或随包的同名脚本。
-
-完成后直接选择 `D:\GameExtract\guwange`，或把里面全部内容复制到 `game-data/guwange/`。不要把整个容器改名成 `default.xex`。
+请用 0.0.0.4 本体，不打 Title Update。也可以直接在启动器中选解包后的游戏目录。给 XBLA 包改名为 `default.xex` 无法替代解包。批量处理可用仓库或程序包中的 `tools/Extract-Xbla.ps1`。
 
 ## Xbox 360 游戏
 
@@ -114,7 +111,7 @@ game-data/futari/dlc/
         9893A78CA6062B935BD1F53EA43CFD546B7246DF43
 ```
 
-`496F...` 是 Black Label，`9893...` 是 Ver.1.01，两项可分别安装。首次启动会自动解包，之后直接使用准备好的内容。
+`496F...` 是 Black Label，`9893...` 是 Ver.1.01，可以只装其中一个。游戏会在第一次启动时自动解包。
 
 已有 v0.7.2 的解包目录保持原样即可，`dlc/00000002/<包目录>/` 也能识别。已解包的 Black Label 包目录包含 `spa.bin` 和 `Rom/cg_black.bin`、`Rom/cg_blackhi.bin`、`Rom/dropprm.bl`；Ver.1.01 包目录包含 `ver101_key.bin`。
 
@@ -132,7 +129,7 @@ dlc_dir = auto
 dlc_dir = D:/Games/Futari/DLC
 ```
 
-选中虫姬二后点击启动器底部“详情”，可以看到实际 DLC 查找目录及 Black Label／Ver.1.01 的识别状态。显示缺文件或哈希不匹配时，补齐对应资源。
+右键《虫姬二》卡片，点「游戏数据详情」，查看 DLC 目录和 Black Label、Ver.1.01 的识别结果。提示缺文件或校验失败时，按上面的清单核对。
 
 <a id="espgaluda2"></a>
 
@@ -146,13 +143,15 @@ game-data/espgaluda2/
   ...
 ```
 
-保留全部 `dat*.xex` 和原始资源目录，不要只提取 `default.xex`。`espgaluda2` 是完整游戏的数据位置，不是单独存放 Black Label DLC 的目录。
+`espgaluda2` 里要放游戏本体。请保留所有 `dat*.xex` 和资源目录，只放 `default.xex` 或 Black Label DLC 无法启动。
 
 <a id="sdoj"></a>
 
 ### 怒首領蜂最大往生（sdoj）
 
-Windows 下 eandis 版手柄无响应时，右键游戏卡片，选择「eandis 手柄输入 → XInput」。使用街机摇杆时可以尝试 SDL。选择「跟随 eandis 设置」即可恢复。
+v0.11.3 用卡片上的 eandis 开关切换版本。新版点《最大往生》卡片左下角的 **EVAC** 或 **eandis**，在 **eandis/SDOJ-Recomp** 一行点「选用」。还没装的话，先点「安装」。
+
+Windows 下 eandis 版手柄无响应时，右键游戏卡片，选择「eandis 手柄输入 → XInput」。使用街机摇杆时可以尝试 SDL。选择「自动」即可恢复自动识别。
 
 ```text
 game-data/sdoj/
@@ -187,7 +186,7 @@ game-data/guwange/
   ...
 ```
 
-保留全部 29 个文件及内部目录。这四个 DLL 是原始 Xbox 游戏模块，不是 Windows 程序，不要替换成运行程序目录里的同名组件。不要混入 `default.xexp` 或 `module/*.dllp` 更新文件；如果已有混合版本，从保留的本体重新提取到新目录。
+保留全部 29 个文件和原来的目录结构。上面四个 DLL 都是 Xbox 360 游戏文件，不能换成 Windows 的同名 DLL。请勿混入 `default.xexp` 或 `module/*.dllp` 更新文件。如果已经打了补丁，把本体重新解到空目录。
 
 ## PS4 游戏
 
@@ -204,9 +203,7 @@ game-data/ketsui/
   ...
 ```
 
-把本体目录**内部的全部内容**放进 `game-data/ketsui/`，让 `eboot.bin` 直接位于其中。安装更新时，把更新目录**内部的全部内容**覆盖到同一目录。
-
-在启动器选择含 `eboot.bin` 的目录。「详情」里可以查看识别到的版本。
+把本体文件和子目录复制到 `game-data/ketsui/`，打开这个文件夹就能看到 `eboot.bin`。有更新时，把更新文件覆盖到同一目录。右键卡片，点「游戏数据详情」查看识别出的版本。
 
 如果本体和更新分别在 `CUSA09062-app/` 和 `CUSA09062-patch/`，先将本体的内容复制到新目录，再覆盖更新的内容。想退回 01.00 时，重新提取完整本体到新目录。存档与录像在 `user-data/ketsui/`。
 
@@ -222,7 +219,7 @@ game-data/ketsui/
 
 ### 怒首領蜂 大往生 臨廻転生（daioujou）
 
-支持 **CUSA32997／01.00 本体或 01.04 完整合并数据**。两版均支持社区排行榜和录像；01.00 不能播放较新版游戏录制的录像。01.00 直接使用完整本体目录；使用 01.04 时将更新覆盖到同一目录。以下为更新后的结构：
+《大往生》（**CUSA32997**）支持 **01.00** 和 **01.04**。两版都能查社区排行榜和下载录像，但 01.00 无法播放较新版录制的录像。用 01.00 可以直接选本体目录。要用 01.04，先把补丁覆盖到本体目录，合并后应能看到以下文件。
 
 ```text
 game-data/daioujou/
@@ -232,9 +229,9 @@ game-data/daioujou/
   ...
 ```
 
-选择直接包含 `eboot.bin` 的目录，保留全部游戏模块和资源。单独的补丁目录不等于完整合并数据。
+在启动器里选直接包含 `eboot.bin` 的文件夹，保留本体的其他文件。只选补丁目录无法启动。
 
-安装 [PS2 版大往生镜像](#daioujou-ps2)后，可在 PS4 版的 **DIRECT MENU** 选择 **DEATH LABEL**。
+准备好 [PS2 版《大往生》的光盘镜像](#daioujou-ps2)，就能在 PS4 版的 **DIRECT MENU** 里选 **DEATH LABEL**。
 
 **X Arrange(Xbox 360) 音乐（可选）**
 
@@ -269,7 +266,7 @@ game-data/esprade/
 
 Itemzflow 分开导出的 `CUSA15155/` 和 `CUSA15155-patch/` 也按这个方式放置。手里已经是合并好的 01.04 时，直接选包含 `eboot.bin` 的目录。
 
-PS4 作品首次启动时自动生成 `prepared/` 下的运行文件，原始游戏数据不变；这些生成物无须手工放进游戏数据目录。ESP Ra.De. 的存档、下载录像与设置位于 `user-data/esprade/`。
+PS4 游戏首次启动时会在 `prepared/` 生成运行文件，无需手动复制，原始数据也不会改动。《ESP Ra.De. Ψ》的存档、下载的录像和设置在 `user-data/esprade/`。
 
 <a id="feveron"></a>
 
@@ -314,11 +311,13 @@ game-data/garegga/
 
 ## 街机游戏
 
+新版启动器可以从卡片的「详情 → 运行版本」安装第三方程序。有适合当前系统的安装包时，点「安装」即可。ROM 需自备，保留 ZIP 格式。也可以按下面的步骤手动安装。
+
 <a id="donpachi"></a>
 ### 首领蜂（donpachi）
 
 1. 下载 CapsLock4284 提供的 Windows ZIP，解压到 `external/DonPachi-Recomp/`。解压后，`donpachi.exe` 和 `EVAC-Setup.txt` 在同一层。[DonPachi Recomp 官方发布页](https://github.com/CapsLock4284/DonPachi-Recomp/releases/latest)
-2. 把美版 `donpachi.zip` 放入 `game-data/donpachi/`，或在《首领蜂》的「游戏数据」处选择这个 ZIP。
+2. 把美版 `donpachi.zip` 放入 `game-data/donpachi/`，或在「设置 → 游戏数据」里找到《首领蜂》，点「选择… → 选择 ROM…」。
 3. 在启动器选择全屏或窗口模式后点击「启动游戏」。按键和窗口缩放可在游戏内调整，设置与 EEPROM 保存在 `user-data/donpachi/default/`。
 
 <a id="dodonpachi"></a>
@@ -327,7 +326,7 @@ game-data/garegga/
 
 1. 下载 CapsLock4284 的 Windows 版，解压到 `external/DoDonPachi-Recomp/`，确认 `ddonpach.exe`、`SDL2.dll` 与 `EVAC-Setup.txt` 在同一层。[DoDonPachi Recomp 官方发布页](https://github.com/CapsLock4284/DoDonPachi-Recomp/releases/latest)
 2. 在「游戏数据」中选择国际版、日版或合并版的 ZIP。也可以将压缩包放入 `game-data/dodonpachi/`。如果日版拆分包里只有两颗程序 ROM，请把国际版母包 `ddonpach.zip` 放在旁边。
-3. 使用合并包时，在游戏菜单的 **VERSION** 中切换国际版与日版。设置与 EEPROM 保存在 `user-data/dodonpachi/default/`。如果已经用上游程序导入过数据，启动器也能识别其程序目录中的数据文件。
+3. 用合并包时，在游戏菜单的 **VERSION** 里切换国际版和日版。设置和 EEPROM 保存在 `user-data/dodonpachi/default/`。如果之前用 DoDonPachi Recomp 导入过 ROM，启动器也能识别程序目录里的数据。
 
 <a id="esprade-arcade"></a>
 
@@ -338,9 +337,9 @@ game-data/garegga/
 
 ## PS2 游戏
 
-选中游戏，点击「游戏数据 → 导入记忆卡存档…」，选择同一游戏、同一地区的 `.psu` 文件。存档会写入当前玩家的 `mc0` 目录。如有同名存档，启动器会先备份并显示备份路径。请在游戏内读取记忆卡，即时存档不受影响。
+四款 PS2 游戏都能直接读取 ISO 和 CHD。打开「设置 → 游戏数据」，在游戏名旁点「选择… → 选择光盘镜像…」。如果拿到的是 ZIP 或 7z，先解压。也可以把镜像放进游戏目录，文件名不限。同一目录里有多个镜像时，请手动选一个。
 
-在“游戏数据…”→“选择光盘镜像…”中选择 ISO 或由同一张盘制作的 CHD。四款 PS2 游戏都可直接读取 CHD。也可将镜像放入对应的数据目录，文件名不限。ZIP 或 7z 需要先解压。如果同一个目录里同时有两种格式，用文件选择器指定其中一份。
+要导入记忆卡存档，先选中游戏，再点「设置 → 游戏数据 → 更多操作… → 导入记忆卡存档…」。选择同一款游戏、同一地区的 `.psu` 文件。存档会写入当前玩家的 `mc0` 目录。如果已有同名存档，启动器会先备份并显示备份路径。进游戏后从记忆卡读档。导入不会影响即时存档。
 
 <a id="espgaluda"></a>
 
@@ -392,22 +391,22 @@ game-data/rtype-final/
 
 ## 无法识别时怎么检查
 
-**只有 ISO、PKG 或 ZIP 文件，能直接选吗？**
+**哪些文件可以直接选？**
 
-PS2 将 ISO 或 CHD 放到对应游戏目录。Xbox 360 ISO／PS4 PKG 按上面的步骤提取；ZIP／RAR 先解压，再按各游戏的目录结构放置。
+PS2 选 ISO 或 CHD，街机版选 ROM ZIP。Xbox 360 ISO 和 PS4 PKG 需要先解包。镜像在 ZIP 或 RAR 里时，先解压。
 
-**文件夹一定要叫表里的名字吗？**
+**文件夹可以改名吗？**
 
-使用默认路径时按 `game-data/futari` 等固定位置放置。通过“选择数据目录…”指定外部位置时，最外层文件夹可自定义名称，支持中文和空格；里面的游戏文件名与相对层级须保留。
+放在 `game-data/` 下面时，要按游戏 ID 命名，例如 `futari`。在设置里指定的文件夹可以改名，支持中文和空格。请保留里面的文件名和目录结构。
 
-**文件都有了，为什么还提示缺少数据？**
+**文件都在，为什么还提示缺少数据？**
 
-先确认没有多套一层。例如实际入口在 `game-data/sdoj/解压目录/default.xex`，应选择这个“解压目录”，或将其中的完整内容放到 `game-data/sdoj/`。启动器可提示浅层候选位置，但不会自动改选；选择后仍须完成数据校验。也可检查启动器是否仍指向此前选过的外部路径。
+先看「设置 → 游戏数据」里显示的路径。如果选的目录里还有一层文件夹，打开后才看到 `default.xex` 或 `eboot.bin`，就选里面那层。启动器找到可能的目录时会列出来，需要你确认。改完记得保存。
 
-**版本不支持，是改文件名就可以吗？**
+**提示版本不支持，改文件名有用吗？**
 
-不能。目录扫描检查所需文件及大小，启动前还会核对文件内容的 SHA-256。相同标题、相同文件名也可能对应不同版本；缺件应补齐对应版本，版本不符应使用支持的数据。开发者可在各 `games/<游戏 ID>/data.json` 中查看精确清单。
+改名没用。启动器会检查文件和大小，启动时还会核对文件内容的 SHA-256。请核对游戏地区、版本和补丁。各版本的文件清单在源码的 `games/<游戏 ID>/data.json`。
 
-**更新程序时要重新放游戏吗？**
+**更新后要重新放游戏吗？**
 
-在原合集目录覆盖更新会继续使用原有游戏数据。若换了安装位置，可保留原数据目录并重新选择；配置、存档和录像整体转移 `user-data/`。旧版根目录的 `config.ini` 若尚未迁移，也需一并保留，启动器会自动迁入新位置。
+覆盖更新可以继续用原来的游戏数据。换了安装位置，在新启动器里选原来的 `game-data` 文件夹，再把整个 `user-data/` 复制过去，保留设置、存档和录像。如果旧版根目录里还有 `config.ini`，也一起带上，启动器会自动迁移。

@@ -16,6 +16,8 @@ To play PS4 DoDonPachi DaiOuJou in TATE mode, turn your monitor on its side and 
 
 Drag game cards to reorder the library, or right-click to hide a game. Use the eye icon to show hidden games and restore them. Cover and banner layouts share the same order and hidden games.
 
+On cards with two arrows beside the version name, click that name to open **Run with**. For SaiDaiOuJou, click **EVAC** or **eandis** at the bottom left of the card. In the **eandis/SDOJ-Recomp** row, click **Install** if needed, then **Select**. Choose **Select** beside **EVAC** to switch back. The launcher remembers the choice for each game. You can also reach **Run with** through **Details**.
+
 Open the gear, select **Input**, and choose Keyboard or Controller / stick. Double-click a binding, press a key or move the stick, then select **Save settings**. Choose **All games** or **Current game** for the scope. Assigning an input that is already in use moves it to the new binding. **Reset to defaults** restores all shared keyboard and controller bindings. **Use shared bindings** removes all overrides for the selected game. Changes apply the next time you start a game.
 
 For two players on one keyboard or arcade keyboard encoder in Xbox 360, PS4 and PS2 games, choose **Player 1** or **Player 2** on the Keyboard tab to bind directions, action buttons and Start. Player 2 starts unassigned. In games with local co-op, press the second player's Start to join. Direct launches with `--game` read the same bindings. In the eandis version of SaiDaiOuJou, Player 2 uses `2` to start.
@@ -60,7 +62,9 @@ Keep the whole `user-data/` folder when backing up or moving the collection. It 
 
 ## PS2 save states
 
-Press **F5** to pause and open the save state menu. The controller and arcade stick shortcut is unbound by default. To set a keyboard, controller, or arcade stick shortcut, open **Controls → All games → PS2 save state menu**. Press one input or hold two together.
+Press **F5** to pause and open the save state menu. The controller and arcade stick shortcut is unbound by default. To set a keyboard, controller, or arcade stick shortcut, open **Settings → Input → All games → PS2 save state menu**. Press one input or hold two together.
+
+To import a memory card save, select the PS2 game in the library. Open **Settings → Game data → More actions… → Import memory card save…**, choose a `.psu` for the same game and region, then load the save from the game’s own menu.
 
 Use the current game's direction, confirm and back controls. Up and down choose **QUICK SAVE** or **QUICK LOAD**, and left and right select a slot. The selected slot shows its save date and time, or **NO DATA** if empty. To overwrite a save, select **Replace** and confirm. Saving returns you to the game. Loading shows the saved frame and counts down **3, 2, 1** before play resumes.
 
@@ -178,7 +182,9 @@ Drag the outer edge of a docked window to resize its width. Drag another edge or
 
 For Futari, choose an edition, difficulty and ship, for example **1.5 Arcade → Original → Reco Normal**. Other games show the filters available for their boards. On **All** boards the Ship column identifies the ship for each score. A dash means the ship is unknown. Some games also offer time periods, dolls, shot styles or scoring rules. The launcher saves the windowed page, guide edition and mode, ranking filters, page numbers and saved replay view for each game in `user-data/details.ini`.
 
-Use **Download** beside a score to save an available recording. **Saved replays** lists recordings offline and checks their SHA-256 against the metadata saved at download time. Keep each `.replay.json` beside its `.replay` file in `user-data/replays/<game>/`. The launcher does not play recordings or import them into saves.
+Use **Download** beside a score to save an available recording. **Saved replays** lists recordings offline and checks their SHA-256 against the metadata saved at download time. Keep each `.replay.json` beside its `.replay` file in `user-data/replays/<game>/`. Downloading a replay leaves your saves untouched.
+
+On Windows, some SaiDaiOuJou boards offer **Play**. With eandis selected, you can still browse the boards and download replays. To enable **Play** for supported recordings, choose **EVAC** under **Details → Run with**. Playback uses a temporary profile. Keep the game window in focus while the replay opens.
 
 Online features are enabled by default, with no registration required. Set your nickname in the launcher, then use the community service through the game's leaderboard and replay screens. Each title has separate leaderboards, with score eligibility following the game's rules.
 
@@ -230,7 +236,7 @@ Open the gear and select **Feedback / Bug**. Enter a description. The launcher s
 
 You can switch logs or attach a file. To send just the description, select **No log** and leave the file field empty. Check for private information before sending. Logs and attachments get separate receipts.
 
-Logs can also be uploaded when a game cannot start. If the runtime is unavailable, click **Details** for the affected files and how to restore them. For missing data or unsupported versions, see the [data guide](GAME_DATA.en.md#troubleshooting).
+Logs can also be uploaded when a game cannot start. If the runtime is unavailable, right-click the game card and choose **Game data details** to see which files are missing. For missing data or unsupported versions, see the [data guide](GAME_DATA.en.md#troubleshooting).
 
 If a PS4 game reports an unsupported Vulkan version, update your graphics driver and restart Windows. AMD users can select their model on the [official driver support page](https://www.amd.com/en/support/download/drivers.html).
 
@@ -247,7 +253,11 @@ Start the affected game once. In **Feedback / Bug**, select that session and inc
 
 ## Backups and local releases
 
-Save pending settings and close games first. In Settings → Backups, Back up now creates a directory under backups/players with config.ini, details.ini and windows.ini when available, built-in game profiles and downloaded replays. This also covers the three arcade ports, eandis and cerroverb G2 user_data, ~/.local/share/futari for the installed Linux port, and SDK-managed saves. Recognized third-party TOML settings are backed up with saves. Back up custom paths separately. Restore or import selects a folder containing evac-backup.json. Use only trusted backups. Files are staged and checked with SHA-256 before a safety snapshot and replacement of matching files. Other files remain. Restart after restoring.
+Save pending settings and close games first. In **Settings → Backups**, click **Back up now** to create a folder under `backups/players/`. It includes `config.ini`, `details.ini` and `windows.ini` when available, built-in game profiles and downloaded replays. It also covers the three arcade ports, `user_data/` for eandis and cerroverb’s ESPGaluda II, `~/.local/share/futari` for the installed Linux port, SDK-managed saves and recognized third-party TOML settings. Back up custom paths separately.
+
+**Linux manual installs** · If you extracted a release into an extra subfolder under `external/SDOJ-Recomp/` or `external/espgaluda2-recomp/`, copy the `user_data/` folder and TOML settings beside the executable separately. The launcher can run the game from that subfolder, but the backup skips those files.
+
+Choose **Restore or import** and select the folder containing `evac-backup.json`. Use only trusted backups. The launcher checks the files against their SHA-256 digests and backs up your current data before replacing matching files. Other files remain. Restart after restoring.
 
 After extracting an update over the installation, open the launcher or start a game from the command line. The launcher compares the existing configuration with the embedded `config/default.ini` and adds only missing keys. It preserves player values, comments and custom entries. Before replacing the file atomically, it verifies a backup under `backups/config/`. If no keys are missing, it skips both the backup and the write.
 
