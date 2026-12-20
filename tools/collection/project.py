@@ -39,7 +39,11 @@ RUNTIME_ARTWORK = {
 }
 DOC_SCREENSHOTS = {
     'docs/images/launcher.png':
-        'aa98b6dd2b01654dd175258fba8c249b246892c0e4678e1ffe4c1d2f583689b4',
+        'f64ab48063764a9a5e034950216049a0fa20154f731c2448652c499d80429606',
+    'docs/images/launcher-data.png':
+        'e9407c0e9f608c6e7e25cb05c3897d76d9b406613ecf0cced3d1fa128098ad2e',
+    'docs/images/launcher-details.png':
+        'a65cb85ccb0c4ee379ec8bbb943b316749dbe7c537627ac89f609988b95e5df9',
     'docs/images/ketsui-x-arrange.jpg':
         'c92de91289b8fdcb3ffb3b295561c219362dec19021b0b71674859f307c525f4',
     'docs/images/daioujou-death-label-menu.png':
