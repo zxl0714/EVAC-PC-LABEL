@@ -148,7 +148,10 @@ void SetDataDirectory(const fs::path& root,const Game& game,const fs::path& requ
   const auto config=EnsureConfig(root);
   const auto before=Ini::ReadText(config);
   const auto base=fs::canonical(root);
-  const auto value=Utf8(Within(data,base)?data.lexically_relative(base):data);
+  const auto relative=data.lexically_relative(base);
+  // A local import must stay local even if there is another global library.
+  const auto value=Utf8(Within(data,base) && !(relative==FromUtf8(game.data_dir) &&
+      Ini::Parse(before).Get("collection","game_data_root"))?relative:data);
   if (value.find_first_of("\r\n")!=value.npos) throw std::runtime_error("Invalid INI directory value");
   const auto section="game."+std::string(game.id);
   const std::array edits{IniEdit{section,"data_dir",value}};

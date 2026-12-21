@@ -56,8 +56,8 @@ class LibraryTest(unittest.TestCase):
             self.launcher.wait(timeout=5)
 
     def expect(self, section, key, value):
-        config = configparser.ConfigParser()
         for _ in range(50):
+            config = configparser.ConfigParser()
             config.read(self.config)
             if config.get(section, key, fallback=None) == value:
                 return
@@ -66,16 +66,22 @@ class LibraryTest(unittest.TestCase):
 
     def test_desktop_tab_reaches_drawn_actions(self):
         self.open("futari")
-        x11("key", "Home", *(["shift+Tab"] * 5), "space")
+        x11("key", "Home", "shift+Tab", "space")
         self.expect("collection", "theme", "dark")
         x11("key", "Return")
         self.expect("collection", "theme", "light")
-        x11("key", "Tab", "Tab", "Tab", "space")
-        self.expect("collection", "language", "ja")
-        x11("key", "Home", "shift+Tab", "space")
+        x11("key", "Home", "Tab", "Tab", "Tab", "Tab", "space")
+        self.wait_for_display_popup(True)
+        x11("key", "Up", "Return")
+        self.wait_for_display_popup(False)
         self.expect("collection", "language", "ko")
-        # From the game grid, tab past the display selector into the nickname field.
-        x11("key", "Home", "Tab", "Tab", "ctrl+a")
+        x11("key", "Home", "Tab", "Tab", "Tab", "Tab", "space")
+        self.wait_for_display_popup(True)
+        x11("key", "Up", "Up", "Return")
+        self.wait_for_display_popup(False)
+        self.expect("collection", "language", "ja")
+        # From the game grid, tab directly into the nickname field.
+        x11("key", "Home", "Tab", "ctrl+a")
         x11("type", "Tab Pilot")
         x11("key", "Tab", "Return")
         self.expect("community", "nickname", "Tab Pilot")
@@ -84,14 +90,14 @@ class LibraryTest(unittest.TestCase):
         self.open("futari")
         # Neither Save nor Launch is available for an unchanged profile without data.
         # Pressing Left at the first card must keep focus on the Big Picture button.
-        x11("key", "Home", *(["Tab"] * 7), "Left", "Return")
+        x11("key", "Home", *(["Tab"] * 3), "Left", "Return")
         self.expect("collection", "launcher_big_picture", "true")
         x11("key", "F11", "End", "Return")
         self.wait_for_dialog("Set up ESP Ra.De. Recomp", True)
         x11("key", "Escape")
         self.wait_for_dialog("Set up ESP Ra.De. Recomp", False)
         # The missing arcade program has an enabled setup action in the Launch position.
-        x11("key", "End", *(["Tab"] * 7), "space")
+        x11("key", "End", *(["Tab"] * 3), "space")
         self.wait_for_dialog("Set up ESP Ra.De. Recomp", True)
 
     def test_reorder_and_hide(self):
@@ -108,13 +114,40 @@ class LibraryTest(unittest.TestCase):
         self.expect("collection", "hidden_games", "esprade-arcade")
         self.expect("collection", "game_order", order)
 
-    def test_dragging_eandis_switch_does_not_reorder_card(self):
+    def choose_version(self, badge, number):
+        x11(*badge, "click", "1")
+        self.wait_for_dialog("Game details.*", True)
+        self.assertTrue(x11("getwindowname", self.window).stdout.startswith("Game details"))
+        x11("key", "Down", "Up", f"alt+{number}")
+        self.wait_for_dialog("Game details.*", False)
+
+    def test_big_picture_details_stay_in_library(self):
         self.open("futari")
-        switch = ("mousemove", "--window", self.window, "668", "435")
-        x11(*switch, "click", "1")
-        self.wait_for_dialog("Set up SDOJ-Recomp", True)
-        x11("key", "Escape")
-        self.wait_for_dialog("Set up SDOJ-Recomp", False)
+        x11("key", "F11", "F1")
+        self.wait_for_dialog("Game details.*", True)
+        self.assertIn("ふたり", x11("getwindowname", self.window).stdout)
+        x11("key", "Down", "Right", "Escape")
+        self.wait_for_dialog("Game details.*", False)
+        self.expect("collection", "launcher_big_picture", "true")
+        self.expect("collection", "selected_game", "futari")
+
+    def test_native_version_page_saves_and_restores_default(self):
+        self.open("futari")
+        version = ("mousemove", "--window", self.window, "80", "435")
+        details = ("mousemove", "--window", self.window, "220", "435")
+        self.choose_version(version, 2)
+        self.expect("game.futari", "linux_provider", "cerroverb.futari")
+        self.choose_version(details, 1)
+        self.expect("game.futari", "linux_provider", None)
+
+    def test_version_choice_and_drag_do_not_reorder_card(self):
+        self.open("futari")
+        switch = ("mousemove", "--window", self.window, "530", "435")
+        self.choose_version(switch, 2)
+        self.expect("game.sdoj", "eandis", "true")
+        self.expect("collection", "selected_game", "futari")
+        self.choose_version(switch, 1)
+        self.expect("game.sdoj", "eandis", "false")
         x11(*switch, "sleep", ".6", "mousedown", "1", "mousemove", "--window", self.window,
             "95", "205", "sleep", ".1", "mouseup", "1")
         x11("key", "F11")
@@ -148,11 +181,15 @@ class LibraryTest(unittest.TestCase):
     def display_choice(self, *keys):
         geometry = x11("getwindowgeometry", "--shell", self.window).stdout
         fields = dict(line.split("=", 1) for line in geometry.splitlines() if "=" in line)
-        x11("mousemove", "--window", self.window, str(int(fields["WIDTH"]) - 100),
-            str(int(fields["HEIGHT"]) - 80), "click", "1")
+        x11("mousemove", "--window", self.window, str(int(fields["WIDTH"]) - 53), "32", "click", "1")
+        time.sleep(.12)
+        x11("mousemove", "--window", self.window, str(int(fields["WIDTH"]) - 128), "141", "click", "1")
         self.wait_for_display_popup(True)
         x11("key", *keys, "Return")
         self.wait_for_display_popup(False)
+        x11("mousemove", "--window", self.window, str(int(fields["WIDTH"]) - 98),
+            str(int(fields["HEIGHT"]) - 56), "click", "1")
+        time.sleep(.08)
 
     def wait_for_display_popup(self, visible):
         for _ in range(100):
@@ -236,7 +273,7 @@ class LibraryTest(unittest.TestCase):
         self.assertEqual(self.config.read_bytes(), original)
 
         # Launch from the desktop with the draft still in the nickname field.
-        x11("mousemove", "--window", self.window, "880", "715", "click", "1")
+        x11("mousemove", "--window", self.window, "880", "690", "click", "1")
         self.wait_for_dialog(warning, True)
         x11("key", "Escape")
         self.wait_for_dialog(warning, False)
@@ -246,7 +283,7 @@ class LibraryTest(unittest.TestCase):
 
         # The child should see the approved name and the latest desktop window size.
         x11("windowsize", "--sync", self.window, "940", "740")
-        x11("mousemove", "--window", self.window, "860", "700", "click", "1")
+        x11("mousemove", "--window", self.window, "860", "680", "click", "1")
         self.wait_for_dialog(warning, True)
         x11("key", "Right", "space")
         for _ in range(100):

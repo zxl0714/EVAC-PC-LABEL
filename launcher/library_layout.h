@@ -5,12 +5,10 @@
 #include <numeric>
 #include <optional>
 #include "launcher/sdoj_project.h"
-#include "launcher/strings.h"
 
 namespace cave::launcher {
 inline constexpr int kThemeFocus=17;
-inline constexpr int kLanguageFocus=18;
-inline constexpr int kFocusSlots=kLanguageFocus+int(kLanguageChoices.size());
+inline constexpr int kSideFocus=13;
 struct Layout {
   float width{},height{},scroll{};
   size_t game_count=LauncherCatalogue().size();
@@ -40,40 +38,20 @@ struct Layout {
   }
   ViewRect play() const {
     const auto right=width-margin();
-    return {right-(narrow()?150.f:176.f),height-64,right,height-14};
+    return {right-(narrow()?150.f:176.f),height-85,right,height-35};
   }
-  ViewRect utility_button(size_t index) const {
-    constexpr std::array widths{85.f,75.f,70.f,77.f,80.f,98.f};
-    constexpr float total=std::accumulate(widths.begin(),widths.end(),0.f);
-    const float gap=narrow()?5.f:7.f;
-    const auto available=play().left-margin()-gap*widths.size();
-    const auto scale=std::clamp(available/total,0.f,1.f);
-    const auto left=margin()+gap*index+scale*std::accumulate(widths.begin(),widths.begin()+index,0.f);
-    return {left,height-45,left+scale*widths[index],height-14};
-  }
-  ViewRect data() const {return utility_button(0);}
-  ViewRect file_upload() const {return utility_button(1);}
-  ViewRect controls() const {return utility_button(2);}
-  ViewRect config() const {return utility_button(3);}
-  ViewRect logs() const {return utility_button(4);}
-  ViewRect big_picture_button() const {return utility_button(5);}
   ViewRect brand() const {return {margin(),16,margin()+216,96};}
-  ViewRect language_choice(size_t index) const {
-    const auto left=width-margin()-float(kLanguageChoices.size()-index)*40+8;
-    return {left,16,left+32,44};
+  ViewRect tool(int position) const {
+    const auto right=width-margin()-position*42.f;
+    return {right-34,15,right,49};
   }
-  ViewRect hidden_games() const {
-    const auto left=language_choice(0).left-36;
-    return {left,16,left+28,44};
-  }
-  ViewRect theme_button() const {
-    const auto right=hidden_games().left-6;
-    return {right-28,16,right,44};
-  }
-  ViewRect update_badge() const {
-    const auto right=theme_button().left-6;
-    return {right-24,16,right,44};
-  }
+  ViewRect settings_button() const {return tool(0);}
+  ViewRect language_button() const {return tool(1);}
+  ViewRect side_button() const {return tool(2);}
+  ViewRect hidden_games() const {return tool(3);}
+  ViewRect theme_button() const {return tool(4);}
+  ViewRect big_picture_button() const {return tool(5);}
+  ViewRect update_badge() const {return tool(6);}
   ViewRect theme_hint() const {
     return {brand().right+6,20,update_badge().left-4,44};
   }
@@ -83,37 +61,38 @@ struct Layout {
     const float link_width=arcade?275.f:202.f;
     const auto right=play().left-18;
     const auto left=margin()+(right-margin()>=status_width+link_width?status_width:0);
-    return {left,height-80,std::min(left+link_width,right),height-64};
+    return {left,height-60,std::min(left+link_width,right),height-39};
   }
   ViewRect focus_button(int slot) const {
     switch(slot) {
-    case 4:return config(); case 5:return logs(); case 6:return data();
+    case 4:return settings_button();
+    case 10:return language_button();
     case kThemeFocus:return theme_button();
-    case 7:return file_upload(); case 8:return play(); case 13:return controls(); case 14:return hidden_games(); case 15:return update_badge();
+    case kSideFocus:return side_button();
+    case 8:return play(); case 14:return hidden_games(); case 15:return update_badge();
     default:return big_picture_button();
     }
   }
   int footer_button_at(float x,float y) const;
   ViewRect fullscreen() const {const auto r=play();return {r.left,r.top-33,r.right,r.top-5};}
   ViewRect nickname() const {const auto right=width-margin();return {right-263,66,right-73,96};}
-  ViewRect nickname_label() const {const auto r=nickname();return {r.left-80,r.top+7,r.left-6,r.bottom};}
+  ViewRect nickname_label() const {const auto r=nickname();return {r.left-91,r.top,r.left-7,r.bottom};}
   ViewRect save() const {const auto right=width-margin();return {right-62,66,right,96};}
 };
 inline bool Inside(ViewRect r,float x,float y) {return x>=r.left && x<r.right && y>=r.top && y<r.bottom;}
-inline ViewRect LayoutSdojSwitch(ViewRect card) {
-  const auto right=card.right-8.f;
-  const auto top=card.bottom-25.f;
-  // Keep room for the complete English title on the narrowest cover card.
-  const auto width=std::clamp((card.right-card.left)-138.f,46.f,52.f);
-  return {right-width,top,right,top+16};
+inline ViewRect LayoutDetails(ViewRect card) {
+  return {card.right-68,card.bottom-30,card.right-8,card.bottom-5};
+}
+inline ViewRect LayoutVersion(ViewRect card) {
+  const auto details=LayoutDetails(card);
+  // Leave room for both update dots beside Details.
+  return {card.left+8,details.top,std::min(card.left+104,details.left-22),details.bottom};
 }
 inline ViewRect LayoutProjectIcon(ViewRect card) {
-  const auto left=card.right-31.f;
-  const auto top=card.bottom-66.f;
-  return {left,top,left+22,top+22};
+  return {card.right-34,card.bottom-68,card.right-8,card.bottom-42};
 }
 inline int Layout::footer_button_at(float x,float y) const {
-  for(int slot:{6,7,13,4,5,9,8})if(Inside(focus_button(slot),x,y))return slot;
+  for(int slot:{4,10,kSideFocus,14,kThemeFocus,9,8})if(Inside(focus_button(slot),x,y))return slot;
   return -1;
 }
 struct CardDrag {

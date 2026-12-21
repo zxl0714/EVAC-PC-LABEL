@@ -20,10 +20,13 @@ std::unique_ptr<RenderDocAPI> RenderDocAPI::CreateIfConnected() {
 
   pRENDERDOC_GetAPI get_api = nullptr;
 
-  // Try to load the RenderDoc library. If RenderDoc is attached, the library
-  // should already be loaded into the process and this will increment the
-  // reference count. If not attached, the load will fail and we return nullptr.
+  // A normal dlopen also activates an installed but unattached RenderDoc.
+  // Keep a reference to an injected module for the lifetime of the API.
+#if REX_PLATFORM_GNU_LINUX
+  if (!renderdoc_api->library_.LoadIfPresent(platform::lib_names::kRenderDoc)) {
+#else
   if (!renderdoc_api->library_.Load(platform::lib_names::kRenderDoc)) {
+#endif
     return nullptr;
   }
   get_api = renderdoc_api->library_.GetSymbol<pRENDERDOC_GetAPI>("RENDERDOC_GetAPI");

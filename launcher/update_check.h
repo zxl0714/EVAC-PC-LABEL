@@ -20,6 +20,7 @@ struct ProgramAsset {
 struct Release {
   std::string tag,url,notes;
   std::optional<ProgramAsset> program{};
+  std::string publishedAt{};
 };
 bool Trusted(const Release& release);
 bool ValidSha256(std::string_view text);

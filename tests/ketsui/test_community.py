@@ -46,6 +46,16 @@ class StoreTests(unittest.TestCase):
             function(*args)
         self.assertEqual((raised.exception.status, raised.exception.code), (status, code))
 
+    def test_replay_character_is_optional_and_bound_to_the_entry(self):
+        import zlib
+        from tests.ketsui.test_community_replay import record
+        for name, data in [('A', zlib.compress(record())), ('B', b'old opaque attachment')]:
+            request = score(name, '9001')
+            receipt = self.store.submit(request)
+            self.store.upload(replay(receipt, request, data))
+        rows = self.store.leaderboard(0, 'standard')['entries']
+        self.assertEqual({e['nickname']: e.get('replay_character') for e in rows}, {'A': 1, 'B': None})
+
     def test_nickname_normalization_limits_and_internal_identity(self):
         self.assertEqual(live.nickname('  Ａlice  '), 'Alice')
         self.assertEqual(live.nickname('小鹿'), '小鹿')

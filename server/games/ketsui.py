@@ -23,6 +23,7 @@ import time
 import unicodedata
 from urllib.parse import parse_qs, urlsplit
 import uuid
+import zlib
 
 API = '/ketsui/api/v1'
 TITLE = 'CUSA09062'
@@ -307,6 +308,29 @@ class Store:
                     build=row['build'], replay=(None if row['replay_sha256'] is None else dict(
                         sha256=row['replay_sha256'], size=row['replay_size'], format=row['replay_format'])))
 
+    def page_entries(self, db, rows):
+        entries = [self.entry(row) for row in rows]
+        # Only inspect the current page. The common PS4 network header stores
+        # the raw selector at 112. Do not inflate the full recording on a read.
+        attached = {e['entry_id']: e for e in entries if e['replay']}
+        if not attached:
+            return entries
+        markers = ','.join('?' for _ in attached)
+        query = f'SELECT entry_id, substr(payload,1,4096) FROM replays WHERE entry_id IN ({markers})'
+        for entry_id, prefix in db.execute(query, tuple(attached)):
+            try:
+                header = zlib.decompressobj().decompress(prefix, 114)
+            except zlib.error:
+                continue
+            if len(header) != 114 or header[104:106] != b'\0\0':
+                continue
+            if self.title == TITLE and (int.from_bytes(header[:4], 'little') != 0x10001 or
+                                        header[80:92] != b'ARCADE_01000' or
+                                        int.from_bytes(header[112:114], 'little') >= 8):
+                continue
+            attached[entry_id]['replay_character'] = int.from_bytes(header[112:114], 'little')
+        return entries
+
     def leaderboard(self, board, rules, start=1, count=20, account=None):
         board = self.board_id(board)
         rules = self.ruleset(rules, board)
@@ -324,7 +348,7 @@ class Store:
             sorted_us = db.execute('SELECT COALESCE(MAX(created_us),0) FROM scores WHERE board=? AND rules=? AND accepted=1',
                                    (board, rules)).fetchone()[0]
             return dict(board=board, rules=rules, total=total, start=start,
-                        sorted_us=str(sorted_us), entries=[self.entry(row) for row in rows])
+                        sorted_us=str(sorted_us), entries=self.page_entries(db, rows))
 
     def upload(self, value):
         fields(value, ('entry_id', 'submission_id', 'nickname', 'format', 'sha256', 'payload_base64'))

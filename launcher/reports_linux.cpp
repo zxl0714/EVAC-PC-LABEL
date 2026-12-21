@@ -122,6 +122,15 @@ void RecordLaunchFailure(const fs::path& root,std::string_view game,std::string_
     output.open(fs::path(path)/"startup-error.txt",std::ios::binary);
     output << error << '\n';
 }
+std::string SendFeedback(const fs::path& root,std::string_view game,const fs::path& text,std::string_view message) {
+    if(message.empty() || message.size()>8000 || !ValidUtf8(message))throw std::runtime_error("Invalid feedback");
+    const auto settings=ResolveSharedSettings(Ini::Load(ConfigPath(root)));
+    const auto body=BuildLogArchive(text, {{"schema",1},{"game",game},{"run","run-feedback"},
+        {"nickname",settings.nickname},{"message",message},{"version",EVAC_PACKAGE_VERSION},{"platform","linux"},});
+    ReportClient client(settings.endpoint,"/reports");
+    return Receipt(client.Request("POST","","application/zip",body,201,{},std::atomic_bool{false}));
+}
+
 std::string SendLog(const fs::path& root,const LogSession& session,std::string_view note) {
     if (note.size()>8000 || !ValidUtf8(note)) throw std::runtime_error("Message is too long");
     LogAccess access(DataChild(root,"logs"),false);

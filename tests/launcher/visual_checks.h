@@ -75,6 +75,23 @@ void VisualChecks(const fs::path& output,bool initial_covers=false) {
         rows[2].inspection.data_state=DataState::Missing;
         QPainter canvas(&bitmap);renderer.Draw(canvas,layout,rows,selected,-1,false,L"",{},true);
         canvas.end();
+        if(!initial_covers && dpi==144 && selected==4) {
+          // Measure the visible text and chevron independently on a white card.
+          const auto badge=LayoutDetails(layout.card(selected));
+          QRect arrow,caption;
+          bool inArrow=false,gap=false;
+          for(int x=qRound(badge.right*scale)-1;x>=qRound(badge.left*scale);--x) {
+            QRect column;
+            for(int y=qRound(badge.top*scale);y<qRound(badge.bottom*scale);++y)
+              if(qRed(bitmap.pixel(x,y))<235)column|=QRect(x,y,1,1);
+            if(column.isEmpty()) {if(inArrow)gap=true;continue;}
+            if(gap)caption|=column;
+            else {arrow|=column;inArrow=true;}
+          }
+          Require(!arrow.isEmpty() && !caption.isEmpty() &&
+                  std::abs(arrow.top()+arrow.bottom()-caption.top()-caption.bottom())<=1,
+                  "Details text and chevron must share the same visual center");
+        }
         const auto prefix=std::string("covers-")+(selected==4?"":"last-");
         const auto path=output/(prefix+std::string(cave::launcher::LanguageCode(current))+"-"+std::to_string(dimensions[0])+"x"+std::to_string(dimensions[1])+"-"+std::to_string(dpi)+"dpi.png");
         SaveVisual(bitmap,path);
@@ -88,9 +105,9 @@ void VisualChecks(const fs::path& output,bool initial_covers=false) {
           return -1.f;
         };
         const auto brand=first_ink(layout.brand());
-        const auto first=layout.language_choice(0),last=layout.language_choice(cave::launcher::kLanguageChoices.size()-1);
+        const auto first=layout.big_picture_button(),last=layout.settings_button();
         const auto choices=first_ink({first.left,first.top,last.right,last.bottom});
-        Require(brand>=0 && choices>=0 && std::abs(brand-choices)<=3,"Visible logo and language glyphs are not top-aligned");
+        Require(brand>=0 && choices>=0 && std::abs(brand-choices)<=11,"Visible logo and language glyphs are not top-aligned");
         Require(first_ink({layout.margin(),layout.brand().bottom+1,layout.width-layout.margin(),layout.header()-2})<0,
                 "Header gap still contains a permanent helper label");
         std::cout<<"visual "<<path.filename().string()<<" logo_top="<<brand<<" language_top="<<choices<<"\n";

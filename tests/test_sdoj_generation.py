@@ -47,6 +47,26 @@ class SdojGenerationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             generate_game.targets(bad, self.game)
 
+    def test_boot_read_hooks_are_disc_only(self):
+        source = ROOT / 'games/sdoj/recomp'
+        records = generate_game.targets(self.manifest, self.game)
+        self.assertIn('boot-read-disc.toml', records['default']['includes'])
+        hooks = tomllib.loads((source / 'boot-read-disc.toml').read_text())['midasm_hook']
+        self.assertEqual([(h['address'], h['name']) for h in hooks],
+                         [(0x82160CAC, 'SdojSystemReadDelay'), (0x82160450, 'SdojReplayCheckDelay'),
+                          (0x821550FC, 'SdojContinueReplayCheck'), (0x82154758, 'SdojReplayWorkerPoll'),
+                          (0x82154748, 'SdojReplayWorkerDone')])
+        self.assertEqual(hooks[2]['jump_address_on_true'], 0x821550F4)
+        self.assertEqual(hooks[3]['registers'], ['r4', 'r31'])
+        self.assertEqual(hooks[3]['jump_address_on_true'], 0x82154740)
+        self.assertEqual(hooks[4]['jump_address_on_true'], 0x82154750)
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / 'tu101'
+            generate_game.title_update_configs(records, source, folder)
+            updated = (folder / 'default.toml').read_text(encoding='utf-8')
+            for hook in hooks:
+                self.assertNotIn(hook['name'], updated)
+
     def test_build_selection_is_shared_not_another_sdk(self):
         self.assertEqual(selected_games('sdoj'), ('sdoj',))
         self.assertEqual(selected_games('sdoj,futari,espgaluda2'), ('espgaluda2', 'futari', 'sdoj'))

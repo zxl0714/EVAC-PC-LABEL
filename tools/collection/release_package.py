@@ -97,7 +97,7 @@ def release_games(version):
     if (major, minor) == (0, 10):
         parts = version.split('-', 1)[0].split('.')
         return V0104_GAMES if len(parts) > 2 and int(parts[2]) >= 4 else V010_GAMES
-    if (major, minor) == (0, 11):
+    if (major, minor) in ((0, 11), (0, 12)):
         return V0104_GAMES
     raise ValueError('No game-set profile for this release version')
 
@@ -702,6 +702,10 @@ def stage_program_files(directory, flavor, version, package_format, selection, g
         copy_checked(ffmpeg_source, ffmpeg_license_dir / ffmpeg_source.name, 'license', entries)
         text_new(ffmpeg_license_dir / 'COPYING.LGPLv2.1', ps2_movie.license_text(ffmpeg_source), 'license', entries)
         text_new(ffmpeg_license_dir / 'SOURCE.txt', ps2_movie.source_notice(), 'license', entries)
+    copy_checked(ROOT / 'launcher/fonts/saira/LICENSE.txt',
+                 directory / 'licenses/saira/LICENSE.txt', 'license', entries)
+    copy_checked(ROOT / 'launcher/fonts/wenyuan/LICENSE.txt',
+                 directory / 'licenses/wenyuan/LICENSE.txt', 'license', entries)
     copy_checked(ROOT / 'launcher/artwork.json', directory / 'licenses/artwork-sources.json', 'license', entries)
     for source, license_name in (('tools/sdk-source.lock.json', 'sdk-sources.json'),
                          ('tools/ps4-source.lock.json', 'ps4-sources.json'),

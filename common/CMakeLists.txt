@@ -15,6 +15,14 @@ add_library(cave_common STATIC game_list.cpp catalogue.cpp ps4_program.cpp "${CA
   title_update.cpp daioujou_music.cpp content_inspection.cpp stfs.cpp stfs_inspection.cpp
   data_import.cpp verification_store.cpp ps2_data.cpp ps2_prepare.cpp "${CAVE_COMMON_ROOT}/backends/ps2/iso_disc.cpp" ini.cpp paths.cpp settings.cpp
   config_update.cpp nickname.cpp "${CMAKE_BINARY_DIR}/include/catalogue_generated.h")
+if(CAVE_BUILD_LAUNCHER OR WIN32)
+  set(registry "${CAVE_COMMON_ROOT}/launcher")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${registry}/providers.json")
+  file(READ "${registry}/providers.json" EVAC_PROVIDERS)
+  configure_file("${registry}/providers_generated.h.in" "${CMAKE_BINARY_DIR}/include/providers_generated.h" @ONLY)
+  target_sources(cave_common PRIVATE "${registry}/provider_registry.cpp")
+  target_include_directories(cave_common PRIVATE "${CAVE_COMMON_ROOT}/third_party/rexglue/thirdparty/inja/third_party/include")
+endif()
 if(WIN32)
   target_sources(cave_common PRIVATE
     verification_cache.cpp launch.cpp crash_details.cpp)

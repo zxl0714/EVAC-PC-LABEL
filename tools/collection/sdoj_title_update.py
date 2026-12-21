@@ -78,6 +78,9 @@ def title_update_configs(records, source, folder):
             return entries[key]
 
         def emit(name):
+            # The boot countdown sites have only been verified on the base disc.
+            if module == 'default' and name == 'boot-read-disc.toml':
+                return
             if name in visited:
                 return
             visited.add(name)

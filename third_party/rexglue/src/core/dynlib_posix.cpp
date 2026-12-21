@@ -31,6 +31,16 @@ bool DynamicLibrary::Load(const std::filesystem::path& path, SymbolResolution mo
   return handle_ != nullptr;
 }
 
+#if REX_PLATFORM_GNU_LINUX
+bool DynamicLibrary::LoadIfPresent(const std::filesystem::path& path) {
+  // Acquire before releasing our old reference, including a repeat lookup.
+  void* resident = dlopen(path.c_str(), RTLD_LAZY | RTLD_NOLOAD);
+  Close();
+  handle_ = resident;
+  return handle_ != nullptr;
+}
+#endif
+
 void DynamicLibrary::Close() {
   if (handle_) {
     dlclose(handle_);

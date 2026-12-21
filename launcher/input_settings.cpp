@@ -125,8 +125,8 @@ struct Dialog final : QDialog {
         case 20:return T(L"触控板",L"Touchpad",L"タッチパッド",L"터치패드");
         default:
             if(controller) {
-                const std::array axes{T(L"左摇杆 X →",L"Left stick X →",L"左スティック X →",L"왼쪽 스틱 X →"),T(L"左摇杆 Y ↓",L"Left stick Y ↓",L"左スティック Y ↓",L"왼쪽 스틱 Y ↓"),
-                    T(L"右摇杆 X →",L"Right stick X →",L"右スティック X →",L"오른쪽 스틱 X →"),T(L"右摇杆 Y ↓",L"Right stick Y ↓",L"右スティック Y ↓",L"오른쪽 스틱 Y ↓")};
+                const std::array axes{T(L"左摇杆 向右 →",L"Left stick X →",L"左スティック X →",L"왼쪽 스틱 X →"),T(L"左摇杆 向下 ↓",L"Left stick Y ↓",L"左スティック Y ↓",L"왼쪽 스틱 Y ↓"),
+                    T(L"右摇杆 向右 →",L"Right stick X →",L"右スティック X →",L"오른쪽 스틱 X →"),T(L"右摇杆 向下 ↓",L"Right stick Y ↓",L"右スティック Y ↓",L"오른쪽 스틱 Y ↓")};
                 return axes.at(row-16);
             }
             const std::array shikigami{T(L"式神 ↑",L"Shikigami ↑",L"式神 ↑",L"식신 ↑"),T(L"式神 ↓",L"Shikigami ↓",L"式神 ↓",L"식신 ↓"),
@@ -136,11 +136,51 @@ struct Dialog final : QDialog {
     }
     std::wstring PadLabel(std::string_view value) const {
         if(value.empty())return L"—";
-        const auto axis=value.find('a');
-        if(axis!=value.npos)return std::wstring(T(L"轴 ",L"Axis ",L"軸 ",L"축 "))+Wide(value.substr(axis+1))+
-            (axis?L" "+Wide(value.substr(0,axis)):L"");
+        const std::array directions{T(L"上",L"Up",L"上",L"위"),T(L"下",L"Down",L"下",L"아래"),
+                                    T(L"左",L"Left",L"左",L"왼쪽"),T(L"右",L"Right",L"右",L"오른쪽")};
+        for(unsigned i=0;i<4;++i) {
+            const auto it=defaults.find(std::string(kPadKeys[i]));
+            if(it!=defaults.end() && it->second==value)
+                return std::wstring(T(L"十字键 ",L"D-pad ",L"方向キー ",L"방향 패드 "))+directions[i];
+        }
+        if(value.front()=='h') {
+            const auto dot=value.find('.');
+            if(dot!=value.npos) {
+                const std::array<std::string_view,4> masks{"1","4","8","2"};
+                for(unsigned i=0;i<4;++i)if(value.substr(dot+1)==masks[i]) {
+                    std::wstring name=T(L"十字键",L"D-pad",L"方向キー",L"방향 패드");
+                    if(value.substr(1,dot-1)!="0")name+=L" "+Wide(value.substr(1,dot-1));
+                    return name+L" "+directions[i];
+                }
+            }
+        }
+        const bool half=value.front()=='+' || value.front()=='-';
+        auto axis=value.substr(half?1:0);
+        if(axis.starts_with('a')) {
+            if(axis.ends_with('~'))axis.remove_suffix(1);
+            const bool positive=value.front()!='-' && !value.ends_with('~');
+            for(unsigned i=16;i<20;++i) {
+                const auto it=defaults.find(std::string(kPadKeys[i]));
+                if(it==defaults.end())continue;
+                auto source=std::string_view(it->second);
+                const bool reversed=source.ends_with('~');
+                if(reversed)source.remove_suffix(1);
+                if(source!=axis)continue;
+                const bool forward=positive!=reversed;
+                std::wstring name=i<18?T(L"左摇杆 ",L"Left stick ",L"左スティック ",L"왼쪽 스틱 "):
+                                       T(L"右摇杆 ",L"Right stick ",L"右スティック ",L"오른쪽 스틱 ");
+                if(half)return name+directions[(i%2?0:2)+int(forward)];
+                return name+(i%2?(forward?L"↑↓":L"↓↑"):(forward?L"←→":L"→←"));
+            }
+            for(const auto key:{"lefttrigger","righttrigger"}) {
+                const auto it=defaults.find(key);
+                if(it!=defaults.end() && (it->second==value || (positive && it->second==axis)))
+                    return it->first=="lefttrigger"?L"LT / L2":L"RT / R2";
+            }
+            return std::wstring(T(L"摇杆轴 ",L"Axis ",L"スティック軸 ",L"축 "))+Wide(axis.substr(1))+
+                (half?(positive?L" +":L" −"):positive?L"":T(L"（反向）",L" (inverted)",L"（反転）",L" (반전)"));
+        }
         if(value.front()=='b')return std::wstring(T(L"按键 ",L"Button ",L"ボタン ",L"버튼 "))+Wide(value.substr(1));
-        if(value.front()=='h')return std::wstring(T(L"方向帽 ",L"Hat ",L"ハット ",L"방향 스위치 "))+Wide(value.substr(1));
         return Wide(value);
     }
     std::wstring ShortcutLabel(const Ini& ini,bool state) const {
@@ -488,6 +528,14 @@ struct Dialog final : QDialog {
         return false;
     }
 
+    void hideEvent(QHideEvent* event) override {
+        capture=-1;
+        QDialog::hideEvent(event);
+    }
+    void reject() override {
+        if(isWindow())QDialog::reject();
+        else {for(auto* w=parentWidget();w;w=w->parentWidget())if(auto* outer=qobject_cast<QDialog*>(w)){outer->reject();break;}}
+    }
     void Setup() {
         setWindowTitle(Text(T(L"输入设置",L"Input settings",L"入力設定",L"입력 설정")));
         setAttribute(Qt::WA_QuitOnClose,false);
@@ -552,6 +600,21 @@ struct Dialog final : QDialog {
     }
     ~Dialog() override {qApp->removeEventFilter(this);}
 };
+}
+
+QWidget* InputPanel(QWidget* parent,const fs::path& root,const Game& game,Language lang,bool allowOverride) {
+    auto* pane=new Dialog(parent,root,game,lang);
+    pane->setWindowFlags(Qt::Widget);
+    pane->layout()->setContentsMargins(0,0,0,0);
+    pane->save.hide();
+    pane->cancel.hide();
+    if(!allowOverride)pane->scope.removeItem(1);
+    return pane;
+}
+
+void AppendBindings(QWidget* panel,std::vector<IniEdit>& changes) {
+    const auto& edits=static_cast<Dialog*>(panel)->draft.changes;
+    changes.insert(changes.end(),edits.begin(),edits.end());
 }
 
 #ifdef _WIN32

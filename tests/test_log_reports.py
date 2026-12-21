@@ -33,8 +33,8 @@ class LogReportTests(unittest.TestCase):
         fixture = Path(os.environ['EVAC_REPORT_TEST_EXE'])
         body = self.fixture_archive('--fixture-fault').read_bytes()
         with zipfile.ZipFile(io.BytesIO(body)) as archive:
-            receipt = archive.read('./logs/launcher-exit.txt').decode()
-            evidence = dict(line.split('=', 1) for line in archive.read('./logs/process-at-upload.txt').decode().splitlines())
+            receipt = archive.read('logs/launcher-exit.txt').decode()
+            evidence = dict(line.split('=', 1) for line in archive.read('logs/process-at-upload.txt').decode().splitlines())
         self.assertIn('exit_code_hex=0xc0000409', receipt)
         self.assertIn('launcher_close_shortcut=none', receipt)
         self.assertEqual(evidence['windows_fault'], 'application_error_1000')
@@ -47,10 +47,10 @@ class LogReportTests(unittest.TestCase):
     def test_abrupt_exit_survives_closed_process_handle(self):
         path = self.fixture_archive('--fixture-exit')
         with zipfile.ZipFile(path) as archive:
-            receipt = archive.read('./logs/launcher-exit.txt').decode()
+            receipt = archive.read('logs/launcher-exit.txt').decode()
             self.assertIn('exit_code_hex=0x00004123', receipt)
             self.assertIn('launcher_close_shortcut=controller', receipt)
-            self.assertIn('vkCreateSwapchainKHR enter', archive.read('./logs/stderr.txt').decode())
+            self.assertIn('vkCreateSwapchainKHR enter', archive.read('logs/stderr.txt').decode())
         self.assertEqual(reports.inspect(path.read_bytes())['game'], 'daioujou')
 
     @unittest.skipUnless(os.environ.get('EVAC_REPORT_TEST_EXE'), 'requires compiled report fixture')
@@ -63,8 +63,8 @@ class LogReportTests(unittest.TestCase):
             self.assertTrue(any('fault_module=authored-driver.dll+0x1234' in s for s in summaries))
             self.assertTrue(any('summary_error=' in s for s in summaries))
             self.assertFalse(any(n.endswith(('.dmp', '.bin')) for n in names))
-            self.assertIn('Missing statically compiled', archive.read('./logs/stderr.log').decode())
-            runtime=archive.read('./logs/runtime-at-upload.txt').decode()
+            self.assertIn('Missing statically compiled', archive.read('logs/stderr.log').decode())
+            runtime=archive.read('logs/runtime-at-upload.txt').decode()
             self.assertIn('Windows=', runtime)
             self.assertIn('runtime', runtime)
         self.assertEqual(reports.inspect(body)['game'], 'espgaluda')

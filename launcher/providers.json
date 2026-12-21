@@ -1,0 +1,90 @@
+{
+  "format": 1,
+  "providers": [
+    {
+      "id": "capslock4284.donpachi",
+      "title": "donpachi",
+      "edition": "donpachi",
+      "adapter": "arcade",
+      "repository": "CapsLock4284/DonPachi-Recomp",
+      "directory": "DonPachi-Recomp",
+      "builds": {
+        "windows-x64": "donpachi.exe",
+        "linux-x64": "donpachi"
+      },
+      "rom": "donpachi.zip",
+      "settings": "donpachi.ini",
+      "eeprom": "donpachi.eeprom"
+    },
+    {
+      "id": "capslock4284.dodonpachi",
+      "title": "dodonpachi",
+      "edition": "dodonpachi",
+      "adapter": "arcade",
+      "repository": "CapsLock4284/DoDonPachi-Recomp",
+      "directory": "DoDonPachi-Recomp",
+      "builds": {
+        "windows-x64": "ddonpach.exe",
+        "linux-x64": "ddonpach"
+      },
+      "rom": "ddonpach.zip",
+      "settings": "ddonpach.ini",
+      "eeprom": "ddonpach.eeprom"
+    },
+    {
+      "id": "capslock4284.esprade",
+      "title": "esprade",
+      "edition": "esprade-arcade",
+      "adapter": "arcade",
+      "repository": "CapsLock4284/ESPRaDe-Recomp",
+      "directory": "ESPRaDe-Recomp",
+      "builds": {
+        "windows-x64": "esprade.exe",
+        "linux-x64": "esprade"
+      },
+      "rom": "esprade.zip",
+      "settings": "esprade.ini",
+      "eeprom": "esprade.eeprom"
+    },
+    {
+      "id": "eandis.sdoj",
+      "title": "sdoj",
+      "edition": "sdoj",
+      "adapter": "sdoj",
+      "repository": "eandis/SDOJ-Recomp",
+      "directory": "SDOJ-Recomp",
+      "builds": {
+        "windows-x64": "DoDonPachi SaiDaiOuJou.exe",
+        "linux-x64": "DoDonPachi SaiDaiOuJou"
+      }
+    },
+    {
+      "id": "cerroverb.futari",
+      "title": "futari",
+      "edition": "futari",
+      "adapter": "native",
+      "repository": "cerroverb/futari-linux",
+      "directory": "futari-linux",
+      "builds": {
+        "linux-arm64": "futari",
+        "linux-x64": "futari"
+      },
+      "data": "game_root",
+      "dataMode": "game_data_root"
+    },
+    {
+      "id": "cerroverb.espgaluda2",
+      "title": "espgaluda2",
+      "edition": "espgaluda2",
+      "adapter": "native",
+      "repository": "cerroverb/espgaluda2-recomp",
+      "directory": "espgaluda2-recomp",
+      "builds": {
+        "linux-arm64": "espgaluda2_recomp",
+        "linux-x64": "espgaluda2_recomp"
+      },
+      "data": "game_data",
+      "dataMode": "game_data_root"
+    }
+  ]
+}

@@ -6,8 +6,7 @@ inline fs::path ExternalProgram(const fs::path& root, std::string_view relative)
 #ifdef _WIN32
     return DataChild(root, relative);
 #else
-    auto native = FromUtf8(relative);
-    native.replace_extension();
+    const auto native = FromUtf8(relative);
     const auto direct = DataChild(root, Utf8(native));
     std::error_code error;
     if (fs::is_regular_file(direct, error)) return direct;

@@ -12,6 +12,52 @@
 #endif
 
 namespace cave::launcher {
+bool SharedSdojSave(const Ini& ini) {
+  const auto* value=ini.Get("game.sdoj","shared_save_copy");
+  return value && value->text=="true";
+}
+
+std::string_view LaunchProfile(const fs::path& root,const Ini& ini,const Game& game,
+                               std::string_view profile,const fs::path& data,bool sessionHeld) {
+  if(game.id!="sdoj" || profile!="default" || !SharedSdojSave(ini))return profile;
+  constexpr std::string_view shared="evac-eandis-v1";
+  const auto source=Paths(root,game.id,data.empty()?ini.DataDirectory(game):data);
+  const auto target=Paths(root,game.id,source.data,shared);
+  ValidateOutputs(source);
+  ValidateOutputs(target);
+  const auto base=source.root/"user-data"/"sdoj";
+  if(IsLinkedPath(base.parent_path()) || IsLinkedPath(base) || IsLinkedPath(base/"default") ||
+     IsLinkedPath(base/FromUtf8(shared)))throw std::runtime_error("Cannot share a linked profile");
+  // Never merge two profiles. Publish a complete, separate copy once, under the game lock.
+  if(!fs::is_directory(target.profile)) {
+    std::optional<GameSession> session;
+    if(!sessionHeld)session.emplace(root);
+    const auto staging=base/"evac-eandis-v1-partial";
+    ValidateOutputs(Paths(root,game.id,source.data,"evac-eandis-v1-partial"));
+    fs::create_directories(base);
+    if(!fs::create_directory(staging))throw std::runtime_error("Incomplete SDOJ save copy exists");
+    try {
+      if(fs::exists(source.profile)) {
+        for(const auto& entry:fs::recursive_directory_iterator(source.profile)) {
+          const auto& path=entry.path();
+          if(IsLinkedPath(path))throw std::runtime_error("Cannot copy linked save files");
+          const auto relative=path.lexically_relative(source.profile);
+          if(relative==".profile.lock")continue;
+          if(entry.is_directory())fs::create_directory(staging/relative);
+          else if(entry.is_regular_file())fs::copy_file(path,staging/relative);
+          else throw std::runtime_error("Unsupported SDOJ save file");
+        }
+      }
+      fs::rename(staging,target.profile);
+    } catch(...) {
+      std::error_code ignored;
+      fs::remove_all(staging,ignored);
+      throw;
+    }
+  }
+  return shared;
+}
+
 std::string DetectSdojInputBackend() {
 #ifdef _WIN32
   // Probe once per launch. Keep SDL available even if XInput is missing.

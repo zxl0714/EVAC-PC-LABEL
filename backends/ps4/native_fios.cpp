@@ -1,4 +1,5 @@
 #include "native_fios.h"
+#include "startup_load.h"
 #include "native_content.h"
 #include "native_diagnostics.h"
 #include "native_host_timing.h"
@@ -306,6 +307,7 @@ int Open(const Attr* attr, Handle* output, const char* name, const OpenParams* s
         try { service->files.emplace(id, file); }
         catch (...) { service->file_pool.Release(file->slot); throw; }
         ::new (file->memory) FileMemory{id, 0, file->node->Size()}; *output = id;
+        kt::startup_load.Opened(path);
         std::printf("{\"event\":\"native_fios_open\",\"handle\":%u,\"path\":%s,\"size\":%" PRIu64 "}\n", id, Quote(path).c_str(), file->memory->size);
         return 0;
     });

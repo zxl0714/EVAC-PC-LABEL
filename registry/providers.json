@@ -1,0 +1,55 @@
+{
+  "format": 1,
+  "providers": [],
+  "editions": [],
+  "bundled": [
+    {
+      "id": "capslock4284.donpachi",
+      "repository": "CapsLock4284/DonPachi-Recomp",
+      "builds": {
+        "windows-x64": "donpachi.exe",
+        "linux-x64": "donpachi"
+      }
+    },
+    {
+      "id": "capslock4284.dodonpachi",
+      "repository": "CapsLock4284/DoDonPachi-Recomp",
+      "builds": {
+        "windows-x64": "ddonpach.exe",
+        "linux-x64": "ddonpach"
+      }
+    },
+    {
+      "id": "capslock4284.esprade",
+      "repository": "CapsLock4284/ESPRaDe-Recomp",
+      "builds": {
+        "windows-x64": "esprade.exe",
+        "linux-x64": "esprade"
+      }
+    },
+    {
+      "id": "eandis.sdoj",
+      "repository": "eandis/SDOJ-Recomp",
+      "builds": {
+        "windows-x64": "DoDonPachi SaiDaiOuJou.exe",
+        "linux-x64": "DoDonPachi SaiDaiOuJou"
+      }
+    },
+    {
+      "id": "cerroverb.futari",
+      "repository": "cerroverb/futari-linux",
+      "builds": {
+        "linux-arm64": "futari",
+        "linux-x64": "futari"
+      }
+    },
+    {
+      "id": "cerroverb.espgaluda2",
+      "repository": "cerroverb/espgaluda2-recomp",
+      "builds": {
+        "linux-arm64": "espgaluda2_recomp",
+        "linux-x64": "espgaluda2_recomp"
+      }
+    }
+  ]
+}
