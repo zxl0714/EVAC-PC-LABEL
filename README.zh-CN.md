@@ -41,7 +41,7 @@ EVAC PC LABEL 是一个开源的经典 STG 移植项目。用同一个 PC 启动
 
 | 平台 | 所需文件 | 游戏 |
 | --- | --- | --- |
-| Xbox 360 | 含 `default.xex` 的完整游戏目录 | [虫姬二](docs/GAME_DATA.md#futari) · [ESPGaluda II](docs/GAME_DATA.md#espgaluda2) · [最大往生](docs/GAME_DATA.md#sdoj)（另有 eandis 的 [SDOJ-Recomp](https://github.com/eandis/SDOJ-Recomp)） · [狱门山](docs/GAME_DATA.md#guwange) |
+| Xbox 360 | 含 `default.xex` 的完整游戏目录 | [虫姬二](docs/GAME_DATA.md#futari) · [ESPGaluda II](docs/GAME_DATA.md#espgaluda2) · [最大往生](docs/GAME_DATA.md#sdoj)（另有 eandis 的 [SDOJ-Recomp](https://github.com/eandis/SDOJ-Recomp)） · [狱门山](docs/GAME_DATA.md#guwange)（[切换日语](docs/SETTINGS.md#狱门山游戏语言)） |
 | PS4 | 含 `eboot.bin` 和 `sce_sys/` 的完整游戏目录 | [绊地狱](docs/GAME_DATA.md#ketsui) · [大往生](docs/GAME_DATA.md#daioujou) · [ESP Ra.De. Ψ](docs/GAME_DATA.md#esprade) · [弹铳](docs/GAME_DATA.md#feveron) · [空战之路](docs/GAME_DATA.md#garegga) |
 | PS2 | ISO 或 CHD 光盘镜像 | [ESPGaluda](docs/GAME_DATA.md#espgaluda) · [铸蔷薇](docs/GAME_DATA.md#ibara) · [大往生 (PS2)](docs/GAME_DATA.md#daioujou-ps2) · [R-Type Final](docs/GAME_DATA.md#rtype-final) |
 | 街机 | ROM 压缩包（ZIP）和对应的 Recomp 程序 | [首领蜂](docs/GAME_DATA.md#donpachi)（CapsLock4284 的 [DonPachi Recomp](https://github.com/CapsLock4284/DonPachi-Recomp)） · [怒首领蜂](docs/GAME_DATA.md#dodonpachi)（CapsLock4284 的 [DoDonPachi Recomp](https://github.com/CapsLock4284/DoDonPachi-Recomp)） · [ESP Ra.De.](docs/GAME_DATA.md#esprade-arcade)（CapsLock4284 的 [ESP Ra.De. Recomp](https://github.com/CapsLock4284/ESPRaDe-Recomp)） |

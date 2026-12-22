@@ -89,7 +89,7 @@ Use `[game.daioujou]`, `[game.esprade]`, `[game.feveron]` or `[game.garegga]` fo
 
 ## Guwange language
 
-Choose **English** (default) or **日本語** under **Game settings → Guwange → Game language**. The change takes effect the next time you start Guwange and leaves the launcher language unchanged.
+Click the gear in the top right of the launcher, open **Game settings** and scroll down to **Guwange**. Set **Game language** to **日本語** or **English** (default), then click **Save settings**. The change takes effect the next time you launch Guwange. The launcher language stays the same.
 
 ## Xbox 360 startup logos
 
