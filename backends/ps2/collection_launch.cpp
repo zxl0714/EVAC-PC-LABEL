@@ -204,6 +204,7 @@ const fs::path& CollectionLaunch::Disc()const{return impl->disc;}
 const fs::path& CollectionLaunch::Data()const{return impl->data;}
 const fs::path& CollectionLaunch::Profile()const{return impl->spec.paths.profile;}
 const fs::path& CollectionLaunch::FrameTimes()const{return impl->timings;}
+bool CollectionLaunch::EnglishMenu() const { return impl->settings.english_translation; }
 NativeHostOptions CollectionLaunch::HostOptions()const {
     NativeHostOptions result;
     result.width=impl->settings.window_width;result.height=impl->settings.window_height;

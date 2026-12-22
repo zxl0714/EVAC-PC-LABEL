@@ -7,6 +7,11 @@
 #include <vector>
 
 namespace cave {
+inline constexpr bool SupportsEnglishMenu(std::string_view id) {
+    return id=="futari" || id=="sdoj" || id=="espgaluda2" ||
+            id=="espgaluda" || id=="ibara" || id=="daioujou-ps2";
+}
+
 inline constexpr std::array<std::string_view,16> kButtons{
     "up","down","left","right","south","east","west","north","start","select","l1","r1","l2","r2","l3","r3"};
 inline constexpr std::array<std::string_view,4> kRightStickButtons{
@@ -37,6 +42,7 @@ struct Settings {
     bool guwange_post_swap_wait{true};
     bool guwange_japanese{};
     bool neo{true};
+    bool english_translation{};
     std::string log_level{"info"}, endpoint{"https://xiaolu.life/cave/api/v1"}, nickname{"Player"};
     std::array<Binding,16> keyboard;
     // Opt-in per-title axes: Guwange Xbox 360 mode independently moves Shikigami.

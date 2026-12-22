@@ -353,6 +353,8 @@ def amd_preset_bytes(enabled):
 
 def license_files(selection=GAMES):
     paths = {ROOT / 'third_party/rexglue/LICENSE', ROOT / 'third_party/ps4/THIRD_PARTY_NOTICES.txt'}
+    if 'espgaluda2' in selection:
+        paths.add(ROOT / 'games/espgaluda2/EnglishMenu.NOTICE.txt')
     paths.add(ROOT / 'third_party/rexglue/thirdparty/inja/third_party/include/nlohmann/LICENSE.MIT')
     paths.update((ROOT / 'third_party/ps4/LICENSES').glob('*.txt'))
     for directory in (ROOT / 'third_party/rexglue/thirdparty').iterdir():

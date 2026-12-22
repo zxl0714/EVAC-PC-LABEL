@@ -381,9 +381,12 @@ LibraryRenderer::SettingsResult LibraryRenderer::SettingsPage(QWidget* parent,qu
     const auto section="game."+id;
     const auto name=SettingsGameName(entry,language);
     auto cfg=ResolveSettings(ini,id);
-    if(id=="sdoj" || id=="espgaluda2" || id=="guwange") {
+    const bool hasFrameDelay=id=="sdoj" || id=="espgaluda2" || id=="guwange";
+    if(hasFrameDelay || SupportsEnglishMenu(id)) {
       divider(games);
       games->addWidget(label(name,"group"));
+    }
+    if(hasFrameDelay) {
       QStringList names;
       std::vector<std::string> values;
       const int current=id=="sdoj"?cfg.sdoj_frame_delay:id=="espgaluda2"?cfg.g2_frame_delay:cfg.guwange_post_swap_wait?0:2;
@@ -399,6 +402,13 @@ LibraryRenderer::SettingsResult LibraryRenderer::SettingsPage(QWidget* parent,qu
     if(id=="guwange") {
       bind(combo(games,tr("游戏语言","Game language","ゲーム言語","게임 언어"),{"English","日本語"},cfg.guwange_japanese?1:0),
           section,"language",{"en","ja"});
+    }
+    if(SupportsEnglishMenu(id)) {
+      auto* languageChoice=combo(games,tr("游戏内语言","In-game language","ゲーム内言語","게임 내 언어"),
+          {tr("原版","Original","オリジナル","오리지널"),tr("强制英语","Force English","英語に固定","영어로 고정")},
+          cfg.english_translation?1:0);
+      languageChoice->setObjectName(QString::fromStdString(id+"MenuLanguage"));
+      bind(languageChoice,section,"english_translation",{"false","true"});
     }
     if(id=="sdoj") {
       toggle(games,tr("与 eandis 共享存档副本（实验）","Share a save copy with eandis (experimental)",

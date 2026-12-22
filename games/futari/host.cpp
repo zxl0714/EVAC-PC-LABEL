@@ -1,4 +1,5 @@
 #include "futari_init.h"
+#include "english_menu.h"
 #include "build_metadata.h"
 #include "host.h"
 #include "community_runtime.h"
@@ -28,6 +29,7 @@ private:
     }
     std::string NativeNickname(std::string name) override {return FutariNativeNickname(std::move(name));}
     void OnGameSetup() override {
+        futari::menu::enabled=run().settings.english_translation;
         futari::score::loadOption(run().profile);
         using Package=rex::system::xam::ContentManager::ReadOnlyPackage;
         std::vector<Package> allowed;

@@ -145,6 +145,21 @@ frame_delay = 0
 
 These select the game's internal frame scheduling policy. Total input-to-display latency also depends on the controller and display chain. Explicit settings are preserved; restart the game after changing the value.
 
+## In-game language
+
+Under **Game settings**, select **Original** (default) or **Force English** for each supported EVAC game, then restart the game. This is independent of the launcher language. Set `english_translation = true` in the corresponding section of `user-data/config.ini` to enable it manually.
+
+| Game section | English text |
+| --- | --- |
+| `[game.espgaluda2]` | Xbox 360 menu help, settings, save and replay prompts |
+| `[game.futari]` | Version selection, training, display options, saves, rankings and replay prompts |
+| `[game.sdoj]` | Disc version menu help, training, Challenge objectives, shop and some system prompts. TU 1.01 retains the original text |
+| `[game.espgaluda]` | PS2 memory card, save and replay prompts |
+| `[game.ibara]` | PS2 ship descriptions, options and memory card prompts |
+| `[game.daioujou-ps2]` | PS2 main program menus, controls, saves and replay prompts |
+
+Coverage is partial. Illustrated manuals, story, voice and separate programs such as Death Label stay in the original language. The PS2 option only changes text in memory at boot. It does not modify the disc image or save files.
+
 ## G2 Frame Delay
 
 Set the following in `user-data/config.ini`:
@@ -152,6 +167,7 @@ Set the following in `user-data/config.ini`:
 ```ini
 [game.espgaluda2]
 frame_delay = 0
+english_translation = false
 ```
 
 The default, `0`, presents before waiting for the next VBlank. Choose `1` for the low-latency path or `2` for original timing. Existing explicit settings are preserved. Restart the game after changing it.

@@ -1,5 +1,6 @@
 #include "native_host.h"
 #include "collection_launch.h"
+#include "english_menu.h"
 // Internal static-recompilation bring-up host. The player-facing launch contract
 // is connected only after ISO, input, graphics and save behaviour are verified.
 #include "ps2_runtime.h"
@@ -801,7 +802,8 @@ int main(int argc,char** argv) {
       cave::daioujou_ps2::DiscProgramResult result{};
       try {
         result=cave::daioujou_ps2::RunDiscProgram(configured,host,deathLabelSession,
-            !std::getenv("EVAC_PS2_TEST_ORIGINAL_PAD_TIMING"),configureRuntime);
+            !std::getenv("EVAC_PS2_TEST_ORIGINAL_PAD_TIMING"),configureRuntime,
+            nullptr,{},nullptr,nullptr,collection && collection->EnglishMenu());
       } catch (const std::exception& error) {
         if (!host.RecoverPreviousProgram(error.what())) throw;
       }
@@ -839,6 +841,9 @@ int main(int argc,char** argv) {
     configureRuntime(runtime);
     if(!runtime.initialize(WindowTitle))throw std::runtime_error("PS2 host initialization failed");
     if(!runtime.loadELF(elf.string()))throw std::runtime_error("Boot ELF loading failed");
+    if(collection && collection->EnglishMenu() &&
+       !cave::ps2::menu::Install(CollectionDefinition.id,runtime.memory().getRDRAM()))
+      std::cerr<<"[ps2] English prompts unavailable for this program\n";
 #ifdef EVAC_PS2_RTYPE_FINAL_BANKS
 #if defined(EVAC_RTYPE_BOTH)
     if(europe)RegisterRTypeFinalEuropeStaticModules(runtime);

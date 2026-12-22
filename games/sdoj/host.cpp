@@ -1,4 +1,6 @@
 #include "sdoj_init.h"
+#include "english_menu.h"
+#include <rex/runtime.h>
 #include "build_metadata.h"
 #include "host.h"
 #include "community/sdoj_service.h"
@@ -101,6 +103,9 @@ public:
     }
 private:
     void OnGameSetup() override {
+        if constexpr (!sdoj::kTitleUpdate) {
+            if (run().settings.english_translation) sdoj::menu::Install(*runtime()->memory());
+        }
         const auto test_endpoint=rex::cvar::GetFlagByName("sdoj_community_test_endpoint");
         if(!test_endpoint.empty()) {
             if(!test_endpoint.starts_with("http://127.0.0.1:"))

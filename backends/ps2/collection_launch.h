@@ -20,6 +20,7 @@ public:
     const std::filesystem::path& Profile() const;
     const std::filesystem::path& FrameTimes() const;
     NativeHostOptions HostOptions() const;
+    bool EnglishMenu() const;
     void Complete(int code);
 private:
     class Impl;
