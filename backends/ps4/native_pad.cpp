@@ -143,7 +143,7 @@ struct PadPort {
     kt::input::KeyboardBindings keyboard_bindings{};
     Keyboard keyboard;
     bool keyboard_enabled{};
-    bool left_stick_as_dpad{};
+    bool left_stick_as_dpad{},solo_auto{};
     History history;
     int handle{};
     int source = -2;
@@ -157,7 +157,7 @@ struct PadPort {
         if (physical.device) selected=-3;
         output.connected = selected != -2;
         if (selected != source || physical.device!=source_device) {
-            if (output.connected && connections != 255) { ++connections; }
+            if (output.connected && connections != 255 && (!solo_auto || source==-2)) { ++connections; }
             source = selected;
             source_device=physical.device;
             std::printf("{\"event\":\"native_pad_source\",\"backend\":\"%s\",\"sdl_instance\":%u,\"connected\":%s}\n", selected==-3?"sdl":"keyboard", physical.device, output.connected ? "true" : "false");
@@ -456,17 +456,18 @@ void ConfigureNativePadKeyboard(const std::filesystem::path& path) {
     }
 }
 void ConfigureNativePadSettings(const kt::input::KeyboardBindings& bindings, bool gamepad, double deadzone,
-                                const kt::input::KeyboardBindings& second,bool swap_players,bool left_stick_as_dpad) {
+                                const kt::input::KeyboardBindings& second,bool swap_players,bool left_stick_as_dpad,bool solo,unsigned shift) {
     auto& state = State(); std::lock_guard lock(state.mutex);
     if (state.initialized || state.ports[0].keyboard.owner) { throw std::runtime_error("Input config must precede pad/window initialization"); }
     if (state.diagnostic_circle_hold_ms && bindings['H']) { throw std::runtime_error("Input config key H conflicts with diagnostic Circle hold"); }
-    state.gamepad.Configure(gamepad, deadzone,swap_players);
+    state.ports[0].solo_auto=solo;
+    state.gamepad.Configure(gamepad, deadzone,swap_players,solo,shift);
     state.gamepad.SelectPrimaryOnFirstPress();
     for(auto& port:state.ports)port.left_stick_as_dpad=left_stick_as_dpad;
-    state.ports[1].keyboard_enabled=std::ranges::any_of(second,[](auto mask){return mask!=0;});
+    state.ports[1].keyboard_enabled=!solo && std::ranges::any_of(second,[](auto mask){return mask!=0;});
     state.second_enabled=false;
     ConfigureNativeSecondUser(false);
-    state.ports[1].keyboard_bindings=second;
+    state.ports[1].keyboard_bindings=solo?kt::input::KeyboardBindings{}:second;
     state.ports[0].keyboard_bindings = bindings;
     std::printf("{\"event\":\"native_pad_collection_settings\",\"gamepad\":%s,\"deadzone\":%.6f}\n", gamepad ? "true" : "false", deadzone);
 }

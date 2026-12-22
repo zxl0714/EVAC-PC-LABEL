@@ -1,4 +1,8 @@
 #include "configured_input.h"
+#include "guide.h"
+#include "common/solo_input.h"
+#include <atomic>
+#include <thread>
 #include "input_state.h"
 #include <algorithm>
 #include <array>
@@ -193,46 +197,116 @@ private:
 
 class GamepadDriver final : public InputDriver {
 public:
-    explicit GamepadDriver(double deadzone) : InputDriver(nullptr,10), inner_(nullptr,10), deadzone_(deadzone) {}
+    explicit GamepadDriver(const Settings& settings) : InputDriver(nullptr,10), inner_(nullptr,10),
+        deadzone_(settings.deadzone),solo_(settings.solo_auto),shift_(ShiftMask(settings.stick_shift,true)) {}
     X_STATUS Setup() override { return inner_.Setup(); }
     void OnWindowAvailable(ui::Window* window) override {
         inner_.set_is_active_callback([this]{return is_active();});
         inner_.OnWindowAvailable(window);
     }
     X_RESULT GetCapabilities(uint32_t user,uint32_t flags,X_INPUT_CAPABILITIES* caps) override {
-        return inner_.GetCapabilities(user,flags,caps);
+        if(!solo_)return inner_.GetCapabilities(user,flags,caps);
+        if(user)return X_ERROR_DEVICE_NOT_CONNECTED;
+        auto slot=selected_.load();
+        auto result=inner_.GetCapabilities(slot,flags,caps);
+        return result==X_ERROR_SUCCESS?result:inner_.GetCapabilities(1-slot,flags,caps);
     }
     X_RESULT GetState(uint32_t user,X_INPUT_STATE* state) override {
         const auto begin=InputTraceClock();
-        auto result=inner_.GetState(user,state);
+        if(solo_ && user)return X_ERROR_DEVICE_NOT_CONNECTED;
+        if(!state)return X_ERROR_BAD_ARGUMENTS;
+        std::lock_guard guard(poll_lock_);
+        auto result=X_RESULT(X_ERROR_DEVICE_NOT_CONNECTED);
+        if(solo_) {
+            X_INPUT_STATE ports[2]{};
+            X_RESULT status[2]{};
+            for(unsigned i=0;i<2;++i) {
+                status[i]=inner_.GetState(i,&ports[i]);
+                const auto& g=ports[i].gamepad;
+                route_.Sample(i,status[i]==X_ERROR_SUCCESS,g.buttons,g.thumb_lx,g.thumb_ly,
+                              g.thumb_rx,g.thumb_ry,g.left_trigger,g.right_trigger);
+            }
+            if(status[route_.primary]!=X_ERROR_SUCCESS)route_.primary=1-route_.primary;
+            selected_=route_.primary;
+            result=status[route_.primary];
+            *state=ports[route_.primary];
+        } else result=inner_.GetState(user,state);
         ObservePoll(user,begin);
         if (result==X_ERROR_SUCCESS && state) {
             auto [lx,ly]=ApplyDeadzone(state->gamepad.thumb_lx,state->gamepad.thumb_ly,deadzone_);
             auto [rx,ry]=ApplyDeadzone(state->gamepad.thumb_rx,state->gamepad.thumb_ry,deadzone_);
+            unsigned buttons=state->gamepad.buttons;
+            const unsigned port=solo_?selected_.load():user;
+            if(port<guide_down_.size()) {
+                bool down=(buttons&X_INPUT_GAMEPAD_GUIDE)!=0;
+                if(down && !guide_down_[port].exchange(true) && !Guide::Active())OpenGuide(port);
+                if(!down)guide_down_[port]=false;
+            }
+            buttons&=~X_INPUT_GAMEPAD_GUIDE;
+            if(buttons&shift_) {
+                ShiftDirections<int16_t>(buttons,true,0,-32768,32767,lx,ly,rx,ry);
+                buttons&=~(shift_|15u);
+            }
+            state->gamepad.buttons=uint16_t(buttons);
             state->gamepad.thumb_lx=lx; state->gamepad.thumb_ly=ly;
             state->gamepad.thumb_rx=rx; state->gamepad.thumb_ry=ry;
         }
         return result;
     }
-    X_RESULT SetState(uint32_t user,X_INPUT_VIBRATION* vibration) override {return inner_.SetState(user,vibration);}
+    X_RESULT SetState(uint32_t user,X_INPUT_VIBRATION* vibration) override {
+        if(solo_ && user)return X_ERROR_DEVICE_NOT_CONNECTED;
+        return inner_.SetState(solo_?selected_.load():user,vibration);
+    }
     X_RESULT GetKeystroke(uint32_t user,uint32_t flags,X_INPUT_KEYSTROKE* stroke) override {
-        return inner_.GetKeystroke(user,flags,stroke);
+        if(solo_ && user!=0 && user!=0xff)return X_ERROR_DEVICE_NOT_CONNECTED;
+        auto result=inner_.GetKeystroke(solo_?selected_.load():user,flags,stroke);
+        if(solo_ && result==X_ERROR_SUCCESS && stroke)stroke->user_index=0;
+        return result;
     }
 private:
     sdl::SDLInputDriver inner_;
     double deadzone_;
+    bool solo_;
+    unsigned shift_;
+    std::mutex poll_lock_;
+    SoloInput route_;
+    std::atomic<unsigned> selected_{};
+    std::array<std::atomic_bool,4> guide_down_{};
+    std::jthread monitor_;
+    void OpenGuide(unsigned port) {
+        // Some titles stop polling XInput during XN_SYS_UI. Read the release
+        // and second press independently, only while the Guide is active.
+        if(monitor_.joinable()){monitor_.request_stop();monitor_.join();}
+        if(!Guide::Change(Guide::Action::Open))return;
+        monitor_=std::jthread([this,port](std::stop_token stop) {
+            bool released=false;
+            while(!stop.stop_requested() && Guide::Active()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(16));
+                if(stop.stop_requested() || !Guide::Active())break;
+                X_INPUT_STATE pad{};
+                const bool lost=inner_.GetState(port,&pad)!=X_ERROR_SUCCESS;
+                const bool pressed=(pad.gamepad.buttons&X_INPUT_GAMEPAD_GUIDE)!=0;
+                if(lost || (released && pressed)) {
+                    guide_down_[port]=pressed;
+                    Guide::Change(Guide::Action::Close);
+                    break;
+                }
+                if(!pressed)released=true;
+            }
+        });
+    }
 };
 }
 std::unique_ptr<rex::system::IInputSystem> CreateConfiguredInput(const Settings& settings,bool tool_mode) {
     if (tool_mode) throw std::runtime_error("Configured player input must not initialize in tool mode");
     auto input=std::make_unique<rex::input::InputSystem>(nullptr);
     if (settings.gamepad_enabled) {
-        auto pad=std::make_unique<GamepadDriver>(settings.deadzone);
+        auto pad=std::make_unique<GamepadDriver>(settings);
         if (pad->Setup()!=X_STATUS_SUCCESS) throw std::runtime_error("SDL gamepad setup failed");
         input->AddDriver(std::move(pad));
-        if(settings.swap_players)input->SelectPrimaryController(1);
+        if(settings.swap_players && !settings.solo_auto)input->SelectPrimaryController(1);
     }
-    const unsigned players=settings.HasSecondKeyboardPlayer()?2:1;
+    const unsigned players=!settings.solo_auto && settings.HasSecondKeyboardPlayer()?2:1;
     for(unsigned slot=0;slot<players;++slot) {
         auto keyboard=std::make_unique<KeyboardDriver>(settings,slot);
         keyboard->Setup(); input->AddDriver(std::move(keyboard));

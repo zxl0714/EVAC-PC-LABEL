@@ -46,6 +46,8 @@ struct Settings {
     const auto& KeyboardRightStick(bool player_two) const {
         return player_two ? keyboard_p2_right_stick : keyboard_right_stick;
     }
+    bool solo_auto{};
+    unsigned stick_shift{}; // 0 off, 1 L3, 2 R3, 3 L1, 4 R1
     bool HasSecondKeyboardPlayer() const;
 };
 std::string WithPackageDisplayDefaults(const fs::path& root, std::string snapshot);
@@ -60,6 +62,7 @@ Settings PreviewSharedPreferences(std::string_view before, DisplaySelection disp
 void SaveSharedPreferences(const fs::path& root, std::string_view before, DisplaySelection display, std::string_view nickname);
 Settings ParseSettings(std::string_view text, std::string_view game_id);
 Settings LoadSettings(const fs::path& path, std::string_view game_id);
+Binding XboxGuideBinding(const Ini& ini,std::string_view game={});
 std::uint16_t KeyCode(std::string_view name);
 std::string KeyName(std::uint16_t code);
 bool ValidUtf8(std::string_view value);

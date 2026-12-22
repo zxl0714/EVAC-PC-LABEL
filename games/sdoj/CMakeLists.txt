@@ -57,7 +57,7 @@ if(CAVE_BUILD_GAME)
 
     function(add_sdoj_edition target generated update)
         include("${generated}/default/sources.cmake")
-        add_executable(${target} WIN32 host.cpp latency/host.cpp community/guest_hooks.cpp
+        add_executable(${target} WIN32 host.cpp music_menu.cpp latency/host.cpp community/guest_hooks.cpp
             diagnostics/input_trace.cpp diagnostics/render_trace.cpp diagnostics/latency_trace.cpp
             diagnostics/logic_trace.cpp diagnostics/test_pad.cpp diagnostics/audio_trace.cpp
             performance/native_wait.cpp ${GENERATED_SOURCES})

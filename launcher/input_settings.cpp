@@ -50,7 +50,8 @@ struct Draft {
 
 struct Dialog final : QDialog {
     QTableWidget list;
-    QComboBox device_control,player_control,scope;
+    QComboBox device_control,player_control,scope,player_mode;
+    QWidget* routing{};
     QRadioButton keyboard_tab,controller_tab;
     QLabel status;
     QPushButton bind,clear,reset,swap,save,cancel;
@@ -62,6 +63,18 @@ struct Dialog final : QDialog {
     bool game_only{},controller{},saved{},player_two{};
     int capture=-1;
     Settings keyboard_settings;
+    Binding guide;
+    unsigned shift{};
+    std::string shiftSource;
+    static constexpr std::array shiftSlots{0u,14u,15u,10u,11u};
+    static constexpr std::array shiftNames{"off","l3","r3","l1","r1"};
+    bool GuideRow(unsigned row) const {
+        return !controller && !player_two && (!game_only || game.backend=="xbox360") && row==(ExtraKeys()?20u:16u);
+    }
+    bool ShiftRow(unsigned row) const {return controller && row==GameRowCount()-1;}
+    std::string BindingSection(unsigned row) const {
+        return Section(GuideRow(row)?"shortcuts":KeyboardCategory(player_two));
+    }
     PadMap defaults,pad;
     std::unique_ptr<InputDevices> input;
     std::vector<InputDevices::Device> devices;
@@ -86,11 +99,13 @@ struct Dialog final : QDialog {
     bool ExtraKeys() const {return game_only && game.id=="guwange";}
     static std::string_view KeyboardCategory(bool second) {return second?"keyboard_p2":"keyboard";}
     const Binding& KeyboardBinding(unsigned row) const {
+        if(GuideRow(row))return guide;
         return row<16?keyboard_settings.Keyboard(player_two)[row]:keyboard_settings.KeyboardRightStick(player_two)[row-16];
     }
     unsigned GameRowCount() const {
-        if(controller)return !game_only || game.backend=="ps4"?21:20;
-        return ExtraKeys()?20:16;
+        if(controller)return !game_only || game.backend=="xbox360"?23:game.backend=="ps4"?22:21;
+        const unsigned keys=ExtraKeys()?20:16;
+        return keys+GuideRow(keys);
     }
     bool ShowExit() const {return !game_only && (controller || !player_two);}
     unsigned RowCount() const {return GameRowCount()+(ShowExit()?2:0);}
@@ -98,10 +113,17 @@ struct Dialog final : QDialog {
     bool ShortcutRow(unsigned row) const {return ExitRow(row) || StateRow(row);}
     bool ExitRow(unsigned row) const {return ShowExit() && row==GameRowCount();}
     static bool Analog(unsigned row){return row>=16 && row<20;}
-    std::string_view Key(unsigned row) const {return row<16?kButtons[row]:kRightStickButtons[row-16];}
+    std::string_view Key(unsigned row) const {if(GuideRow(row))return "xbox_guide";return row<16?kButtons[row]:kRightStickButtons[row-16];}
     std::wstring Label(unsigned row) const {
         if(StateRow(row))return T(L"PS2 即时存档菜单",L"PS2 save state menu",L"PS2 クイックセーブメニュー",L"PS2 빠른 저장 메뉴");
         if(ExitRow(row))return T(L"退出游戏",L"Exit game",L"ゲーム終了",L"게임 종료");
+        if(GuideRow(row))return L"Xbox Guide";
+        if(ShiftRow(row))return T(L"按住该键将左摇杆临时视为右摇杆",L"Hold to use the left stick as the right stick",L"押している間は左スティックを右スティックとして使用",L"누르는 동안 왼쪽 스틱을 오른쪽 스틱으로 사용");
+        if(controller && Analog(row)) {
+            const auto stick=row<18?T(L"左摇杆",L"Left stick",L"左スティック",L"왼쪽 스틱"):
+                                    T(L"右摇杆",L"Right stick",L"右スティック",L"오른쪽 스틱");
+            return std::wstring(stick)+(row%2?L" ↑↓":L" ←→");
+        }
         return GameLabel(row);
     }
     std::wstring GameLabel(unsigned row) const {
@@ -123,6 +145,7 @@ struct Dialog final : QDialog {
             return (game_only && game.backend=="xbox360"?xbox:other)[row-10];
         }
         case 20:return T(L"触控板",L"Touchpad",L"タッチパッド",L"터치패드");
+        case 21:return L"Xbox Guide";
         default:
             if(controller) {
                 const std::array axes{T(L"左摇杆 向右 →",L"Left stick X →",L"左スティック X →",L"왼쪽 스틱 X →"),T(L"左摇杆 向下 ↓",L"Left stick Y ↓",L"左スティック Y ↓",L"왼쪽 스틱 Y ↓"),
@@ -229,21 +252,32 @@ struct Dialog final : QDialog {
         } else {
             keyboard_settings=game_only?ResolveSettings(ini,game.id):ResolveSharedSettings(ini);
         }
+        const auto cfg=game_only?ResolveSettings(ini,game.id):ResolveSharedSettings(ini);
+        player_mode.setCurrentIndex(cfg.solo_auto?1:0);
+        shift=cfg.stick_shift;
+        shiftSource=shift && controller?StickModifier(ini,game_only?game.id:std::string_view{},guid):std::string{};
+        guide=XboxGuideBinding(ini,game_only?game.id:std::string_view{});
         list.setUpdatesEnabled(false);
         list.setRowCount(int(RowCount()));
         list.setColumnHidden(2,!game_only);
+        if(controller && GameRowCount()>20)list.setRowHidden(20,game_only && game.backend=="xbox360");
+        else if(RowCount()>20)list.setRowHidden(20,false);
         for(unsigned row=0;row<RowCount();++row) {
             list.setItem(int(row),0,new QTableWidgetItem(Text(Label(row))));
             std::wstring value;
             if(ShortcutRow(row))value=ShortcutLabel(ini,StateRow(row));
-            else if(controller) {
+            else if(ShiftRow(row)) {
+                const auto found=shift?pad.find(std::string(kPadKeys[shiftSlots.at(shift)])):pad.end();
+                value=!shiftSource.empty()?PadLabel(shiftSource):found==pad.end()?L"—":PadLabel(found->second);
+            } else if(controller) {
                 const auto found=pad.find(std::string(kPadKeys[row]));
                 value=PadLabel(found==pad.end()?std::string_view{}:found->second);
             } else value=KeyboardBinding(row).keys.empty()?L"—":Wide(KeyboardBinding(row).text);
             list.setItem(int(row),1,new QTableWidgetItem(Text(value)));
             std::wstring source;
             if(game_only) {
-                const auto* override_value=controller?ini.Get(Section("controller"),guid):ini.Get(Section(KeyboardCategory(player_two)),Key(row));
+                const bool override_value=ShiftRow(row)?(ini.Get(Section("stick_modifier"),guid) || ini.Get(Section("gamepad"),"stick_shift")):
+                    (controller?ini.Get(Section("controller"),guid):ini.Get(BindingSection(row),Key(row)))!=nullptr;
                 source=override_value?T(L"本游戏",L"This game",L"このゲーム",L"이 게임"):T(L"继承",L"Inherited",L"共通設定",L"공통 설정");
             }
             list.setItem(int(row),2,new QTableWidgetItem(Text(source)));
@@ -275,6 +309,7 @@ struct Dialog final : QDialog {
         devices=std::move(connected);
         const auto ini=draft.Preview();
         const bool swapped=Swapped(ini);
+        const bool solo=(game_only?ResolveSettings(ini,game.id):ResolveSharedSettings(ini)).solo_auto;
         const auto mappings=ControllerMappings(ini,game_only?game.id:std::string_view{});
         const auto eligible=[&](const auto& device){return device.gamepad || mappings.contains(device.guid);};
         for(auto& id:seats) {
@@ -289,7 +324,7 @@ struct Dialog final : QDialog {
         }
         // A single device can change sides per game. Always allow undoing a swap.
         const bool can_swap=game_only ? (seats[0] || seats[1]) : (seats[0] && seats[1]);
-        swap.setEnabled(swapped || can_swap);
+        swap.setEnabled(!solo && (swapped || can_swap));
         int choice=-1;
         const QSignalBlocker block(device_control);
         device_control.clear();
@@ -297,7 +332,7 @@ struct Dialog final : QDialog {
             const auto& device=devices[index];
             auto name=Wide(device.name);
             for(unsigned seat=0;seat<seats.size();++seat)if(seats[seat]==device.id)
-                name=std::to_wstring(ControllerPort(seat,swapped)+1)+L"P · "+name;
+                name=(solo?std::wstring(L"1P · "):std::to_wstring(ControllerPort(seat,swapped)+1)+L"P · ")+name;
             device_control.addItem(Text(name));
             if(device.id==selected_device || (choice<0 && device.guid==last_guid))choice=int(index);
         }
@@ -311,6 +346,7 @@ struct Dialog final : QDialog {
         capture=-1;controller=pad_mode;
         device_control.setVisible(controller);
         swap.setVisible(controller);
+        routing->setVisible(controller);
         player_control.setVisible(!controller);
         if(controller && !input && device_error.empty()) {
             try {input=std::make_unique<InputDevices>();input->Update();}
@@ -351,7 +387,7 @@ struct Dialog final : QDialog {
             const auto& [section,key]=address;
             const bool exit_binding=section==kExitControllerSection || section==kStateMenuController || (section=="collection" &&
                 (key==kStateMenuKey || key==kExitKeySetting || key==kPreviousExitKeySetting || key==kExitButtonsSetting));
-            if(section==keyboard || section==second || section==controllers || (section==Section("gamepad") && key=="swap_players") || (!game_only && exit_binding))
+            if(section==Section("stick_modifier") || (section==Section("shortcuts") && (key=="xbox_guide" || key=="stick_shift")) || section==keyboard || section==second || section==controllers || (section==Section("gamepad") && (key=="swap_players" || key=="solo_auto" || key=="stick_shift")) || (!game_only && exit_binding))
                 edits.push_back({address.first,address.second,{},true});
         }
         ApplyBindings(row,edits);
@@ -359,8 +395,28 @@ struct Dialog final : QDialog {
     void MoveStatus(const std::wstring& key,unsigned row,const std::wstring& released) {
         Status(key+L"  →  "+Label(row)+T(L"  ·  原位置 ",L"  ·  Moved from ",L"  ·  移動元 ",L"  ·  이전 위치 ")+released);
     }
+    void SetShift(std::string source,int row) {
+        unsigned slot=0;
+        if(!source.empty()) {
+            // A physical mapping must be available to construct the child's
+            // SDL hint, including for a previously unconfigured device.
+            if(!ControllerMappings(draft.Preview(),game_only?game.id:std::string_view{}).contains(guid))
+                draft.Put(Section("controller"),guid,SerializePadMap(pad));
+            slot=shift?shift:1;
+            if(!shift)for(unsigned i=1;i<shiftSlots.size();++i) {
+                const auto found=pad.find(std::string(kPadKeys[shiftSlots[i]]));
+                if(found==pad.end() || found->second==source){slot=i;break;}
+            }
+        }
+        draft.Put(Section("stick_modifier"),guid,source.empty()?"none":source,source.empty() && !game_only);
+        const auto inherited=game_only?ResolveSharedSettings(draft.Preview()).stick_shift:0u;
+        draft.Put(Section("gamepad"),"stick_shift",{},true);
+        draft.Put(Section("shortcuts"),"stick_shift",shiftNames.at(slot),slot==inherited);
+        Refresh(row);
+    }
     void SetPad(unsigned row,std::string source) {
         if(guid.empty())return;
+        if(ShiftRow(row)){SetShift(std::move(source),int(row));return;}
         auto map=pad;
         const auto target=std::string(kPadKeys[row]);
         std::wstring released;
@@ -390,7 +446,7 @@ struct Dialog final : QDialog {
                 L"Tap one input, or hold one and press another",L"1つ押して離すか、押したまま別の入力を押してください",L"한 번 눌렀다 떼거나, 누른 채로 다른 입력을 누르세요"));
             return;
         }
-        Status(controller && Analog(capture)?Label(capture)+T(L"，请按箭头拨动",L" · Move in the shown direction",L" · 矢印の方向に操作",L" · 표시된 방향으로 움직이세요"):
+        Status(controller && Analog(capture)?GameLabel(capture)+T(L"，请按箭头拨动",L" · Move in the shown direction",L" · 矢印の方向に操作",L" · 표시된 방향으로 움직이세요"):
             std::wstring(T(L"按下要绑定的键 · Esc 取消",L"Press an input · Esc cancels",L"入力してください · Esc で取消",L"입력하세요 · Esc로 취소")));
     }
     void SetShortcutBinding(int row,std::string value) {
@@ -415,13 +471,13 @@ struct Dialog final : QDialog {
         if(name.empty()){Status(T(L"此键不可绑定",L"This key cannot be bound",L"このキーは割り当てできません",L"이 키는 지정할 수 없습니다"));return;}
         const auto row=unsigned(std::exchange(capture,-1));
         try {
-            const auto section=Section(KeyboardCategory(player_two));
+            const auto section=BindingSection(row);
             std::vector<IniEdit> edits{{section,std::string(Key(row)),name}};
             std::wstring released;
             const auto move=[&](const Settings& settings,std::string_view game_id,bool overrides_only) {
                 const std::string prefix=game_id.empty()?"":"game."+std::string(game_id)+".";
                 for(bool second:{false,true}) for(unsigned i=0;i<(game_id=="guwange"?20u:16u);++i) {
-                    if(second==player_two && i==row)continue;
+                    if(!GuideRow(row) && second==player_two && i==row)continue;
                     const auto& binding=i<16?settings.Keyboard(second)[i]:settings.KeyboardRightStick(second)[i-16];
                     if(overrides_only && !binding.section.starts_with(prefix))continue;
                     if(std::ranges::find(binding.keys,code)==binding.keys.end())continue;
@@ -430,16 +486,22 @@ struct Dialog final : QDialog {
                         if(!remaining.empty())remaining+=", ";
                         remaining+=KeyName(key);
                     }
-                    edits.push_back({prefix+std::string(KeyboardCategory(second)),std::string(Key(i)),
+                    edits.push_back({prefix+std::string(KeyboardCategory(second)),std::string(i<16?kButtons[i]:kRightStickButtons[i-16]),
                                      remaining.empty()?"none":std::move(remaining)});
                     released=(second?L"2P ":L"1P ")+GameLabel(i);
                 }
             };
+            if(!GuideRow(row) && (!game_only || game.backend=="xbox360") &&
+               std::ranges::find(guide.keys,code)!=guide.keys.end()) {
+                edits.push_back({Section("shortcuts"),"xbox_guide","none"});
+                released=L"Xbox Guide";
+            }
             move(keyboard_settings,game_only?game.id:std::string_view{},false);
             if(!game_only) {
                 const auto ini=draft.Preview();
                 for(const auto& title:Catalogue()) {
                     const auto scope="game."+std::string(title.id)+"."+section;
+                    if(GuideRow(row) && title.backend!="xbox360")continue;
                     if(!ini.Get(scope,Key(row)))move(ResolveSettings(ini,title.id),title.id,true);
                 }
             }
@@ -467,11 +529,32 @@ struct Dialog final : QDialog {
                 }
             } else {
                 bool matched=false;
+                if(!shiftSource.empty() && PadSourceActive(shiftSource,state,false) &&
+                   !PadSourceActive(shiftSource,previous,false)) {
+                    Status(PadLabel(shiftSource)+L"  →  "+Label(GameRowCount()-1));
+                    matched=true;
+                }
                 for(unsigned row=0;row<kPadKeys.size();++row) {
                     const auto mapped=pad.find(std::string(kPadKeys[row]));
+                    if(!shiftSource.empty() && mapped!=pad.end() && mapped->second==shiftSource)continue;
+                    if(mapped!=pad.end() && Analog(row)) {
+                        const int direction=StickDirection(mapped->second,state);
+                        if(direction && direction!=StickDirection(mapped->second,previous)) {
+                            const bool physicalPositive=(direction>0)!=mapped->second.ends_with('~');
+                            auto axis=mapped->second;
+                            if(axis.ends_with('~'))axis.pop_back();
+                            const auto stick=row<18?T(L"左摇杆 ",L"Left stick ",L"左スティック ",L"왼쪽 스틱 "):
+                                T(L"右摇杆 ",L"Right stick ",L"右スティック ",L"오른쪽 스틱 ");
+                            const auto logical=(row%2?0u:2u)+unsigned(direction>0);
+                            Status(PadLabel((physicalPositive?"+":"-")+axis)+L"  →  "+stick+GameLabel(logical));
+                            matched=true;
+                        }
+                        continue;
+                    }
                     if(mapped!=pad.end() && PadSourceActive(mapped->second,state,row==12 || row==13) &&
                        !PadSourceActive(mapped->second,previous,row==12 || row==13)) {
-                        Status(PadLabel(mapped->second)+L"  →  "+Label(row));matched=true;
+                        const bool modifier=shiftSource.empty() && shift && row==shiftSlots.at(shift);
+                        Status(PadLabel(mapped->second)+L"  →  "+(modifier?Label(GameRowCount()-1):GameLabel(row)));matched=true;
                     }
                 }
                 if(!matched)if(const auto source=CapturePad(previous,state,previous,false,false);!source.empty())
@@ -487,7 +570,7 @@ struct Dialog final : QDialog {
         if(ShortcutRow(row))SetShortcutBinding(row,"none");
         else if(controller)SetPad(row,{});
         else {
-            const std::array edits{IniEdit{Section(KeyboardCategory(player_two)),std::string(Key(row)),"none"}};
+            const std::array edits{IniEdit{BindingSection(row),std::string(Key(row)),"none"}};
             ApplyBindings(row,edits);
         }
     }
@@ -553,10 +636,24 @@ struct Dialog final : QDialog {
         player_control.addItem(Text(T(L"玩家 2（2P）",L"Player 2",L"プレイヤー 2",L"플레이어 2")));
         swap.setText(Text(T(L"交换 1P / 2P",L"Swap 1P / 2P",L"1P / 2P 入替",L"1P / 2P 교체")));
         inputs->addWidget(&player_control);inputs->addWidget(&device_control,1);inputs->addWidget(&swap);
+        routing=new QWidget(this);
+        auto* controls=new QHBoxLayout(routing);
+        controls->setContentsMargins(0,0,0,0);
+        player_mode.addItem(Text(T(L"默认分配",L"Default ports",L"通常割り当て",L"기본 배정")));
+        player_mode.addItem(Text(T(L"单人 · 自动切换 1P",L"Solo · Auto 1P",L"一人用 · 1P 自動切替",L"1인 플레이 · 1P 자동 전환")));
+        controls->addWidget(&player_mode,1);
+        column->addWidget(routing);
+        connect(&player_mode,&QComboBox::activated,this,[this](int i){Guard([&]{
+            capture=-1;
+            const bool inherited=game_only && ResolveSharedSettings(draft.Preview()).solo_auto;
+            draft.Put(Section("gamepad"),"solo_auto",i?"true":"false",bool(i)==inherited);
+            Scan(true);Refresh(SelectedRow());
+        });});
         list.setColumnCount(3);
         list.setHorizontalHeaderLabels({Text(T(L"操作",L"Action",L"操作",L"동작")),Text(T(L"绑定",L"Binding",L"割り当て",L"지정된 입력")),
                                         Text(T(L"来源",L"Source",L"適用範囲",L"적용 범위"))});
         list.verticalHeader()->hide();
+        list.verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
         list.horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
         list.setSelectionBehavior(QAbstractItemView::SelectRows);
         list.setSelectionMode(QAbstractItemView::SingleSelection);

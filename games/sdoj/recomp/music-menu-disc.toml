@@ -1,0 +1,31 @@
+# Xbox 360 mode, original disc. The native menu owns navigation, drawing
+# and saving. Extend its row array before initialization.
+[[midasm_hook]]
+address = 0x82125350
+name = "SdojMusicRows"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x821258BC
+name = "SdojMusicLoaded"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x82125E9C
+name = "SdojMusicChanged"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x8214333C
+name = "SdojMusicLabelId"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x82143360
+name = "SdojMusicLabel"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x82143630
+name = "SdojMusicChoices"
+registers = ["context", "memory"]

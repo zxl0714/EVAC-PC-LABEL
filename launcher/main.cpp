@@ -77,6 +77,14 @@ using cave::launcher::MenuKey;
 #pragma comment(linker,"/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 using namespace cave::launcher;
 namespace {
+// SDL opens on the primary display. Use physical pixels even at fractional DPI.
+SdojDesktop SdojFullscreenMode() {
+  DEVMODEW mode{};
+  mode.dmSize=sizeof(mode);
+  if(EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&mode))
+    return {mode.dmPelsWidth,mode.dmPelsHeight};
+  return {unsigned(GetSystemMetrics(SM_CXSCREEN)),unsigned(GetSystemMetrics(SM_CYSCREEN))};
+}
 constexpr UINT kInspectionDone=WM_APP+5;
 constexpr UINT kWorkDone=WM_APP+1;
 constexpr UINT kCopyProgress=WM_APP+2;
@@ -1402,7 +1410,7 @@ class App : public RunningGame {
             task->launch=cave::launcher::PrepareArcadeRecomp(*arcade,root,ini,profile,data);
             task->arcade_fullscreen=ResolveSharedSettings(ini).fullscreen;
           }
-          else if(task->external)task->launch=cave::launcher::PrepareSdojRecomp(root,ini,data,GetDpiForSystem(),profile);
+          else if(task->external)task->launch=cave::launcher::PrepareSdojRecomp(root,ini,data,GetDpiForSystem(),profile,SdojFullscreenMode());
           else task->launch=PrepareLaunch(FindGame(id),root,ini,LaunchProfile(root,ini,FindGame(id),profile,data),data);
           auto shortcuts=ReadGameExitShortcuts(ini,root,id);
           if(shortcuts.keyboard[0] || !shortcuts.buttons.empty() || !shortcuts.controller_bindings.empty())
@@ -2439,7 +2447,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
       LaunchSpec spec;
       if(provider)spec=PrepareNativeWindows(*provider,options.root,ini,options.profile,options.data,options.watch);
       else if(arcade)spec=cave::launcher::PrepareArcadeRecomp(*arcade,options.root,ini,options.profile,options.data);
-      else if(eandis)spec=cave::launcher::PrepareSdojRecomp(options.root,ini,options.data,GetDpiForSystem(),options.profile);
+      else if(eandis)spec=cave::launcher::PrepareSdojRecomp(options.root,ini,options.data,GetDpiForSystem(),options.profile,SdojFullscreenMode());
       else spec=PrepareLaunch(FindGame(options.game),options.root,ini,
           LaunchProfile(options.root,ini,FindGame(options.game),options.profile,options.data),options.data);
       if(playback)xbox=StageSdojReplay(spec.paths,options.watch);

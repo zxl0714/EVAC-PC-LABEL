@@ -22,7 +22,7 @@ public:
     SdlGamepad(const SdlGamepad&) = delete;
     SdlGamepad& operator=(const SdlGamepad&) = delete;
     void Initialize();
-    void Configure(bool enabled, double deadzone, bool swap_players=false);
+    void Configure(bool enabled, double deadzone, bool swap_players=false, bool solo=false, unsigned shift=0);
     void SelectPrimaryOnFirstPress();
     void PrimaryKeyboardPressed();
     void Focus(bool focused);

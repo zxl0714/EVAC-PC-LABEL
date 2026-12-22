@@ -13,6 +13,7 @@ namespace cave::launcher {
 bool SharedSdojSave(const Ini& ini);
 std::string_view LaunchProfile(const fs::path& root,const Ini& ini,const Game& game,
                                std::string_view profile,const fs::path& data,bool sessionHeld=false);
+bool SdojRecompHasRenderScale(const fs::path& directory);
 bool SdojRecompHasInputBackend(const fs::path& directory);
 std::string DetectSdojInputBackend();
 
@@ -59,8 +60,11 @@ inline std::string RecompKey(const Binding& binding) {
   }
 }
 
+struct SdojDesktop { unsigned width{}, height{}; };
+
 inline LaunchSpec PrepareSdojRecomp(const fs::path& root,const Ini& ini,const fs::path& data_override,
-                                    unsigned display_dpi,std::string_view profile="default") {
+                                    unsigned display_dpi,std::string_view profile="default",
+                                    SdojDesktop desktop={}) {
   const auto& game=FindGame("sdoj");
   if(!PackageIncludesGame(root,game.id))throw std::runtime_error("This build does not include this game");
   LaunchSpec launch;
@@ -74,12 +78,25 @@ inline LaunchSpec PrepareSdojRecomp(const fs::path& root,const Ini& ini,const fs
   launch.controller_mapping_hint=ControllerMappingHint(ini,game.id);
 
   const auto settings=ResolveSettings(ini,game.id);
-  // The upstream SDL window accepts logical units while EVAC stores pixels.
-  const auto dpi=display_dpi?display_dpi:96u;
+  // Only windowed SDL dimensions are logical. In fullscreen use the
+  // current display mode, independent of the saved window preset.
+  const auto dpi=display_dpi ? display_dpi : 96u;
   const auto logical=[dpi](unsigned pixels) {return (pixels*96u+dpi/2)/dpi;};
+  if(!settings.fullscreen)
+    desktop={logical(settings.window_width),logical(settings.window_height)};
+  else if(!desktop.width || !desktop.height)
+    desktop={settings.window_width,settings.window_height};
   const auto add=[&](std::string argument){launch.arguments.push_back(FromUtf8(argument).native());};
   // Only an explicit launcher override takes precedence over upstream settings.
 #ifdef _WIN32
+  // The native game draws at 720p. Scale before presentation on high-resolution
+  // displays, keeping upstream overrides and capping automatic scaling at 4K.
+  if(settings.fullscreen) {
+    const unsigned scale=desktop.width>=3840 && desktop.height>=2160 ? 3u :
+                         desktop.width>=2560 && desktop.height>=1440 ? 2u : 1u;
+    if(scale>1 && !SdojRecompHasRenderScale(launch.executable.parent_path()))
+      add("--resolution_scale="+std::to_string(scale));
+  }
   const auto backend=SdojInputBackend(ini);
   if(!backend.empty())add("--input_backend="+backend);
   else
@@ -87,8 +104,8 @@ inline LaunchSpec PrepareSdojRecomp(const fs::path& root,const Ini& ini,const fs
   if(!SdojRecompHasInputBackend(launch.executable.parent_path()))
     add("--input_backend="+DetectSdojInputBackend());
   add(settings.fullscreen?"--fullscreen=true":"--fullscreen=false");
-  add("--window_width="+std::to_string(logical(settings.window_width)));
-  add("--window_height="+std::to_string(logical(settings.window_height)));
+  add("--window_width="+std::to_string(desktop.width));
+  add("--window_height="+std::to_string(desktop.height));
   constexpr std::array keys{"up","down","left","right","shot","bomb","rapid_shot","extra"};
   for(size_t index=0;index<keys.size();++index) {
     add(std::string("--keyboard_p1_")+keys[index]+"="+RecompKey(settings.keyboard[index]));

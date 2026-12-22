@@ -42,12 +42,15 @@ inline void UpgradeConfig(const fs::path& root) {
   const auto before=Ini::ReadText(file);
   const auto ini=Ini::Parse(before),defaults=Ini::Parse(DefaultConfig());
   std::vector<IniEdit> additions;
+  // Test builds wrote a launcher-only key that older game runtimes reject.
+  if(ini.Get("display","portrait"))additions.push_back({"display","portrait",{},true});
   for(const auto& [key,value]:defaults.Values())
     if(!ini.Get(key.first,key.second))additions.push_back({key.first,key.second,value.text});
   if(additions.empty())return;
   // Validate the merged document before creating a backup or publishing it.
   const auto merged=Ini::Parse(EditIni(before,additions));
   for(const auto& [key,value]:ini.Values()) {
+    if(key.first=="display" && key.second=="portrait")continue;
     const auto* kept=merged.Get(key.first,key.second);
     Check(kept && kept->text==value.text,"Upgrade would change an existing setting");
   }

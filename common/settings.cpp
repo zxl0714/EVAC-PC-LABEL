@@ -106,6 +106,18 @@ std::string KeyName(std::uint16_t code) {
     return {};
 }
 
+Binding XboxGuideBinding(const Ini& ini,std::string_view game) {
+    Binding binding;
+    ParseBinding(binding,"F10",0,"xbox_guide","shortcuts");
+    auto apply=[&](const std::string& section) {
+        if(const auto* entry=ini.Get(section,"xbox_guide"))
+            ParseBinding(binding,entry->text,entry->line,"xbox_guide",section);
+    };
+    apply("shortcuts");
+    if(!game.empty())apply("game."+std::string(game)+".shortcuts");
+    return binding;
+}
+
 static Settings ResolveSettingsImpl(const Ini& ini, std::string_view game_id) {
     Settings result;
     constexpr std::array<std::string_view,16> defaults{
@@ -165,6 +177,14 @@ static Settings ResolveSettingsImpl(const Ini& ini, std::string_view game_id) {
                 Error(line,section,key,key=="window_width"?"expected 320..7680 physical pixels":"expected 180..4320 physical pixels");
             (key=="window_width"?result.window_width:result.window_height)=dimension;
         }
+        else if (category=="gamepad" && key=="solo_auto") result.solo_auto=boolean();
+        else if (category=="gamepad" && key=="stick_shift") {
+            constexpr std::array modes{"off","l3","r3","l1","r1"};
+            const auto mode=Lower(value);
+            const auto it=std::find(modes.begin(),modes.end(),mode);
+            if(it==modes.end()) Error(line,section,key,"expected off, l3, r3, l1 or r1");
+            result.stick_shift=unsigned(it-modes.begin());
+        }
         else if (category=="gamepad" && key=="enabled") result.gamepad_enabled=boolean();
         else if (category=="gamepad" && key=="swap_players") result.swap_players=boolean();
         else if (category=="gamepad" && key=="deadzone") result.deadzone=number(true);
@@ -192,6 +212,12 @@ static Settings ResolveSettingsImpl(const Ini& ini, std::string_view game_id) {
     for (bool override : {false,true}) for (auto category : categories) {
         if (override && game_id.empty()) continue;
         const auto section=override ? "game."+std::string(game_id)+"."+std::string(category) : std::string(category);
+        // New bindings live outside the strictly validated legacy gamepad section.
+        if(category=="gamepad") {
+            const auto shortcuts=override?"game."+std::string(game_id)+".shortcuts":"shortcuts";
+            if(const auto* entry=ini.Get(shortcuts,"stick_shift"))
+                apply(shortcuts,category,"stick_shift",*entry);
+        }
         for (const auto& [address,entry] : ini.Values())
             if (address.first==section) apply(section,category,address.second,entry);
     }

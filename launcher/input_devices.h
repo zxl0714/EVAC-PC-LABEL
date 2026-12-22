@@ -15,10 +15,10 @@
 
 namespace cave::launcher::controls {
 using PadMap=std::map<std::string,std::string>;
-inline constexpr std::array<std::string_view,21> kPadKeys{
+inline constexpr std::array<std::string_view,22> kPadKeys{
     "dpup","dpdown","dpleft","dpright","a","b","x","y","start","back",
     "leftshoulder","rightshoulder","lefttrigger","righttrigger","leftstick","rightstick",
-    "leftx","lefty","rightx","righty","touchpad"};
+    "leftx","lefty","rightx","righty","touchpad","guide"};
 
 inline PadMap ParsePadMap(std::string_view text) {
     PadMap map;
@@ -90,6 +90,20 @@ inline bool PadSourceActive(std::string_view source,const PadSnapshot& state,boo
     const auto value=state.axes[index]*(suffix=="~"?-1:1);
     if(sign)return value*sign>15000;
     return trigger?value>15000:std::abs(value)>15000;
+}
+
+// A stick binding describes both halves. Compare signed directions so a
+// reversal between two polls is also an edge, even without a neutral sample.
+inline int StickDirection(std::string_view source,const PadSnapshot& state) {
+    if(source.size()<2 || source.front()!='a')return 0;
+    const bool inverted=source.ends_with('~');
+    if(inverted)source.remove_suffix(1);
+    unsigned index{};
+    const auto end=source.data()+source.size();
+    const auto parsed=std::from_chars(source.data()+1,end,index);
+    if(parsed.ec!=std::errc{} || parsed.ptr!=end || index>=state.axes.size())return 0;
+    const int v=state.axes[index];
+    return (v>15000?1:v< -15000?-1:0)*(inverted?-1:1);
 }
 
 class InputDevices {
