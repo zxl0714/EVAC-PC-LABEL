@@ -55,7 +55,7 @@ void VisualChecks(const fs::path& output,bool initial_covers=false) {
       sizes.push_back({UINT((window.width-frame_width)/scale),UINT((window.height-frame_height)/scale),dpi});
     }
   }
-  for(const auto current:{Language::Chinese,Language::English,Language::Japanese}) {
+  for(const auto current:cave::launcher::kLanguageChoices) {
     language=current;
     for(const auto dimensions:sizes) {
       for(const auto selected:{std::size_t(4),LauncherCatalogue().size()-1}) {

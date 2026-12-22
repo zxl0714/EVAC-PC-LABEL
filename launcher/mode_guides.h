@@ -5,6 +5,7 @@ namespace cave::launcher {
 struct GuideText {
   const char *zh,*ja,*en;
   const char* Get(Language language) const {
+    // Korean has no guide translations yet and uses the English text.
     return language==Language::Chinese?zh:language==Language::Japanese?ja:en;
   }
 };

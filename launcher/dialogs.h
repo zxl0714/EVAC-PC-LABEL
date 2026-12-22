@@ -11,8 +11,8 @@
 #include <QVBoxLayout>
 
 namespace cave::launcher {
-inline QString DialogText(Language lang,const char* zh,const char* en,const char* ja) {
-  return QString::fromUtf8(lang==Language::Chinese?zh:lang==Language::Japanese?ja:en);
+inline QString DialogText(Language lang,const char* zh,const char* en,const char* ja,const char* ko) {
+  return QString::fromUtf8(lang==Language::Chinese?zh:lang==Language::Japanese?ja:lang==Language::Korean?ko:en);
 }
 
 class Notice final:public QDialog {
@@ -86,10 +86,10 @@ class FilePicker final:public QDialog {
       nav->addWidget(button);
     };
 #ifdef _WIN32
-    link(t("磁盘","Drives","ドライブ"),[this]{navigate({});});
+    link(t("磁盘","Drives","ドライブ","드라이브"),[this]{navigate({});});
 #endif
-    link(t("主目录","Home","ホーム"),[this]{navigate(QDir::homePath());});
-    link(t("上一级","Up","上へ"),[this]{
+    link(t("主目录","Home","ホーム","홈"),[this]{navigate(QDir::homePath());});
+    link(t("上一级","Up","上へ","위로"),[this]{
       QDir dir(current);
       if(!current.isEmpty() && dir.cdUp())navigate(dir.absolutePath());
     });
@@ -125,10 +125,10 @@ class FilePicker final:public QDialog {
     hint->setTextFormat(Qt::PlainText);
     hint->setWordWrap(true);
     filters=patterns.join("  ");
-    if(mode==Multiple)filters+=t("   Ctrl / Shift 多选","   Ctrl / Shift to select multiple","   Ctrl / Shift で複数選択");
+    if(mode==Multiple)filters+=t("   Ctrl / Shift 多选","   Ctrl / Shift to select multiple","   Ctrl / Shift で複数選択","   Ctrl / Shift로 여러 개 선택");
     row->addWidget(hint,1);
     auto* cancel=new QPushButton(QString::fromWCharArray(Translate(lang,L"取消")));
-    auto* ok=new QPushButton(mode==Folder?t("选择目录","Select folder","フォルダーを選択"):t("打开","Open","開く"));
+    auto* ok=new QPushButton(mode==Folder?t("选择目录","Select folder","フォルダーを選択","폴더 선택"):t("打开","Open","開く","열기"));
     ok->setObjectName("primary");
     for(auto* b:{cancel,ok}){b->setAutoDefault(false);row->addWidget(b);}
     connect(cancel,&QPushButton::clicked,this,&QDialog::reject);
@@ -150,7 +150,7 @@ class FilePicker final:public QDialog {
   QLabel* hint=new QLabel;
   QString current,filters;
   QStringList chosen;
-  QString t(const char* zh,const char* en,const char* ja) const {return DialogText(language,zh,en,ja);}
+  QString t(const char* zh,const char* en,const char* ja,const char* ko) const {return DialogText(language,zh,en,ja,ko);}
   void navigate(QString dir) {
     current=dir;
     path->setText(QDir::toNativeSeparators(dir));
@@ -175,7 +175,7 @@ class FilePicker final:public QDialog {
     for(const auto& item:paths) {
       const QFileInfo info(item);
       if(mode==Folder?info.isDir():info.isFile() && (model->nameFilters().isEmpty() || QDir::match(model->nameFilters(),info.fileName())))continue;
-      hint->setText(t("路径或文件类型不正确","Check the path and file type","パスとファイル形式を確認してください"));
+      hint->setText(t("路径或文件类型不正确","Check the path and file type","パスとファイル形式を確認してください","경로와 파일 형식을 확인하세요"));
       return;
     }
     if(paths.isEmpty())return;

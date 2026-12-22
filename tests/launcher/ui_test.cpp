@@ -509,7 +509,7 @@ void NicknameAlignmentChecks() {
 }
 void DisplayDropdownChecks() {
   Fixture fixture;
-  for(const auto lang:std::array{Language::Chinese,Language::English,Language::Japanese}) {
+  for(const auto lang:cave::launcher::kLanguageChoices) {
     Frame frame(fixture.root);auto& app=frame.app;
     language=lang;app.PopulateDisplay(ResolveSharedSettings(Ini::Load(ConfigPath(fixture.root))));
     Require((GetWindowLongPtrW(app.fullscreen_control,GWL_STYLE)&CBS_DROPDOWNLIST)==CBS_DROPDOWNLIST,
@@ -1993,10 +1993,9 @@ void MainChecks() {
         Require(r.bottom<app.layout.nickname().top && r.top>=0 && r.right-r.left==34 && (!i || r.right<controls[i-1].left),"Toolbar bounds");
       }
       Require(!(GetWindowLongPtrW(app.fullscreen_control,GWL_STYLE)&WS_VISIBLE),"Resolution belongs in settings");
-      for(const auto index:{1u,2u,0u}) {
+      for(const auto index:{1u,2u,3u,0u}) {
         app.SelectLanguage(index);
-        const std::array expected{Language::Chinese,Language::English,Language::Japanese};
-        Require(language==expected[index],"Mouse handler selected the wrong language");
+        Require(language==cave::launcher::kLanguageChoices[index],"Mouse handler selected the wrong language");
         Require(cave::launcher::ReadLanguage(Ini::Load(ConfigPath(fixture.root)))==language,"Language choice was not persisted");
         Require(ControlText(app.save_control)==T(L"保存"),"Language did not update native controls");
       }

@@ -12,15 +12,15 @@ class LauncherLocalizationTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(__file__).resolve().parents[1]
 
-    def test_every_used_translation_has_three_nonempty_texts_and_unique_key(self):
+    def test_every_used_translation_has_four_nonempty_texts_and_unique_key(self):
         literal = r'"(?:\\.|[^"\\])*"'
         header = (self.root / 'launcher/strings.h').read_text(encoding='utf8')
-        entries = re.findall(r'Translation\{L(' + literal + r'),L(' + literal + r'),L(' + literal + r')\}', header)
+        entries = re.findall(r'Translation\{L(' + literal + r'),L(' + literal + r'),L(' + literal + r'),L(' + literal + r')\}', header)
         self.assertGreater(len(entries), 50)
         keys = set()
         for entry in entries:
-            chinese, japanese, english = [json.loads(text) for text in entry]
-            self.assertTrue(chinese and japanese and english)
+            chinese, japanese, english, korean = [json.loads(text) for text in entry]
+            self.assertTrue(chinese and japanese and english and korean)
             self.assertNotIn(chinese, keys)
             keys.add(chinese)
         main = (self.root / 'launcher/main.cpp').read_text(encoding='utf8')

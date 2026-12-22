@@ -64,11 +64,19 @@ QString ScrollBarStyle(const DesktopPalette& palette) {
     "QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;}"
   ).arg(hex(palette.background),hex(palette.hover_border),hex(palette.muted_text),hex(palette.accent));
 }
-QFont LauncherFont(Language) {
+QFont LauncherFont(Language language) {
   static const auto family=LoadTypeface(L"WENYUAN_FONT","WenYuanRoundedSC-Regular.ttf");
   static const auto latin=LoadTypeface(L"SAIRA_FONT","Saira.ttf");
+  // The bundled faces have no Hangul. Malgun Gothic ships with Windows; the Linux
+  // package carries Noto Sans CJK, whose collection includes the KR face.
+#ifdef _WIN32
+  const QString hangul=QStringLiteral("Malgun Gothic");
+#else
+  const QString hangul=QStringLiteral("Noto Sans CJK KR");
+#endif
   QFont font;
-  QStringList families{latin,family};
+  QStringList families{latin,family,hangul};
+  if(language==Language::Korean)families={latin,hangul,family};
   families.removeAll(QString());
   if(!families.empty())font.setFamilies(families);
   font.setWeight(QFont::Normal);
