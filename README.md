@@ -58,6 +58,14 @@ PS2 and PS4 games require Vulkan 1.3. Xbox 360 games use Direct3D 12 or Vulkan o
 - **PS2 saves** · Press `F5` in a game to open the save state menu. To import a memory card save, select the game, then open **Settings → Game data → More actions… → Import memory card save…**. Choose a `.psu` for the same game and region, then load it from the game’s own menu.
 - **Community scores** · Change `Player` to a distinctive nickname and save it before playing. Supported games use the in-game leaderboard and replay menus. Online features are on by default and require no account. [How scores and replays are shared](docs/SETTINGS.en.md#community-leaderboards)
 
+### Controller options
+
+- **Solo · Auto 1P** keeps one logical player. Map each controller or arcade stick to the same in-game actions in Input, then press a button or move a stick to take over 1P. The first two devices are monitored. Devices with the same SDL GUID share a mapping. Restore default ports for local multiplayer.
+- In **Input**, choose your controller and bind **Hold to use the left stick as the right stick** to a spare button. Hold it while moving the D-pad or left stick. Clear the binding to turn it off. The launcher keeps your regular controller mapping.
+- In built-in Xbox 360 games, **Xbox Guide** on the 1P keyboard (F10 by default) or a mapped controller button sends the console system UI open/close notification. Press the same key again to close it. Each game decides whether to pause. If Windows captures Guide, use the keyboard binding.
+
+Solo mode and the stick modifier default to off. Keyboard Guide uses `xbox_guide` in `[shortcuts]`. Set its value to `none` to disable it. External runtimes manage their own input.
+
 ## Updating
 
 When a red dot appears at the top right, click it and choose **Restart and update** once the download finishes.

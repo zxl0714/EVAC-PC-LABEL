@@ -1,5 +1,6 @@
 // Exercise the production window/click/save paths in hidden, fixture-owned
 // windows. No desktop input, external editor, game or network is involved.
+#include "../../common/solo_input.h"
 #include <Windows.h>
 #include <shellapi.h>
 #include <ShlObj.h>
@@ -667,6 +668,32 @@ void ExternalLauncherControlsChecks() {
   Write(ConfigPath(fixture.root),"[collection]\ncheck_for_updates=false\n[keyboard_p2]\nsouth=B\nright=none\n");
   Write(cave::launcher::SdojRecompExecutable(fixture.root),"");
   const auto launch=cave::launcher::PrepareSdojRecomp(fixture.root,Ini::Load(ConfigPath(fixture.root)),{},96);
+  _putenv_s("REX_RESOLUTION_SCALE","");
+  _putenv_s("REX_DRAW_RESOLUTION_SCALE_X","");
+  _putenv_s("REX_DRAW_RESOLUTION_SCALE_Y","");
+  {
+    short lx=2000,ly=-10000,rx=0,ry=0;
+    cave::ShiftDirections<short>(1|4,true,0,-32768,32767,lx,ly,rx,ry);
+    Require(!lx && !ly && rx==-32768 && ry==32767,"Xbox shifted diagonal");
+  }
+  for(const auto dpi:{96u,144u,192u}) {
+    const auto fullscreen=cave::launcher::PrepareSdojRecomp(fixture.root,
+      Ini::Parse("[display]\nfullscreen=true\nwindow_width=1280\nwindow_height=720\n"),{},dpi,"default",{3840,2160});
+    Require(fullscreen.request_windows_dpi_awareness &&
+            std::ranges::count(fullscreen.arguments,L"--resolution_scale=3")==1 &&
+            std::ranges::count(fullscreen.arguments,L"--window_width=3840")==1 &&
+            std::ranges::count(fullscreen.arguments,L"--window_height=2160")==1,"Native fullscreen size");
+  }
+  const auto windowed=cave::launcher::PrepareSdojRecomp(fixture.root,
+    Ini::Parse("[display]\nfullscreen=false\nwindow_width=1280\nwindow_height=720\n"),{},144,"default",{3840,2160});
+  Require(std::ranges::count(windowed.arguments,L"--window_width=853")==1 &&
+          std::ranges::count(windowed.arguments,L"--window_height=480")==1 &&
+          std::ranges::count(windowed.arguments,L"--resolution_scale=3")==0,"Windowed DPI size");
+  _putenv_s("REX_RESOLUTION_SCALE","1");
+  const auto manual=cave::launcher::PrepareSdojRecomp(fixture.root,
+    Ini::Parse("[display]\nfullscreen=true\n"),{},144,"default",{3840,2160});
+  Require(std::ranges::count(manual.arguments,L"--resolution_scale=3")==0,"Preserve explicit render scale");
+  _putenv_s("REX_RESOLUTION_SCALE","");
   const auto original=fixture.root/"user-data/sdoj/default";
   const auto save=fs::path("1234567890ABCDEF/435A07E7/00000001/SYSTEM.DAT/SYSTEM.DAT");
   Write(original/save,"original");
@@ -1035,6 +1062,19 @@ void InputBindingChecks() {
   Require(CapturePad(idle,hat,idle,false,false)=="h0.8" && PadSourceActive("h0.8",hat,false),"Arcade stick hat capture failed");
   Require(CapturePad(idle,axis,idle,false,false)=="-a0" && CapturePad(idle,axis,idle,true,false)=="a0~" &&
           PadSourceActive("-a0",axis,false),"Controller axis polarity was lost");
+  const PadSnapshot opposite{{},{23000,-21000},{}},reverse{{},{-23000,21000},{}};
+  Require(StickDirection("a0",opposite)==1 && StickDirection("a1",opposite)==-1 &&
+          StickDirection("a0",reverse)==-1 && StickDirection("a1",reverse)==1 &&
+          StickDirection("a0~",reverse)==1 && !StickDirection("a1",idle),"Stick polarity and inversion");
+  Require(cave::ResolveSharedSettings(cave::Ini::Parse("[shortcuts]\nstick_shift=l3\n")).stick_shift==1,
+          "Modifier must load without writing a new key to legacy gamepad settings");
+  const auto guideConfig=cave::Ini::Parse("[shortcuts]\nxbox_guide = G\n[game.sdoj.shortcuts]\nxbox_guide = none\n");
+  Require(cave::XboxGuideBinding(cave::Ini::Parse("")).keys.at(0)==121 &&
+          cave::XboxGuideBinding(guideConfig,"futari").keys.at(0)=='G' &&
+          cave::XboxGuideBinding(guideConfig,"sdoj").keys.empty(),"Guide default, shared and disabled");
+  Require(cave::WithStickModifier("a:b1,leftstick:b3,b:b2,",1,"b1")=="b:b2,leftstick:b1," &&
+          cave::WithStickModifier("a:b1,leftstick:b3,b:b2,",0,"b1")=="a:b1,leftstick:b3,b:b2,",
+          "Shift only changes the runtime mapping");
   const auto map=ParsePadMap("a:b1,dpleft:h0.8,rightx:a0~,platform:Windows,crc:0000,");
   Require(map.size()==3 && ParsePadMap(SerializePadMap(map))==map,"Controller mapping lost button, hat or axis bindings");
 }
@@ -1412,7 +1452,7 @@ void BackupChecks() {
   auto cfg=root/"user-data/config.ini";
   auto save=root/"user-data/sdoj/player/slot.dat";
   const std::string old="; custom\n[collection]\nlanguage = ja\nother = xyz\ngame_data_root = old/game-data\n"
-      "[display]\nwindow_width = 1440\nwindow_height = 900\n[keyboard]\nsouth = Numpad0\n"
+      "[display]\nportrait = panels\nwindow_width = 1440\nwindow_height = 900\n[keyboard]\nsouth = Numpad0\n"
       "[game.futari]\ndata_dir = private-disc\ndlc_dir = extra\n[provider.eandis.sdoj]\ndata_dir = other-disc\n";
   Write(root/"config.ini",old);
   Write(save,"original");
@@ -1421,6 +1461,7 @@ void BackupChecks() {
   Require(after.find("; custom")!=std::string::npos && after.find("other = xyz")!=std::string::npos &&
           after.find("1440")!=std::string::npos && Ini::Parse(after).Get("game.sdoj","shared_save_copy"),"Add missing config keys");
   const auto upgraded=Ini::Parse(after);
+  Require(!upgraded.Get("display","portrait"),"Obsolete test key breaks strict guest runtimes");
   Require(upgraded.DataDirectory(FindGame("futari"))=="private-disc" &&
           upgraded.ContentDirectory(FindGame("futari"))=="extra" &&
           upgraded.DataDirectory(FindGame("sdoj"))=="old/game-data/sdoj" &&

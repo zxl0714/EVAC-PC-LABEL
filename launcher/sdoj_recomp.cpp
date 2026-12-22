@@ -104,6 +104,22 @@ std::string DetectSdojInputBackend() {
 #endif
 }
 
+bool SdojRecompHasRenderScale(const fs::path& directory) {
+  for(const auto* key:{"REX_RESOLUTION_SCALE","REX_DRAW_RESOLUTION_SCALE_X","REX_DRAW_RESOLUTION_SCALE_Y"})
+    if(const auto* value=std::getenv(key);value && *value)return true;
+  std::ifstream file(directory/"saidaioujou_recomp_tu1.toml",std::ios::binary);
+  if(!file)return false;
+  try {
+    const auto config=toml::parse(file);
+    return config.contains("resolution_scale") || config["resolution"]["scale"] ||
+           config.contains("draw_resolution_scale_x") || config.contains("draw_resolution_scale_y") ||
+           config["draw_resolution"]["scale_x"] || config["draw_resolution"]["scale_y"] ||
+           config["draw"]["resolution_scale_x"] || config["draw"]["resolution_scale_y"];
+  } catch(const toml::parse_error&) {
+    return true;
+  }
+}
+
 bool SdojRecompHasInputBackend(const fs::path& directory) {
   if(const auto* backend=std::getenv("REX_INPUT_BACKEND");backend && *backend)return true;
   std::ifstream file(directory/"saidaioujou_recomp_tu1.toml",std::ios::binary);

@@ -1,6 +1,7 @@
 #include "sdl_gamepad.h"
 #include "common/stick_deadzone.h"
 #include "common/controller_ports.h"
+#include "common/solo_input.h"
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -87,7 +88,9 @@ struct SdlGamepad::Impl {
     bool enabled = true;
     bool apply_deadzone{}, swap_players{};
     bool select_primary{};
-    unsigned primary_port{};
+    unsigned primary_port{},shift{};
+    bool solo{};
+    cave::SoloInput route;
     double deadzone{}; // Legacy diagnostic mode preserves unfiltered axes.
     struct Port {
         SDL_Gamepad* gamepad{};
@@ -141,6 +144,7 @@ struct SdlGamepad::Impl {
         auto& port=ports[index];
         {
             std::lock_guard lock(mutex);
+            route.previous[index]=0;
             port.device=id;
             port.pending=port.trigger_held=0;
             port.edges.fill(0);
@@ -167,9 +171,11 @@ struct SdlGamepad::Impl {
 };
 SdlGamepad::SdlGamepad() : impl_(std::make_unique<Impl>()) {}
 SdlGamepad::~SdlGamepad() = default;
-void SdlGamepad::Configure(bool enabled, double deadzone, bool swap_players) {
+void SdlGamepad::Configure(bool enabled, double deadzone, bool swap_players, bool solo, unsigned shift) {
     if (!std::isfinite(deadzone) || deadzone < 0 || deadzone >= 1) throw std::runtime_error("Invalid gamepad deadzone");
     if (impl_->initialized) throw std::runtime_error("Gamepad configuration requires a restart");
+    impl_->solo=solo;
+    impl_->shift=cave::ShiftMask(shift,false);
     impl_->enabled = enabled;
     impl_->swap_players = swap_players;
     impl_->primary_port = swap_players ? 1 : 0;
@@ -178,7 +184,7 @@ void SdlGamepad::Configure(bool enabled, double deadzone, bool swap_players) {
 }
 void SdlGamepad::SelectPrimaryOnFirstPress() {
     std::lock_guard lock(impl_->mutex);
-    impl_->select_primary = !impl_->swap_players;
+    impl_->select_primary = !impl_->solo && !impl_->swap_players;
 }
 void SdlGamepad::PrimaryKeyboardPressed() {
     std::lock_guard lock(impl_->mutex);
@@ -229,7 +235,9 @@ void SdlGamepad::Impl::Update() {
             const auto id=ids[i];
             if (test_devices[0] && std::ranges::find(test_devices,id)==test_devices.end()) continue;
             if (std::ranges::any_of(ports,[&](const Port& p){return p.device==id;})) continue;
-            const int slot=cave::AvailableControllerPort({ports[0].device,ports[1].device},SDL_GetGamepadPlayerIndexForID(id));
+            // Virtual fixtures must not inherit player indices reserved by real devices.
+            const int preferred=test_devices[0] ? int(id==test_devices[1]) : SDL_GetGamepadPlayerIndexForID(id);
+            const int slot=cave::AvailableControllerPort({ports[0].device,ports[1].device},preferred);
             if(slot<0)break;
             if(auto* selected=SDL_OpenGamepad(id))Select(unsigned(slot),selected,id);
         }
@@ -263,6 +271,22 @@ GamepadSnapshot SdlGamepad::Impl::Read(unsigned index) {
             }
         }
     }
+    if(solo) {
+        if(index)return out;
+        for(unsigned i=0;i<ports.size();++i) {
+            auto* pad=ports[i].gamepad;
+            if(!pad || !focused){route.previous[i]=0;continue;}
+            auto axis=[pad](SDL_GamepadAxis a){return int(SDL_GetGamepadAxis(pad,a));};
+            route.Sample(i,true,HeldButtons(pad),axis(SDL_GAMEPAD_AXIS_LEFTX),axis(SDL_GAMEPAD_AXIS_LEFTY),
+                axis(SDL_GAMEPAD_AXIS_RIGHTX),axis(SDL_GAMEPAD_AXIS_RIGHTY),
+                Trigger(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER)),Trigger(axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)));
+        }
+        if(!ports[route.primary].gamepad)route.primary=1-route.primary;
+        if(primary_port!=route.primary){
+            ports[primary_port].pending=0;
+            primary_port=route.primary;
+        }
+    }
     const auto& port=ports.at(cave::ControllerPort(index,primary_port!=0));
     if (!port.gamepad) return out;
     out.device=port.device;
@@ -281,6 +305,10 @@ GamepadSnapshot SdlGamepad::Impl::Read(unsigned index) {
     out.r2=Trigger(SDL_GetGamepadAxis(port.gamepad,SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
     if (out.l2>30) out.buttons|=0x100;
     if (out.r2>30) out.buttons|=0x200;
+    if(out.buttons&shift) {
+        cave::ShiftDirections<std::uint8_t>(out.buttons,false,128,0,255,out.left_x,out.left_y,out.right_x,out.right_y);
+        out.buttons&=~(shift|0xf0u);
+    }
     return out;
 }
 void SdlGamepad::Acknowledge(const GamepadSnapshot& delivered) {
@@ -397,6 +425,32 @@ bool SdlGamepadSelfTest() {
         check(inputs[0].device==id && inputs[1].device==twin_id &&
               (inputs[0].buttons&0x40a8)==0x4080 && (inputs[1].buttons&0x40a8)==0x4028,
               "same_model_opposite_directions_both_shoot_only_second_starts");
+        {
+            SdlGamepad automatic;
+            automatic.Configure(true,0.2,false,true,1);
+            automatic.Initialize();automatic.Focus(true);
+            automatic.impl_->test_devices={id,twin_id};
+            automatic.PollAll();
+            SDL_SetJoystickVirtualButton(joystick,SDL_GAMEPAD_BUTTON_EAST,true);
+            auto pair=automatic.PollAll();
+            check(pair[0].device==id && (pair[0].buttons&0x2000) && !pair[1].device,
+                  "solo_new_button_takes_primary_without_join");
+            SDL_SetJoystickVirtualAxis(twin,SDL_GAMEPAD_AXIS_LEFTY,4200);
+            check(automatic.Poll().device==id,"solo_drift_ignored");
+            SDL_SetJoystickVirtualButton(twin,SDL_GAMEPAD_BUTTON_LEFT_STICK,true);
+            pair=automatic.PollAll();
+            check(pair[0].device==twin_id && !(pair[0].buttons&0x20f2) &&
+                  pair[0].right_x==255 && pair[0].left_x==128 && !pair[1].device,
+                  "solo_other_pad_takes_over_shift_hat_to_right_only");
+            SDL_SetJoystickVirtualButton(twin,SDL_GAMEPAD_BUTTON_LEFT_STICK,false);
+            check((automatic.Poll().buttons&0x20)!=0,"solo_release_shift_restores_dpad");
+            SDL_SetJoystickVirtualButton(joystick,SDL_GAMEPAD_BUTTON_EAST,false);
+            SDL_SetJoystickVirtualAxis(twin,SDL_GAMEPAD_AXIS_LEFTY,0);
+            SDL_SetJoystickVirtualAxis(joystick,SDL_GAMEPAD_AXIS_LEFTY,-30000);
+            check(automatic.Poll().device==id,"solo_stick_deflection_takes_over");
+            SDL_SetJoystickVirtualAxis(joystick,SDL_GAMEPAD_AXIS_LEFTY,0);
+            backend.PollAll();
+        }
         {
             SdlGamepad reversed;
             reversed.Configure(true,0.2,true);

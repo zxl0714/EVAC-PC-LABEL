@@ -1,6 +1,8 @@
 #include "host.h"
 #include "diagnostics/crash_reporter.h"
 #include "input/configured_input.h"
+#include "input/guide.h"
+#include <algorithm>
 #include "common/catalogue.h"
 #ifdef _WIN32
 #include "common/window_geometry.h"
@@ -58,7 +60,7 @@ fs::path FindRoot() {
 }
 class Shortcuts final : public rex::ui::WindowInputListener {
 public:
-    explicit Shortcuts(rex::ui::Window* window):window_(window) {
+    Shortcuts(rex::ui::Window* window,cave::Binding guide):window_(window),guide_(std::move(guide)) {
         window_->AddInputListener(this,128);
         window_->SetCursorAutoHideDelayMs(2000);
         ApplyCursorVisibility();
@@ -67,6 +69,12 @@ public:
     void OnKeyDown(rex::ui::KeyEvent& event) override {
         if (event.is_handled() || event.prev_state()) return;
         using Key=rex::ui::VirtualKey;
+        if (std::ranges::find(guide_.keys,static_cast<std::uint16_t>(event.virtual_key()))!=guide_.keys.end()) {
+            Guide::Change();
+            REXLOG_INFO("Xbox Guide notification: open={}",Guide::Active());
+            event.set_handled(true);
+            return;
+        }
         if (event.virtual_key()==Key::kF11 || (event.virtual_key()==Key::kReturn && event.is_alt_pressed())) {
             window_->SetFullscreen(!window_->IsFullscreen());
             ApplyCursorVisibility();
@@ -89,6 +97,7 @@ private:
         window_->SetCursorVisibility(window_->IsFullscreen()?Visibility::kAutoHidden:Visibility::kVisible);
     }
     rex::ui::Window* window_;
+    cave::Binding guide_;
 };
 }
 CollectionApp::CollectionApp(rex::ui::WindowedAppContext& context,std::string_view game,
@@ -117,6 +126,7 @@ bool CollectionApp::SetupEnvironment() {
         Flag("fullscreen",run_->settings.fullscreen?"true":"false");
         Flag("window_width",std::to_string(run_->settings.window_width));
         Flag("window_height",std::to_string(run_->settings.window_height));
+        Flag("guide_button","true");
         Flag("mnk_mode","false");Flag("allow_game_relative_writes","false");
         Flag("audio_master_volume",std::to_string(run_->settings.volume));
         const auto mappings=rex::filesystem::GetExecutableFolder()/"gamecontrollerdb.txt";
@@ -214,7 +224,8 @@ void CollectionApp::OnCreateDialogs(rex::ui::ImGuiDrawer*) {
                             run_->settings.window_width,run_->settings.window_height);
 #endif
     window()->SetTitle("EVAC PC LABEL — "+std::string(cave::FindGame(game_).DisplayName()));
-    rex::ui::UnregisterBind("bind_settings");shortcuts_=std::make_unique<Shortcuts>(window());
+    rex::ui::UnregisterBind("bind_settings");shortcuts_=std::make_unique<Shortcuts>(window(),
+        cave::XboxGuideBinding(cave::Ini::Load(run_->directory/"config.ini"),game_));
 #ifndef _WIN32
     exit_shortcut_ = LinuxGameExit::Attach(*window(), Ini::Load(run_->directory/"config.ini"), game_, [this] {
         auto* target = window();
@@ -244,7 +255,7 @@ void CollectionApp::OnPostSetup() {
         REXLOG_INFO("Community unavailable for game={}; local profile only, no network worker",game_);
     }
     // Futari selects its profile in the original title-screen controller picker.
-    if (game_ != "futari" && !run_->settings.swap_players) {
+    if (game_ != "futari" && !run_->settings.swap_players && !run_->settings.solo_auto) {
         if (auto* input = dynamic_cast<rex::input::InputSystem*>(runtime()->input_system()))
             input->SelectPrimaryOnFirstStart();
     }
