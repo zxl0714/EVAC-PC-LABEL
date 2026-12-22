@@ -746,7 +746,7 @@ private:
     bool Ask(QString title,QString body) {
         Notice panel(DialogOwner(),renderer.SettingsStyle(),title,body);
         auto* cancel=panel.add(T(L"取消"));
-        auto* accept=panel.add(DialogText(language,"确定","OK","決定"),true);
+        auto* accept=panel.add(DialogText(language,"确定","OK","決定","확인"),true);
         return RunPrompt(panel,cancel)==accept;
     }
     void Inform(QString title,QString body) {
@@ -782,7 +782,7 @@ private:
         Notice prompt(this,renderer.SettingsStyle(),QStringLiteral("SDOJ-Recomp"),
             T(L"SDOJ-Recomp 仍在运行。结束进程并继续？尚未保存的进度可能会丢失。"));
         auto* cancel=prompt.add(T(L"取消"));
-        auto* stop=prompt.add(DialogText(language,"结束进程","End process","プロセスを終了"),true);
+        auto* stop=prompt.add(DialogText(language,"结束进程","End process","プロセスを終了","프로세스 종료"),true);
         connect(&child,&QProcess::finished,&prompt,&QDialog::reject);
         const bool accepted=RunPrompt(prompt,cancel)==stop;
         if(child.state()==QProcess::NotRunning) {
@@ -920,7 +920,7 @@ private:
         target->setTextFormat(Qt::PlainText);
         form.addWidget(target);
         QDialogButtonBox buttons(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
-        buttons.button(QDialogButtonBox::Ok)->setText(DialogText(language,"导入","Import","インポート"));
+        buttons.button(QDialogButtonBox::Ok)->setText(DialogText(language,"导入","Import","インポート","가져오기"));
         buttons.button(QDialogButtonBox::Ok)->setObjectName("primary");
         buttons.button(QDialogButtonBox::Cancel)->setText(T(L"取消"));
         form.addWidget(&buttons);
@@ -1097,7 +1097,7 @@ private:
                 const auto r=layout.language_button();
                 const auto i=renderer.LanguageMenu(mapToGlobal(QPoint(qRound(r.right),qRound(r.bottom))));
                 if(i>=0) {
-                    language=std::array{Language::Chinese,Language::English,Language::Japanese}[i];
+                    language=kLanguageChoices.at(size_t(i));
                     ApplyLauncherFont(language);
                     Write("language",LanguageCode(language));StyleControls();update();
                     if(renderer.sideView)ShowSide();

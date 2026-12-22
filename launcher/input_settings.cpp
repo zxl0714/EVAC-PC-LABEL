@@ -77,8 +77,8 @@ struct Dialog final : QDialog {
         :QDialog(parent),root(path),game(title),language(lang),draft(root) {
         Setup();
     }
-    const wchar_t* T(const wchar_t* zh,const wchar_t* en,const wchar_t* ja) const {
-        switch(language){case Language::Chinese:return zh;case Language::Japanese:return ja;default:return en;}
+    const wchar_t* T(const wchar_t* zh,const wchar_t* en,const wchar_t* ja,const wchar_t* ko) const {
+        switch(language){case Language::Chinese:return zh;case Language::Japanese:return ja;case Language::Korean:return ko;default:return en;}
     }
     std::string Section(std::string_view category) const {
         return game_only?"game."+std::string(game.id)+"."+std::string(category):std::string(category);
@@ -100,16 +100,16 @@ struct Dialog final : QDialog {
     static bool Analog(unsigned row){return row>=16 && row<20;}
     std::string_view Key(unsigned row) const {return row<16?kButtons[row]:kRightStickButtons[row-16];}
     std::wstring Label(unsigned row) const {
-        if(StateRow(row))return T(L"PS2 即时存档菜单",L"PS2 save state menu",L"PS2 クイックセーブメニュー");
-        if(ExitRow(row))return T(L"退出游戏",L"Exit game",L"ゲーム終了");
+        if(StateRow(row))return T(L"PS2 即时存档菜单",L"PS2 save state menu",L"PS2 クイックセーブメニュー",L"PS2 빠른 저장 메뉴");
+        if(ExitRow(row))return T(L"退出游戏",L"Exit game",L"ゲーム終了",L"게임 종료");
         return GameLabel(row);
     }
     std::wstring GameLabel(unsigned row) const {
         switch(row) {
-        case 0:return T(L"方向上",L"Up",L"上");
-        case 1:return T(L"方向下",L"Down",L"下");
-        case 2:return T(L"方向左",L"Left",L"左");
-        case 3:return T(L"方向右",L"Right",L"右");
+        case 0:return T(L"方向上",L"Up",L"上",L"위");
+        case 1:return T(L"方向下",L"Down",L"下",L"아래");
+        case 2:return T(L"方向左",L"Left",L"左",L"왼쪽");
+        case 3:return T(L"方向右",L"Right",L"右",L"오른쪽");
         case 4:case 5:case 6:case 7: {
             constexpr std::array xbox{L"A",L"B",L"X",L"Y"},playstation{L"×",L"○",L"□",L"△"};
             constexpr std::array common{L"A / ×",L"B / ○",L"X / □",L"Y / △"};
@@ -117,38 +117,38 @@ struct Dialog final : QDialog {
         }
         case 8:return game_only && game.backend=="ps4"?L"Options":L"Start";
         case 9:return !game_only?L"Back / Select":game.backend=="xbox360"?L"Back":
-            game.backend=="ps4"?(controller?L"Share":T(L"触控板",L"Touchpad",L"タッチパッド")):L"Select";
+            game.backend=="ps4"?(controller?L"Share":T(L"触控板",L"Touchpad",L"タッチパッド",L"터치패드")):L"Select";
         case 10:case 11:case 12:case 13:case 14:case 15: {
             constexpr std::array xbox{L"LB",L"RB",L"LT",L"RT",L"LS",L"RS"},other{L"L1",L"R1",L"L2",L"R2",L"L3",L"R3"};
             return (game_only && game.backend=="xbox360"?xbox:other)[row-10];
         }
-        case 20:return T(L"触控板",L"Touchpad",L"タッチパッド");
+        case 20:return T(L"触控板",L"Touchpad",L"タッチパッド",L"터치패드");
         default:
             if(controller) {
-                const std::array axes{T(L"左摇杆 向右 →",L"Left stick X →",L"左スティック X →"),T(L"左摇杆 向下 ↓",L"Left stick Y ↓",L"左スティック Y ↓"),
-                    T(L"右摇杆 向右 →",L"Right stick X →",L"右スティック X →"),T(L"右摇杆 向下 ↓",L"Right stick Y ↓",L"右スティック Y ↓")};
+                const std::array axes{T(L"左摇杆 向右 →",L"Left stick X →",L"左スティック X →",L"왼쪽 스틱 X →"),T(L"左摇杆 向下 ↓",L"Left stick Y ↓",L"左スティック Y ↓",L"왼쪽 스틱 Y ↓"),
+                    T(L"右摇杆 向右 →",L"Right stick X →",L"右スティック X →",L"오른쪽 스틱 X →"),T(L"右摇杆 向下 ↓",L"Right stick Y ↓",L"右スティック Y ↓",L"오른쪽 스틱 Y ↓")};
                 return axes.at(row-16);
             }
-            const std::array shikigami{T(L"式神 ↑",L"Shikigami ↑",L"式神 ↑"),T(L"式神 ↓",L"Shikigami ↓",L"式神 ↓"),
-                T(L"式神 ←",L"Shikigami ←",L"式神 ←"),T(L"式神 →",L"Shikigami →",L"式神 →")};
+            const std::array shikigami{T(L"式神 ↑",L"Shikigami ↑",L"式神 ↑",L"식신 ↑"),T(L"式神 ↓",L"Shikigami ↓",L"式神 ↓",L"식신 ↓"),
+                T(L"式神 ←",L"Shikigami ←",L"式神 ←",L"식신 ←"),T(L"式神 →",L"Shikigami →",L"式神 →",L"식신 →")};
             return shikigami.at(row-16);
         }
     }
     std::wstring PadLabel(std::string_view value) const {
         if(value.empty())return L"—";
-        const std::array directions{T(L"上",L"Up",L"上"),T(L"下",L"Down",L"下"),
-                                    T(L"左",L"Left",L"左"),T(L"右",L"Right",L"右")};
+        const std::array directions{T(L"上",L"Up",L"上",L"위"),T(L"下",L"Down",L"下",L"아래"),
+                                    T(L"左",L"Left",L"左",L"왼쪽"),T(L"右",L"Right",L"右",L"오른쪽")};
         for(unsigned i=0;i<4;++i) {
             const auto it=defaults.find(std::string(kPadKeys[i]));
             if(it!=defaults.end() && it->second==value)
-                return std::wstring(T(L"十字键 ",L"D-pad ",L"方向キー "))+directions[i];
+                return std::wstring(T(L"十字键 ",L"D-pad ",L"方向キー ",L"방향 패드 "))+directions[i];
         }
         if(value.front()=='h') {
             const auto dot=value.find('.');
             if(dot!=value.npos) {
                 const std::array<std::string_view,4> masks{"1","4","8","2"};
                 for(unsigned i=0;i<4;++i)if(value.substr(dot+1)==masks[i]) {
-                    std::wstring name=T(L"十字键",L"D-pad",L"方向キー");
+                    std::wstring name=T(L"十字键",L"D-pad",L"方向キー",L"방향 패드");
                     if(value.substr(1,dot-1)!="0")name+=L" "+Wide(value.substr(1,dot-1));
                     return name+L" "+directions[i];
                 }
@@ -167,8 +167,8 @@ struct Dialog final : QDialog {
                 if(reversed)source.remove_suffix(1);
                 if(source!=axis)continue;
                 const bool forward=positive!=reversed;
-                std::wstring name=i<18?T(L"左摇杆 ",L"Left stick ",L"左スティック "):
-                                       T(L"右摇杆 ",L"Right stick ",L"右スティック ");
+                std::wstring name=i<18?T(L"左摇杆 ",L"Left stick ",L"左スティック ",L"왼쪽 스틱 "):
+                                       T(L"右摇杆 ",L"Right stick ",L"右スティック ",L"오른쪽 스틱 ");
                 if(half)return name+directions[(i%2?0:2)+int(forward)];
                 return name+(i%2?(forward?L"↑↓":L"↓↑"):(forward?L"←→":L"→←"));
             }
@@ -177,10 +177,10 @@ struct Dialog final : QDialog {
                 if(it!=defaults.end() && (it->second==value || (positive && it->second==axis)))
                     return it->first=="lefttrigger"?L"LT / L2":L"RT / R2";
             }
-            return std::wstring(T(L"摇杆轴 ",L"Axis ",L"スティック軸 "))+Wide(axis.substr(1))+
-                (half?(positive?L" +":L" −"):positive?L"":T(L"（反向）",L" (inverted)",L"（反転）"));
+            return std::wstring(T(L"摇杆轴 ",L"Axis ",L"スティック軸 ",L"축 "))+Wide(axis.substr(1))+
+                (half?(positive?L" +":L" −"):positive?L"":T(L"（反向）",L" (inverted)",L"（反転）",L" (반전)"));
         }
-        if(value.front()=='b')return std::wstring(T(L"按键 ",L"Button ",L"ボタン "))+Wide(value.substr(1));
+        if(value.front()=='b')return std::wstring(T(L"按键 ",L"Button ",L"ボタン ",L"버튼 "))+Wide(value.substr(1));
         return Wide(value);
     }
     std::wstring ShortcutLabel(const Ini& ini,bool state) const {
@@ -209,9 +209,9 @@ struct Dialog final : QDialog {
     }
     void Status(std::wstring_view text) {status.setText(Text(text));}
     void IdleStatus() {
-        if(controller && !device_error.empty())Status(T(L"无法读取手柄设备",L"Controller input is unavailable",L"コントローラーを読み取れません"));
-        else if(controller && guid.empty())Status(T(L"连接手柄或摇杆后即可配置",L"Connect a controller or arcade stick",L"コントローラーを接続してください"));
-        else Status(T(L"双击绑定改键 · 按下设备按键试用",L"Double-click to edit · Press an input to test",L"ダブルクリックで変更 · 入力してテスト"));
+        if(controller && !device_error.empty())Status(T(L"无法读取手柄设备",L"Controller input is unavailable",L"コントローラーを読み取れません",L"컨트롤러 입력을 읽을 수 없습니다"));
+        else if(controller && guid.empty())Status(T(L"连接手柄或摇杆后即可配置",L"Connect a controller or arcade stick",L"コントローラーを接続してください",L"컨트롤러나 아케이드 스틱을 연결하세요"));
+        else Status(T(L"双击绑定改键 · 按下设备按键试用",L"Double-click to edit · Press an input to test",L"ダブルクリックで変更 · 入力してテスト",L"더블 클릭으로 변경 · 입력하여 테스트"));
     }
     int SelectedRow() const {return list.currentRow();}
     void EnableActions() {
@@ -244,15 +244,15 @@ struct Dialog final : QDialog {
             std::wstring source;
             if(game_only) {
                 const auto* override_value=controller?ini.Get(Section("controller"),guid):ini.Get(Section(KeyboardCategory(player_two)),Key(row));
-                source=override_value?T(L"本游戏",L"This game",L"このゲーム"):T(L"继承",L"Inherited",L"共通設定");
+                source=override_value?T(L"本游戏",L"This game",L"このゲーム",L"이 게임"):T(L"继承",L"Inherited",L"共通設定",L"공통 설정");
             }
             list.setItem(int(row),2,new QTableWidgetItem(Text(source)));
         }
         const int row=std::clamp(selection,0,int(RowCount())-1);
         list.setCurrentCell(row,0);
         list.setUpdatesEnabled(true);
-        reset.setText(Text(game_only?T(L"恢复共用设置",L"Use shared bindings",L"共通設定に戻す"):
-                                     T(L"恢复默认",L"Reset to defaults",L"初期設定に戻す")));
+        reset.setText(Text(game_only?T(L"恢复共用设置",L"Use shared bindings",L"共通設定に戻す",L"공통 설정 사용"):
+                                     T(L"恢复默认",L"Reset to defaults",L"初期設定に戻す",L"기본값으로 초기화")));
         EnableActions();IdleStatus();
     }
     void SelectDevice(SDL_JoystickID id) {
@@ -301,7 +301,7 @@ struct Dialog final : QDialog {
             device_control.addItem(Text(name));
             if(device.id==selected_device || (choice<0 && device.guid==last_guid))choice=int(index);
         }
-        if(devices.empty())device_control.addItem(Text(T(L"未连接设备",L"No device connected",L"未接続")));
+        if(devices.empty())device_control.addItem(Text(T(L"未连接设备",L"No device connected",L"未接続",L"연결된 장치 없음")));
         choice=std::max(0,choice);
         device_control.setCurrentIndex(choice);
         const auto id=devices.empty()?0:devices[choice].id;
@@ -319,7 +319,7 @@ struct Dialog final : QDialog {
         if(controller && input)Scan(true);
         if(controller && !input) {
             device_control.clear();
-            device_control.addItem(Text(T(L"未连接设备",L"No device connected",L"未接続")));
+            device_control.addItem(Text(T(L"未连接设备",L"No device connected",L"未接続",L"연결된 장치 없음")));
             swap.setEnabled(false);
         }
         Refresh();
@@ -357,7 +357,7 @@ struct Dialog final : QDialog {
         ApplyBindings(row,edits);
     }
     void MoveStatus(const std::wstring& key,unsigned row,const std::wstring& released) {
-        Status(key+L"  →  "+Label(row)+T(L"  ·  原位置 ",L"  ·  Moved from ",L"  ·  移動元 ")+released);
+        Status(key+L"  →  "+Label(row)+T(L"  ·  原位置 ",L"  ·  Moved from ",L"  ·  移動元 ",L"  ·  이전 위치 ")+released);
     }
     void SetPad(unsigned row,std::string source) {
         if(guid.empty())return;
@@ -387,11 +387,11 @@ struct Dialog final : QDialog {
             first_exit_key=0;
             first_exit_pad.clear();
             Status(T(L"按一下录入单键，按住一个再按另一个录入组合键",
-                L"Tap one input, or hold one and press another",L"1つ押して離すか、押したまま別の入力を押してください"));
+                L"Tap one input, or hold one and press another",L"1つ押して離すか、押したまま別の入力を押してください",L"한 번 눌렀다 떼거나, 누른 채로 다른 입력을 누르세요"));
             return;
         }
-        Status(controller && Analog(capture)?Label(capture)+T(L"，请按箭头拨动",L" · Move in the shown direction",L" · 矢印の方向に操作"):
-            std::wstring(T(L"按下要绑定的键 · Esc 取消",L"Press an input · Esc cancels",L"入力してください · Esc で取消")));
+        Status(controller && Analog(capture)?Label(capture)+T(L"，请按箭头拨动",L" · Move in the shown direction",L" · 矢印の方向に操作",L" · 표시된 방향으로 움직이세요"):
+            std::wstring(T(L"按下要绑定的键 · Esc 取消",L"Press an input · Esc cancels",L"入力してください · Esc で取消",L"입력하세요 · Esc로 취소")));
     }
     void SetShortcutBinding(int row,std::string value) {
         if(controller)draft.Put(std::string(StateRow(row)?kStateMenuController:kExitControllerSection),guid,std::move(value));
@@ -402,7 +402,7 @@ struct Dialog final : QDialog {
         key=ExitVirtualKey(key);
         if(released && key!=first_exit_key)return;
         if(KeyName(key).empty()) {
-            Status(T(L"此键不可绑定",L"This key cannot be bound",L"このキーは割り当てできません"));
+            Status(T(L"此键不可绑定",L"This key cannot be bound",L"このキーは割り当てできません",L"이 키는 지정할 수 없습니다"));
             return;
         }
         const ExitKeys held{first_exit_key?first_exit_key:key,key};
@@ -412,7 +412,7 @@ struct Dialog final : QDialog {
     }
     void InputKey(unsigned code) {
         const auto name=KeyName(static_cast<std::uint16_t>(code));
-        if(name.empty()){Status(T(L"此键不可绑定",L"This key cannot be bound",L"このキーは割り当てできません"));return;}
+        if(name.empty()){Status(T(L"此键不可绑定",L"This key cannot be bound",L"このキーは割り当てできません",L"이 키는 지정할 수 없습니다"));return;}
         const auto row=unsigned(std::exchange(capture,-1));
         try {
             const auto section=Section(KeyboardCategory(player_two));
@@ -475,7 +475,7 @@ struct Dialog final : QDialog {
                     }
                 }
                 if(!matched)if(const auto source=CapturePad(previous,state,previous,false,false);!source.empty())
-                    Status(PadLabel(source)+T(L"  ·  未绑定",L"  ·  Unassigned",L"  ·  未割り当て"));
+                    Status(PadLabel(source)+T(L"  ·  未绑定",L"  ·  Unassigned",L"  ·  未割り当て",L"  ·  지정 안 됨"));
             }
         }
         previous=std::move(state);
@@ -537,25 +537,25 @@ struct Dialog final : QDialog {
         else {for(auto* w=parentWidget();w;w=w->parentWidget())if(auto* outer=qobject_cast<QDialog*>(w)){outer->reject();break;}}
     }
     void Setup() {
-        setWindowTitle(Text(T(L"输入设置",L"Input settings",L"入力設定")));
+        setWindowTitle(Text(T(L"输入设置",L"Input settings",L"入力設定",L"입력 설정")));
         setAttribute(Qt::WA_QuitOnClose,false);
         auto* column=new QVBoxLayout(this);
         auto* top=new QHBoxLayout;
         column->addLayout(top);
-        keyboard_tab.setText(Text(T(L"键盘",L"Keyboard",L"キーボード")));
-        controller_tab.setText(Text(T(L"手柄 / 摇杆",L"Controller / stick",L"コントローラー")));
+        keyboard_tab.setText(Text(T(L"键盘",L"Keyboard",L"キーボード",L"키보드")));
+        controller_tab.setText(Text(T(L"手柄 / 摇杆",L"Controller / stick",L"コントローラー",L"컨트롤러 / 스틱")));
         top->addWidget(&keyboard_tab);top->addWidget(&controller_tab);top->addStretch();top->addWidget(&scope);
-        scope.addItem(Text(T(L"所有游戏",L"All games",L"すべてのゲーム")));
-        scope.addItem(Text(T(L"当前游戏",L"Current game",L"現在のゲーム")));
+        scope.addItem(Text(T(L"所有游戏",L"All games",L"すべてのゲーム",L"모든 게임")));
+        scope.addItem(Text(T(L"当前游戏",L"Current game",L"現在のゲーム",L"현재 게임")));
         auto* inputs=new QHBoxLayout;
         column->addLayout(inputs);
-        player_control.addItem(Text(T(L"玩家 1（1P）",L"Player 1",L"プレイヤー 1")));
-        player_control.addItem(Text(T(L"玩家 2（2P）",L"Player 2",L"プレイヤー 2")));
-        swap.setText(Text(T(L"交换 1P / 2P",L"Swap 1P / 2P",L"1P / 2P 入替")));
+        player_control.addItem(Text(T(L"玩家 1（1P）",L"Player 1",L"プレイヤー 1",L"플레이어 1")));
+        player_control.addItem(Text(T(L"玩家 2（2P）",L"Player 2",L"プレイヤー 2",L"플레이어 2")));
+        swap.setText(Text(T(L"交换 1P / 2P",L"Swap 1P / 2P",L"1P / 2P 入替",L"1P / 2P 교체")));
         inputs->addWidget(&player_control);inputs->addWidget(&device_control,1);inputs->addWidget(&swap);
         list.setColumnCount(3);
-        list.setHorizontalHeaderLabels({Text(T(L"操作",L"Action",L"操作")),Text(T(L"绑定",L"Binding",L"割り当て")),
-                                        Text(T(L"来源",L"Source",L"適用範囲"))});
+        list.setHorizontalHeaderLabels({Text(T(L"操作",L"Action",L"操作",L"동작")),Text(T(L"绑定",L"Binding",L"割り当て",L"지정된 입력")),
+                                        Text(T(L"来源",L"Source",L"適用範囲",L"적용 범위"))});
         list.verticalHeader()->hide();
         list.horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
         list.setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -565,15 +565,15 @@ struct Dialog final : QDialog {
         column->addWidget(&list,1);
         auto* actions=new QHBoxLayout;
         column->addLayout(actions);
-        bind.setText(Text(T(L"改键",L"Bind",L"変更")));
-        clear.setText(Text(T(L"清除",L"Clear",L"解除")));
+        bind.setText(Text(T(L"改键",L"Bind",L"変更",L"변경")));
+        clear.setText(Text(T(L"清除",L"Clear",L"解除",L"지우기")));
         actions->addWidget(&bind);actions->addWidget(&clear);actions->addWidget(&reset);actions->addStretch();
         status.setTextFormat(Qt::PlainText);status.setWordWrap(true);
         column->addWidget(&status);
         auto* footer=new QHBoxLayout;
         column->addLayout(footer);
-        cancel.setText(Text(T(L"取消",L"Cancel",L"キャンセル")));
-        save.setText(Text(T(L"保存",L"Save",L"保存")));
+        cancel.setText(Text(T(L"取消",L"Cancel",L"キャンセル",L"취소")));
+        save.setText(Text(T(L"保存",L"Save",L"保存",L"저장")));
         footer->addStretch();footer->addWidget(&cancel);footer->addWidget(&save);
         for(auto* button:{&bind,&clear,&reset,&swap,&cancel,&save})button->setAutoDefault(false);
         connect(&keyboard_tab,&QRadioButton::clicked,this,[this]{Guard([&]{ChangeMode(false);});});

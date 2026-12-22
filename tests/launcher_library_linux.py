@@ -74,6 +74,11 @@ class LibraryTest(unittest.TestCase):
         self.wait_for_display_popup(True)
         x11("key", "Up", "Return")
         self.wait_for_display_popup(False)
+        self.expect("collection", "language", "ko")
+        x11("key", "Home", "Tab", "Tab", "Tab", "Tab", "space")
+        self.wait_for_display_popup(True)
+        x11("key", "Up", "Up", "Return")
+        self.wait_for_display_popup(False)
         self.expect("collection", "language", "ja")
         # From the game grid, tab directly into the nickname field.
         x11("key", "Home", "Tab", "ctrl+a")

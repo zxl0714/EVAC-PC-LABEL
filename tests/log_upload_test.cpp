@@ -72,7 +72,7 @@ int wmain(int argc,wchar_t** argv) {
       }
       throw std::runtime_error("Requested fixture run is missing");
     }
-    for(auto language:{launcher::Language::Chinese,launcher::Language::Japanese,launcher::Language::English})
+    for(auto language:launcher::kLanguageChoices)
       for(auto key:{L"上传日志",L"游玩记录",L"问题描述（选填）",L"查看本地日志",L"取消",L"上传",L"关闭",L"正在打包并上传…",L"已上传，编号：",L"上传失败，可重试",L"还没有游玩日志",L"现在上传日志？",L"运行组件不可用",L"无法读取以下运行组件：",L"文件不存在",L"路径是文件夹",L"文件无法访问",L"请重新解压程序包并替换同名文件，然后按 F5。若文件存在但无法访问，请检查文件权限或占用。仍有问题可点击上传日志。"})
         if(auto* row=launcher::FindTranslation(key);!row || !launcher::LocalizedText(*row,language))
           throw std::runtime_error("Missing report translation");

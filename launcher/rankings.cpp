@@ -163,8 +163,8 @@ class Rankings final:public QFrame {
   QTimer timer;
   int start=1;
   static constexpr int pageSize=15;
-  QString tr3(const char* zh,const char* en,const char* ja) const {
-    return QString::fromUtf8(lang==Language::Chinese?zh:lang==Language::Japanese?ja:en);
+  QString tr3(const char* zh,const char* en,const char* ja,const char* ko) const {
+    return QString::fromUtf8(lang==Language::Chinese?zh:lang==Language::Japanese?ja:lang==Language::Korean?ko:en);
   }
   fs::path Directory() const {
     const auto path=DataChild(root,"user-data/replays/"+game);
@@ -187,21 +187,21 @@ class Rankings final:public QFrame {
     next->setEnabled(false);
   }
   void Failed(const std::exception& e) {
-    status->setText(tr3("操作失败，请重试。","Failed. Please retry. ","失敗しました。再試行してください。")+QString::fromUtf8(e.what()).left(120));
+    status->setText(tr3("操作失败，请重试。","Failed. Please retry. ","失敗しました。再試行してください。","실패했습니다. 다시 시도해 주세요. ")+QString::fromUtf8(e.what()).left(120));
   }
   template<class Worker,class Done> void Run(Worker worker,Done done,bool filtering=false) {
     if(timer.isActive())return;
     try {
       const auto settings=ResolveSharedSettings(Ini::Load(ConfigPath(root)));
       if(!settings.community_enabled) {
-        status->setText(tr3("社区服务已关闭，请在设置中开启。","Enable community services in settings.","設定でコミュニティ機能を有効にしてください。"));
+        status->setText(tr3("社区服务已关闭，请在设置中开启。","Enable community services in settings.","設定でコミュニティ機能を有効にしてください。","설정에서 커뮤니티 기능을 켜 주세요."));
         return;
       }
       std::packaged_task<Json()> task([client=evac::Client(settings.endpoint,game,profile?profile->protocol:"",profile?profile->replayFormat:""),worker]{return worker(client);});
       work=task.get_future();
       // Worker only owns values. Closing the page discards its future without waiting.
       std::thread(std::move(task)).detach();
-      status->setText(tr3("正在加载…","Loading…","読み込み中…"));
+      status->setText(tr3("正在加载…","Loading…","読み込み中…","불러오는 중…"));
       QPointer<QWidget> focus=focusWidget();
       if(filtering) {
         local->setEnabled(false);
@@ -238,14 +238,14 @@ class Rankings final:public QFrame {
 #endif
   }
   QPushButton* PlayButton() {
-    auto* play=Button(tr3("播放","Play","再生"));
+    auto* play=Button(tr3("播放","Play","再生","재생"));
     play->setObjectName("playReplay");
     if(!playbackSelected) {
       play->setEnabled(false);
       play->setToolTip(profile
-          ?tr3("请先选用支持此录像的版本","Select the compatible version first","対応する版を選択してください")
+          ?tr3("请先选用支持此录像的版本","Select the compatible version first","対応する版を選択してください","먼저 호환되는 버전을 선택하세요")
           :tr3("请在「运行版本」中选用 EVAC 后播放","Select EVAC under Run with to play this replay.",
-               "「実行バージョン」で EVAC を選択すると再生できます。"));
+               "「実行バージョン」で EVAC を選択すると再生できます。","이 리플레이를 재생하려면 \"실행 버전\"에서 EVAC를 선택하세요."));
     }
     return play;
   }
@@ -256,7 +256,7 @@ class Rankings final:public QFrame {
         const auto cfg=Ini::Load(ConfigPath(root));
         auto* active=NativeChoice(nativeRegistry.providers,cfg,profile->edition,nativeRegistry.Find(profile->edition)!=nullptr);
         if(!active || active->id!=profile->id) {
-          status->setText(tr3("请先选用支持此录像的版本","Select the compatible version first","対応する版を選択してください"));
+          status->setText(tr3("请先选用支持此录像的版本","Select the compatible version first","対応する版を選択してください","먼저 호환되는 버전을 선택하세요"));
           return;
         }
         QTemporaryDir ticket(QString::fromStdString(Utf8(Directory()/"watch-XXXXXX")));
@@ -267,7 +267,7 @@ class Rankings final:public QFrame {
                 {"--game",QString::fromStdString(profile->edition),"--watch",request},QString::fromStdString(Utf8(root))))
           throw std::runtime_error("Cannot start replay player");
         ticket.setAutoRemove(false);
-        status->setText(tr3("等待游戏接收录像…","Waiting for game…","ゲームの応答を待っています…"));
+        status->setText(tr3("等待游戏接收录像…","Waiting for game…","ゲームの応答を待っています…","게임 응답을 기다리는 중…"));
         auto* poll=new QTimer(qApp);
         QElapsedTimer elapsed;
         elapsed.start();
@@ -275,9 +275,9 @@ class Rankings final:public QFrame {
           const bool ok=QFileInfo(path+"/accepted").isDir();
           const bool failed=QFileInfo(path+"/rejected").isDir();
           if(!ok && !failed && elapsed.elapsed()<60000)return;
-          if(view)view->status->setText(ok?view->tr3("游戏已接收录像","Replay accepted","リプレイを受け付けました"):
-              failed?view->tr3("游戏拒绝了录像","Replay rejected","再生できません"):
-                     view->tr3("未收到播放确认","Playback not confirmed","応答がありません"));
+          if(view)view->status->setText(ok?view->tr3("游戏已接收录像","Replay accepted","リプレイを受け付けました","게임이 리플레이를 받았습니다"):
+              failed?view->tr3("游戏拒绝了录像","Replay rejected","再生できません","게임이 리플레이를 거부했습니다"):
+                     view->tr3("未收到播放确认","Playback not confirmed","応答がありません","재생 확인을 받지 못했습니다"));
           if(ok || failed)QDir().rmdir(path+(ok?"/accepted":"/rejected"));
           QDir().rmdir(path);
           poll->deleteLater();
@@ -289,8 +289,8 @@ class Rankings final:public QFrame {
 #ifdef _WIN32
     if(!QProcess::startDetached(QCoreApplication::applicationFilePath(),{"--game","sdoj","--watch",filename},
                                 QString::fromStdWString(root.native())))
-      status->setText(tr3("无法启动回放","Could not launch replay","再生を開始できません"));
-    else status->setText(tr3("正在进入回放，请保持游戏窗口在前台。","Starting replay. Keep the game focused.","再生準備中。ゲームを前面にしてください。"));
+      status->setText(tr3("无法启动回放","Could not launch replay","再生を開始できません","리플레이를 시작할 수 없습니다"));
+    else status->setText(tr3("正在进入回放，请保持游戏窗口在前台。","Starting replay. Keep the game focused.","再生準備中。ゲームを前面にしてください。","리플레이를 시작합니다. 게임 창을 앞에 둔 상태로 유지하세요."));
 #else
     (void)filename;
 #endif
@@ -321,10 +321,10 @@ class Rankings final:public QFrame {
       if(IsLinkedPath(sidecar) || !index.open(QIODevice::WriteOnly) ||
          index.write(metadata.data(),qint64(metadata.size()))!=qint64(metadata.size()) || !index.commit())
         throw std::runtime_error("Replay saved, metadata unavailable");
-      b->setText(tr3("已下载","Saved","保存済み"));
+      b->setText(tr3("已下载","Saved","保存済み","저장됨"));
       b->setEnabled(false);
       folder->setEnabled(true);
-      status->setText(tr3("已保存到 ","Saved to ","保存先 ")+QString::fromStdString("user-data/replays/"+game+"/"));
+      status->setText(tr3("已保存到 ","Saved to ","保存先 ","저장 위치 ")+QString::fromStdString("user-data/replays/"+game+"/"));
       status->setToolTip(QString::fromStdString(filename));
       if(play)Play(QString::fromStdString(filename));
     });
@@ -346,7 +346,7 @@ class Rankings final:public QFrame {
       if(start>1 && start>total){LocalPage(1);return;}
       prev->setEnabled(start>1);
       next->setEnabled(end<total);
-      status->setText(!total?tr3("暂无本地录像","No saved replays","保存済みのリプレイはありません"):
+      status->setText(!total?tr3("暂无本地录像","No saved replays","保存済みのリプレイはありません","저장된 리플레이가 없습니다"):
         QStringLiteral("%1 – %2   /   %3").arg(start).arg(end).arg(total));
       for(int i=start-1;i<end;++i) {
         const auto path=dir.filePath(files[i]);
@@ -369,7 +369,7 @@ class Rankings final:public QFrame {
             rows->addWidget(play,i-start+1,5);
             connect(play,&QPushButton::clicked,this,[this,name=files[i]]{Play(name);});
           }
-          auto* check=Button(tr3("校验","Verify","検証"));
+          auto* check=Button(tr3("校验","Verify","検証","검증"));
           check->setObjectName("verifyReplay");
           rows->addWidget(check,i-start+1,4);
           connect(check,&QPushButton::clicked,this,[this,check,path,info]{
@@ -381,7 +381,7 @@ class Rankings final:public QFrame {
               ok=bytes.size()==file.size() && info.at("sha256")==community::ReplaySha256(
                   {reinterpret_cast<const uint8_t*>(bytes.constData()),size_t(bytes.size())});
             }
-            check->setText(ok?tr3("完整","OK","正常"):tr3("异常","Invalid","異常"));
+            check->setText(ok?tr3("完整","OK","正常","정상"):tr3("异常","Invalid","異常","이상"));
           });
         } catch(const Json::exception&) { /* Old and damaged metadata leave the filename visible. */ }
       }
@@ -461,7 +461,7 @@ class Rankings final:public QFrame {
     const auto total=page.at("total").get<int>();
     if(start>1 && records.empty()){Load(1);return;}
     const int end=start+int(records.size())-1;
-    status->setText(records.empty()?tr3("暂无成绩","No scores yet","記録がありません"):
+    status->setText(records.empty()?tr3("暂无成绩","No scores yet","記録がありません","아직 기록이 없습니다"):
       QStringLiteral("%1 – %2   /   %3").arg(start).arg(end).arg(total));
     prev->setEnabled(start>1);
     next->setEnabled(end<total && !records.empty());
@@ -480,9 +480,9 @@ class Rankings final:public QFrame {
       return label;
     };
     cell(0,0,"#");
-    cell(0,1,tr3("玩家","Player","プレイヤー"));
-    cell(0,2,tr3("机体","Ship","機体"));
-    cell(0,3,tr3("得分","Score","スコア"));
+    cell(0,1,tr3("玩家","Player","プレイヤー","플레이어"));
+    cell(0,2,tr3("机体","Ship","機体","기체"));
+    cell(0,3,tr3("得分","Score","スコア","점수"));
     cell(0,4,"Replay");
     int y=0;
     for(const auto& row:records) {
@@ -496,7 +496,7 @@ class Rankings final:public QFrame {
       cell(y,3,score);
       if((row.contains("replay") && row.at("replay").is_object()) ||
          (row.contains("replay_id") && row.at("replay_id").is_string())) {
-        auto* save=Button(tr3("下载","Download","ダウンロード"));
+        auto* save=Button(tr3("下载","Download","ダウンロード","다운로드"));
         save->setObjectName("downloadReplay");
         rows->addWidget(save,y,4);
         connect(save,&QPushButton::clicked,this,[this,row,save]{Download(row,save);});
@@ -545,16 +545,16 @@ class Rankings final:public QFrame {
       connect(bar,&QTabBar::currentChanged,this,[this,i](int n){if(n>=0)Select(i,1);});
     }
     toolbar->setSpacing(8);
-    retry=Button(tr3("刷新","Refresh","更新"));
+    retry=Button(tr3("刷新","Refresh","更新","새로 고침"));
     toolbar->addWidget(retry);
-    local=Button(tr3("本地录像","Saved replays","保存済み"));
+    local=Button(tr3("本地录像","Saved replays","保存済み","저장된 리플레이"));
     local->setObjectName("localReplays");
     local->setCheckable(true);
     toolbar->addWidget(local);
     connect(local,&QPushButton::toggled,this,[this](bool offline){
       Remember("local",offline);
       for(auto* bar:tabs)bar->hide();
-      local->setText(offline?tr3("返回榜单","Online scores","ランキングへ"):tr3("本地录像","Saved replays","保存済み"));
+      local->setText(offline?tr3("返回榜单","Online scores","ランキングへ","온라인 점수"):tr3("本地录像","Saved replays","保存済み","저장된 리플레이"));
       Refresh();
     });
     panel->addLayout(toolbar);
@@ -570,9 +570,9 @@ class Rankings final:public QFrame {
     rows->setColumnStretch(1,5);
     rows->setColumnStretch(2,4);
     auto* footer=new QHBoxLayout;
-    folder=Button(tr3("打开录像目录","Replay folder","保存先を開く"));
-    prev=Button(tr3("上一页","Previous","前へ"));
-    next=Button(tr3("下一页","Next","次へ"));
+    folder=Button(tr3("打开录像目录","Replay folder","保存先を開く","리플레이 폴더"));
+    prev=Button(tr3("上一页","Previous","前へ","이전"));
+    next=Button(tr3("下一页","Next","次へ","다음"));
     footer->addWidget(folder);footer->addStretch();footer->addWidget(prev);footer->addWidget(next);
     panel->addLayout(footer);
     connect(folder,&QPushButton::clicked,this,[this]{
@@ -587,7 +587,7 @@ class Rankings final:public QFrame {
       localStart=std::clamp(state->value("localStart",1).toInt(),1,1000000);
       QSignalBlocker block(local);
       local->setChecked(state->value("local",false).toBool());
-      if(local->isChecked())local->setText(tr3("返回榜单","Online scores","ランキングへ"));
+      if(local->isChecked())local->setText(tr3("返回榜单","Online scores","ランキングへ","온라인 점수"));
     }
     connect(retry,&QPushButton::clicked,this,[this]{Refresh();});
     connect(prev,&QPushButton::clicked,this,[this]{Load(std::max(1,start-pageSize));});
@@ -609,7 +609,7 @@ class Rankings final:public QFrame {
       boards=std::move(fresh);
       selected=-1;
       for(auto* bar:tabs)bar->hide();
-      if(boards.isEmpty()){status->setText(tr3("暂无榜单","No boards yet","ランキングがありません"));return;}
+      if(boards.isEmpty()){status->setText(tr3("暂无榜单","No boards yet","ランキングがありません","아직 랭킹이 없습니다"));return;}
       selected=0;
       for(int i=0;i<boards.size();++i)if(boards[i].key()==key){selected=i;break;}
       Select(-1,boards[selected].key()==key?onlineStart:1);

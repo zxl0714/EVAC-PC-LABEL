@@ -185,7 +185,7 @@ void StartupNotice(const std::wstring& text) {
   if(!qApp)qt=std::make_unique<QApplication>(args.argc,args.argv);
   LibraryRenderer display(language);
   Notice notice(nullptr,display.SettingsStyle(),"EVAC PC LABEL",QString::fromStdWString(text));
-  notice.add(DialogText(language,"关闭","Close","閉じる"));
+  notice.add(DialogText(language,"关闭","Close","閉じる","닫기"));
   notice.exec();
 }
 void Error(HWND window,std::string_view message,const LibraryRenderer* renderer=nullptr) {
@@ -1144,8 +1144,7 @@ class App : public RunningGame {
   }
   void SelectLanguage(size_t index) {
     if(busy||child||!preferences_available)return;
-    const std::array choices{Language::Chinese,Language::English,Language::Japanese};
-    const auto next=choices.at(index);if(next==language)return;
+    const auto next=kLanguageChoices.at(index);if(next==language)return;
     const std::array changes{IniEdit{"collection","language",cave::launcher::LanguageCode(next)}};
     UpdateConfig(options.root,preferences_text,changes);
     preferences_text=Ini::ReadText(ConfigPath(options.root));
@@ -1526,7 +1525,7 @@ class App : public RunningGame {
       buttons->addWidget(cancel);cancel->setDefault(true);
       QObject::connect(cancel,&QPushButton::clicked,&prompt,&QDialog::reject);
     }
-    auto* ok=new QPushButton(language==Language::Chinese?"确定":language==Language::Japanese?"決定":"OK");
+    auto* ok=new QPushButton(DialogText(language,"确定","OK","決定","확인"));
     ok->setObjectName("primary");
     buttons->addWidget(ok);
     QObject::connect(ok,&QPushButton::clicked,&prompt,&QDialog::accept);

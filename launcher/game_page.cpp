@@ -760,6 +760,7 @@ std::optional<VersionAction> LibraryRenderer::GamePage(QWidget* parent,quintptr 
   const auto dateText=[lang=language](const QDate& date) {
     if(!date.isValid())return QStringLiteral("—");
     if(lang==Language::English)return QLocale(QLocale::English,QLocale::UnitedStates).toString(date,"MMM d, yyyy");
+    if(lang==Language::Korean)return date.toString(QStringLiteral("yyyy년 M월 d일"));
     return date.toString(QStringLiteral("yyyy年M月d日"));
   };
   auto actionFont=page.font();
@@ -1068,6 +1069,13 @@ std::optional<VersionAction> LibraryRenderer::GamePage(QWidget* parent,quintptr 
       if(mode=="Ura · Loop 2")return QStringLiteral("裏2周目");
       if(mode=="1 Loop")return QStringLiteral("1周モード");
       if(mode=="2 Loops")return QStringLiteral("2周モード");
+    } else if(language==Language::Korean) {
+      if(mode=="Loop 1")return QStringLiteral("1주차");
+      if(mode=="Loop 2")return QStringLiteral("2주차");
+      if(mode=="Omote · Loop 2")return QStringLiteral("표 2주차");
+      if(mode=="Ura · Loop 2")return QStringLiteral("이면 2주차");
+      if(mode=="1 Loop")return QStringLiteral("1주 모드");
+      if(mode=="2 Loops")return QStringLiteral("2주 모드");
     }
     return QString::fromUtf8(mode.data(),qsizetype(mode.size()));
   };
