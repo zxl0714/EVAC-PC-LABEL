@@ -60,7 +60,8 @@ fs::path ImportPs2Save(const GamePaths& paths, std::string_view game, const fs::
     std::ifstream input(source, std::ios::binary);
     const auto folder = ReadEntry(input, true);
     NameKey(folder.name);
-    if (!folder.name.starts_with(SavePrefix(game)))
+    if (!folder.name.starts_with(SavePrefix(game)) &&
+        !(game == "rtype-final" && folder.name.starts_with("BESLES-51952")))
         throw std::runtime_error("This save does not match the selected PS2 game or region.");
     if (folder.size < 3 || folder.size > 8192 ||
         ReadEntry(input, true).name != "." || ReadEntry(input, true).name != "..")

@@ -666,6 +666,14 @@ void SettingsChecks(Fixture& fixture) {
                "Invalid SDOJ frame delay accepted");
     Require(ParseSettings("[game.sdoj]\nframe_delay=bad", "futari").sdoj_frame_delay == 0,
             "Another game interpreted SDOJ frame delay");
+    Require(!ParseSettings(DefaultConfig(), "guwange").guwange_japanese &&
+            !ParseSettings("[collection]\nlanguage=ja\n", "guwange").guwange_japanese,
+            "Guwange defaults to English independently of launcher language");
+    Require(ParseSettings("[game.guwange]\nlanguage=ja\n", "guwange").guwange_japanese &&
+            !ParseSettings("[game.guwange]\nlanguage=en\n", "guwange").guwange_japanese &&
+            !ParseSettings("[game.guwange]\nlanguage=ja\n", "futari").guwange_japanese,
+            "Guwange language is scoped to its game settings");
+    Reject([]{ ParseSettings("[game.guwange]\nlanguage=other\n","guwange"); },"Invalid Guwange language");
     Require(ParseSettings(DefaultConfig(), "guwange").guwange_post_swap_wait, "Guwange defaults to 0V");
     Require(ParseSettings("[game.guwange]\nframe_delay=0", "guwange").guwange_post_swap_wait, "Guwange accepts 0V");
     Require(ParseSettings("", "guwange").guwange_post_swap_wait, "Missing Guwange setting defaults to 0V");

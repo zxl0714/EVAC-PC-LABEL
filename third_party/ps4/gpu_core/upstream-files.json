@@ -1004,8 +1004,8 @@
     },
     {
       "path": "src/video_core/buffer_cache/buffer_cache.cpp",
-      "sha256": "0ed433a7c6b03c7b36d93f4af6d8dd766f2d6ef7d88017c5199c2784b303b277",
-      "description": "Delegate backing memory, protected access and synchronous GPU-thread dispatch to the configured host memory backend, without the emulator application or kernel. Retain sparse device allocations with RAII until all bound arena buffers are destroyed. Size sparse arenas against the device limits and cover the entire requested guest address interval."
+      "sha256": "7436b6788c08a1ac143762866c71dad67d38baeacb6401e91faebf757939f1c0",
+      "description": "Delegate backing memory, protected access and synchronous GPU-thread dispatch to the configured host memory backend, without the emulator application or kernel. Retain sparse device allocations with RAII until all bound arena buffers are destroyed. Size sparse arenas against the device limits and cover the entire requested guest address interval. Report failed queue submissions and stop before waiting for an unsignaled tick."
     },
     {
       "path": "src/video_core/page_manager.cpp",
@@ -1096,8 +1096,8 @@
     },
     {
       "path": "src/video_core/renderer_vulkan/vk_scheduler.cpp",
-      "sha256": "affb072b951737673c015372a59c00bd1d052474d6566dc4e18ab0ce2d26fc21",
-      "description": "Track issued/completed FIFO priority callback serials, including in-flight work and capture destruction. Allow bounded waiting for the existing prefix without allocating/enqueueing an empty barrier or waking an idle worker. Retain the submitted-tick callback API and normal current-command GPU completion semantics."
+      "sha256": "4c3359a866a0d176357f79cd752d7a8f6486a20cd88158a21997d561bb79ea3f",
+      "description": "Track issued/completed FIFO priority callback serials, including in-flight work and capture destruction. Allow bounded waiting for the existing prefix without allocating/enqueueing an empty barrier or waking an idle worker. Retain the submitted-tick callback API and normal current-command GPU completion semantics. Report failed queue submissions and stop before waiting for an unsignaled tick."
     },
     {
       "path": "src/video_core/renderer_vulkan/vk_scheduler.h",

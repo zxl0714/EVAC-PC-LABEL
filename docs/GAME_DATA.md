@@ -293,7 +293,13 @@ game-data/feveron/
 
 ### バトルガレッガ Rev.2016（garegga）
 
-支持 **韩版 CUSA10207／01.00 本体**和**日版 CUSA05429／01.07 合并补丁**。两版共用社区排行榜，可以互相下载录像。
+以下版本共用社区排行榜和录像。
+
+| 地区 | 游戏编号 | 游戏数据 |
+| --- | --- | --- |
+| 美版 | CUSA06734 | 01.00 本体，可选 01.03 更新 |
+| 日版 | CUSA05429 | 本体合并 01.07 更新 |
+| 韩版 | CUSA10207 | 01.00 本体 |
 
 日版使用日文菜单。韩版菜单默认显示英文。要切回韩文，在 `user-data/config.ini` 的 `[game.garegga]` 下设置 `english_translation = false`，然后重启游戏。
 
@@ -307,7 +313,7 @@ game-data/garegga/
   sce_sys/
 ```
 
-用 `tools/Extract-PS4.exe` 提取 PKG，日版同时选择本体和 01.07 补丁。已有主机导出数据时，使用解包后的目录。把包含 `eboot.bin` 的目录选为游戏数据目录，或将该目录的内容复制到 `game-data/garegga/`。存档、录像和设置位于 `user-data/garegga/`。
+用 `tools/Extract-PS4.exe` 提取 PKG，有更新时同时选择本体和对应地区的更新。若主机导出目录包含 `decrypted/`，先分别将它的内容覆盖到对应的本体或更新目录，再将更新覆盖到本体。把包含 `eboot.bin` 的目录选为游戏数据目录，或将该目录的内容复制到 `game-data/garegga/`。存档、录像和设置位于 `user-data/garegga/`。
 
 ## 街机游戏
 
@@ -382,7 +388,7 @@ game-data/daioujou-ps2/
 
 ### R-Type Final（rtype-final）
 
-支持 PS2 美版（SLUS-20780，1.01）的 ISO 和 CHD。
+支持 PS2 美版（SLUS-20780）和欧版（SLES-51952）的 1.01 版 ISO 或 CHD。两个版本都在时，在「游戏数据」中选定一份镜像。
 
 ```text
 game-data/rtype-final/

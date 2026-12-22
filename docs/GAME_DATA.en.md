@@ -300,7 +300,13 @@ Extract the base PKG with `tools/Extract-PS4.exe`, click **Open game files**, th
 
 ### バトルガレッガ Rev.2016 — Battle Garegga Rev.2016 (garegga)
 
-Supports the **Korean CUSA10207 01.00 base game** and the **Japanese CUSA05429 01.07 merged update**. Both releases share community leaderboards and can download each other's replays.
+The following editions share community leaderboards and replays.
+
+| Region | Title ID | Game data |
+| --- | --- | --- |
+| USA | CUSA06734 | 01.00 base, with or without the 01.03 update |
+| Japan | CUSA05429 | Base with the 01.07 update |
+| Korea | CUSA10207 | 01.00 base |
 
 The Japanese release uses Japanese menus. The Korean release defaults to English menus. To switch back to Korean, set `english_translation = false` under `[game.garegga]` in `user-data/config.ini` and restart the game.
 
@@ -314,7 +320,7 @@ game-data/garegga/
   sce_sys/
 ```
 
-Extract your PKG with `tools/Extract-PS4.exe` or use your unpacked console export. For the Japanese release, select the base and the 01.07 update together. Select the extracted folder containing `eboot.bin` in the launcher, or copy its contents into `game-data/garegga/`. Saves, replays, and settings are stored in `user-data/garegga/`.
+Extract your PKG with `tools/Extract-PS4.exe` or use your unpacked console export. If your export has a `decrypted/` folder, copy its contents over the matching files in that export. Do this for the base and update separately, then copy the update over the base. Select the extracted folder containing `eboot.bin` in the launcher, or copy its contents into `game-data/garegga/`. Saves, replays, and settings are stored in `user-data/garegga/`.
 
 ## Arcade games
 
@@ -389,7 +395,7 @@ game-data/daioujou-ps2/
 
 ### R-Type Final (rtype-final)
 
-Use the US disc (SLUS-20780, 1.01) as an ISO or CHD.
+Use a US (SLUS-20780) or European (SLES-51952) disc, version 1.01, in ISO or CHD format. If you have both, select the image you want in **Game data**.
 
 ```text
 game-data/rtype-final/

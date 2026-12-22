@@ -396,6 +396,10 @@ LibraryRenderer::SettingsResult LibraryRenderer::SettingsPage(QWidget* parent,qu
       }
       bind(combo(games,tr("帧延迟","Frame delay","フレーム遅延"),names,id=="guwange" && current?1:current),section,"frame_delay",values);
     }
+    if(id=="guwange") {
+      bind(combo(games,tr("游戏语言","Game language","ゲーム言語"),{"English","日本語"},cfg.guwange_japanese?1:0),
+          section,"language",{"en","ja"});
+    }
     if(id=="sdoj") {
       toggle(games,tr("与 eandis 共享存档副本（实验）","Share a save copy with eandis (experimental)",
                       "eandis とセーブのコピーを共有（試験機能）"),section,"shared_save_copy",SharedSdojSave(ini));

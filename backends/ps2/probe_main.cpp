@@ -27,6 +27,7 @@
 #include "games/daioujou-ps2/disc_program.h"
 #elif defined(EVAC_PS2_RTYPE_FINAL)
 #include "games/rtype-final/disc_files.h"
+#include "common/catalogue.h"
 #else
 #include "games/espgaluda/disc_files.h"
 #include "games/espgaluda/input_timing.h"
@@ -40,6 +41,11 @@ extern PS2Runtime::RecompiledFunction g_ps2ArrangeFunctionTable[];
 #endif
 #ifdef EVAC_PS2_RTYPE_FINAL_BANKS
 void RegisterRTypeFinalStaticModules(PS2Runtime& runtime);
+void RegisterRTypeFinalEuropeStaticModules(PS2Runtime& runtime);
+#ifdef EVAC_RTYPE_BOTH
+extern const uint32_t ps2_rtype_eu_boot_tableBase, ps2_rtype_eu_boot_tableSlotCount;
+extern PS2Runtime::RecompiledFunction ps2_rtype_eu_boot_table[];
+#endif
 #endif
 
 namespace {
@@ -212,8 +218,10 @@ const cave::ps2::CollectionGame CollectionDefinition{"daioujou-ps2",cave::daiouj
 #elif defined(EVAC_PS2_RTYPE_FINAL)
 constexpr bool IsIbara = false;
 constexpr const char* WindowTitle = "EVAC PC LABEL | R-Type Final";
+const cave::ps2::CollectionGame EuropeDisc{
+    "sles-51952", cave::rtype_final::EuropeDiscSha256, cave::rtype_final::EuropeDiscFiles};
 const cave::ps2::CollectionGame CollectionDefinition{
-    "rtype-final", cave::rtype_final::DiscSha256, cave::rtype_final::DiscFiles};
+    "rtype-final", cave::rtype_final::DiscSha256, cave::rtype_final::DiscFiles, &EuropeDisc};
 #else
 constexpr bool IsIbara=false;
 constexpr const char* WindowTitle="EVAC PC LABEL | ESPGaluda";
@@ -702,7 +710,25 @@ int main(int argc,char** argv) {
     const auto data=collection?collection->Data():std::filesystem::canonical(argv[3]);
     const auto profile=collection?collection->Profile():std::filesystem::absolute(argv[4]);
     hostOptions.stateDirectory=profile/"states";
-    hostOptions.stateIdentity=std::string(CollectionDefinition.id)+"/"+std::string(CollectionDefinition.disc_sha256);
+    auto discIdentity=CollectionDefinition.disc_sha256;
+#ifdef EVAC_PS2_RTYPE_FINAL
+    const auto bootDigest=cave::Sha256(elf);
+    const bool europe=bootDigest==cave::rtype_final::EuropeDiscFiles.front().sha256;
+    if(!europe && bootDigest!=cave::rtype_final::DiscFiles.front().sha256)
+      throw std::runtime_error("Unsupported R-Type Final boot program");
+#ifndef EVAC_RTYPE_BOTH
+#ifdef EVAC_RTYPE_EU_ONLY
+    if(!europe)throw std::runtime_error("This build requires R-Type Final (Europe)");
+#else
+    if(europe)throw std::runtime_error("This build requires R-Type Final (USA)");
+#endif
+#endif
+    if(europe) {
+      discIdentity=cave::rtype_final::EuropeDiscSha256;
+      hostOptions.stateDirectory/="SLES-51952";
+    }
+#endif
+    hostOptions.stateIdentity=std::string(CollectionDefinition.id)+"/"+std::string(discIdentity);
     if(!std::filesystem::is_regular_file(iso) || !std::filesystem::is_directory(data))
       throw std::runtime_error("Expected an ISO and an independent extracted-disc directory");
     std::filesystem::create_directories(profile/"mc0");
@@ -710,7 +736,11 @@ int main(int argc,char** argv) {
     if(inputTraceStartField && inputTrace.empty())throw std::runtime_error("Input trace start field requires an input trace path");
     cave::ps2::input_trace::Scope inputTraceScope(inputTrace,inputTraceEvents,inputTraceStartField);
     cave::ps2::audio_trace::Configure(traceAudio);
+#ifdef EVAC_PS2_RTYPE_FINAL
+    cave::ps2::frame_trace::Configure(!frameTimes.empty(), europe ? 0x005cca80u : 0x005c3900u);
+#else
     cave::ps2::frame_trace::Configure(!frameTimes.empty());
+#endif
     cave::ps2::audio_capture::Configure(audioCapture,audioCaptureSeconds);
     // IOP services may initialize memory-card roots during construction.
     PS2Runtime::IoPaths configured;
@@ -789,17 +819,35 @@ int main(int argc,char** argv) {
     } while(!next.empty() && (!frameLimit || progress.frames<frameLimit) && host.Alive());
 #else
     PS2Runtime::setIoPaths(configured);
+#ifdef EVAC_RTYPE_BOTH
+    cave::ps2::NativeHost host;
+    const PS2Runtime::RecompiledProgram europeBoot{ps2_rtype_eu_boot_tableBase,
+        {ps2_rtype_eu_boot_table,ps2_rtype_eu_boot_tableSlotCount}};
+    auto runtime=europe?PS2Runtime(europeBoot,host,nullptr):PS2Runtime();
+#else
     PS2Runtime runtime;
+#endif
     // Ibara and R-Type Final switch DISPFB in response to the start-of-blank interrupt.
     // Latch the selected buffer for the upcoming visible field.
     runtime.eeScheduler().setScanoutAfterDisplayFlip(IsIbara || CollectionDefinition.id=="rtype-final");
     hostOptions.trackFieldBlits=IsIbara;
     runtime.nativeHost().Configure(std::move(hostOptions));
+#ifdef EVAC_RTYPE_BOTH
+    // The secondary program uses an externally owned host, like a disc swap.
+    if(europe)host.Initialize(WindowTitle);
+#endif
     configureRuntime(runtime);
     if(!runtime.initialize(WindowTitle))throw std::runtime_error("PS2 host initialization failed");
     if(!runtime.loadELF(elf.string()))throw std::runtime_error("Boot ELF loading failed");
 #ifdef EVAC_PS2_RTYPE_FINAL_BANKS
+#if defined(EVAC_RTYPE_BOTH)
+    if(europe)RegisterRTypeFinalEuropeStaticModules(runtime);
+    else RegisterRTypeFinalStaticModules(runtime);
+#elif defined(EVAC_RTYPE_EU_ONLY)
+    RegisterRTypeFinalEuropeStaticModules(runtime);
+#else
     RegisterRTypeFinalStaticModules(runtime);
+#endif
 #endif
     if (!std::getenv("EVAC_PS2_TEST_ORIGINAL_PAD_TIMING")) {
 #ifdef EVAC_PS2_IBARA

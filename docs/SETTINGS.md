@@ -114,6 +114,10 @@ Linux 上，cerroverb 版《虫姬二》和 ESPGaluda II 默认用各自的画�
 
 启动器会把全屏和垂直同步设置传给游戏，窗口模式会按 DPI 换算窗口大小。详细参数见 [虫姬二](https://github.com/cerroverb/futari-linux/blob/main/docs/settings.md) 和 [ESPGaluda II](https://github.com/cerroverb/espgaluda2-recomp/blob/main/docs/settings.md)。
 
+## 《狱门山》游戏语言
+
+在「游戏设置 → 狱门山 → 游戏语言」中选择 English 或日本語，下次启动游戏时生效。默认使用英语，启动器的界面语言不受影响。
+
 ## Xbox 360 片头加速
 
 在「设置 → 游戏设置 → Xbox 360 · EVAC」打开「加快片头播放（实验）」，可以缩短《虫姬二》、ESPGaluda II 和《狱门山》的片头。游戏开始读取手柄输入后，片头会短暂加速，按键后恢复正常速度。启动器不会替你按 Start 或选存档。如果片头画面或声音异常，关闭这项设置后重启游戏。

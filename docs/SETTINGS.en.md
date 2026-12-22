@@ -87,6 +87,10 @@ neo = false
 
 Use `[game.daioujou]`, `[game.esprade]`, `[game.feveron]` or `[game.garegga]` for DaiOuJou, ESP Ra.De., Dangun Feveron or Battle Garegga. Set `neo=true` to enable it again.
 
+## Guwange language
+
+Choose **English** (default) or **日本語** under **Game settings → Guwange → Game language**. The change takes effect the next time you start Guwange and leaves the launcher language unchanged.
+
 ## Xbox 360 startup logos
 
 Enable **Faster startup logos (experimental)** in Game settings → Xbox 360 · EVAC for Futari, ESPGaluda II and Guwange. Once controller polling begins, the runtime briefly speeds up the opening logos. Player input ends acceleration early. It never presses Start or selects a profile. If audio or video behaves unexpectedly, disable this option and restart the game.

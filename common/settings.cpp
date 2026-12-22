@@ -209,6 +209,11 @@ static Settings ResolveSettingsImpl(const Ini& ini, std::string_view game_id) {
             result.g2_frame_delay > 2)
             Error(entry->line, "game.espgaluda2", "frame_delay", "expected 0, 1 or 2");
     }
+    if (game_id == "guwange") if (const auto* entry = ini.Get("game.guwange", "language")) {
+        if (entry->text != "ja" && entry->text != "en")
+            Error(entry->line, "game.guwange", "language", "expected en or ja");
+        result.guwange_japanese = entry->text == "ja";
+    }
     if (game_id == "guwange") if (const auto* entry = ini.Get("game.guwange", "frame_delay")) {
         if (entry->text != "2" && entry->text != "0" && entry->text != "original")
             Error(entry->line, "game.guwange", "frame_delay", "expected 0 or 2");

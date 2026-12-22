@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "queue_failure.h"
 #include "common/assert.h"
 #include "common/debug.h"
 #include "common/thread.h"
@@ -238,7 +239,11 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
 
     ImGui::Core::TextureManager::Submit();
     auto submit_result = instance.GetGraphicsQueue().submit(submit_info, info.fence);
-    ASSERT_MSG(submit_result != vk::Result::eErrorDeviceLost, "Device lost during submit");
+    if (submit_result != vk::Result::eSuccess) {
+        Ketsui::GpuCore::QueueFailure(instance, submit_result, "submit",
+                                      signal_value, submit_info.commandBufferCount,
+                                      submit_info.waitSemaphoreCount, submit_info.signalSemaphoreCount);
+    }
 
     work_semaphore.Refresh();
     BeginSession();

@@ -58,6 +58,33 @@ def data_files(items):
     return seen
 
 
+def ps2_variants(manifest):
+    alternatives = manifest.get('alternatives', [])
+    if not isinstance(alternatives, list) or len(alternatives) > 8 or 'variantId' in manifest:
+        raise ValueError('Invalid PS2 disc alternatives')
+    variants = []
+    for disc in [manifest, *alternatives]:
+        files = disc['files']
+        data_files(files)
+        programs = [item for item in files if item['program']]
+        images = [item for item in files if not item['program']]
+        if (disc.get('layout') != 'iso' or len(programs) != 1 or len(images) != 1
+                or images[0]['path'] != 'disc.iso' or '/' in programs[0]['path']
+                or programs[0]['bytes'] == 0 or images[0]['bytes'] < 18 * 2048
+                or disc.get('optionalContent') or any('programFingerprint' in f for f in files)):
+            raise ValueError('PS2 ISO manifest needs one boot entry and disc identity')
+        if alternatives:
+            title = disc['titleId']
+            entry = programs[0]['path']
+            if (not re.fullmatch('[A-Z]{4}-[0-9]{5}', title)
+                    or entry != title[:4] + '_' + title[5:8] + '.' + title[8:]
+                    or any(title == item['titleId'] for item in variants)):
+                raise ValueError('Invalid or duplicate PS2 disc identity')
+            variants.append(dict(id=title.lower(), titleId=title, version=disc['version'],
+                                 layout='iso', entry=entry, files=files, forbiddenFiles=[]))
+    return variants
+
+
 def data_variants(manifest):
     alternatives = manifest.get('alternatives', [])
     if not isinstance(alternatives, list) or len(alternatives) > 8:
@@ -217,14 +244,6 @@ def load(path):
             if game['backend'] != 'ps4' and any('programFingerprint' in item for item in manifest['files']):
                 raise ValueError('Program fingerprints require PS4 input')
             game['files'] = manifest['files']
-            if game['backend'] == 'ps2':
-                programs = [item for item in game['files'] if item['program']]
-                discs = [item for item in game['files'] if not item['program']]
-                if (manifest.get('layout') != 'iso' or len(programs) != 1 or len(discs) != 1
-                        or discs[0]['path'] != 'disc.iso' or '/' in programs[0]['path']
-                        or programs[0]['bytes'] == 0 or discs[0]['bytes'] < 18 * 2048
-                        or manifest.get('optionalContent') or manifest.get('alternatives') or 'variantId' in manifest):
-                    raise ValueError('PS2 ISO manifest needs one boot entry and disc identity')
             forbidden = manifest.get('forbiddenFiles', [])
             if not isinstance(forbidden, list) or len(forbidden) > 128:
                 raise ValueError('Invalid forbidden file list')
@@ -235,7 +254,7 @@ def load(path):
                     raise ValueError('Conflicting or duplicate forbidden file')
                 forbidden_names.add(name.casefold())
             game['forbiddenFiles'] = forbidden
-            game['variants'] = data_variants(manifest)
+            game['variants'] = ps2_variants(manifest) if game['backend'] == 'ps2' else data_variants(manifest)
             game['titleUpdate'] = xex_title_update(game, manifest)
             content_ids, content_paths, content_identifiers = set(), set(), set()
             if not isinstance(manifest.get('optionalContent', []), list) or len(manifest.get('optionalContent', [])) > 32:
