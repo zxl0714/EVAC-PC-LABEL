@@ -1054,6 +1054,18 @@ void ColdReadback(const fs::path& root,std::wstring_view expected_language,std::
           "Cold startup did not resolve SDOJ's default 0V");
   Require(ResolveSettings(Ini::Load(ConfigPath(root)),"espgaluda2").g2_frame_delay==0,
           "Cold startup did not resolve G2's default 0V");
+  Require(!ResolveSettings(Ini::Parse("[collection]\nlanguage=en\n"),"espgaluda2").english_translation,
+          "Existing profiles keep the original G2 menu regardless of launcher language");
+  const auto translated=Ini::Parse("[game.espgaluda2]\nenglish_translation=true\nframe_delay=2\n");
+  const auto g2=ResolveSettings(translated,"espgaluda2");
+  Require(g2.english_translation && g2.g2_frame_delay==2 &&
+          !ResolveSettings(translated,"futari").english_translation,"G2 language override is per title");
+  for(const std::string id:{"futari","sdoj","ibara","espgaluda","daioujou-ps2"}) {
+    const auto en=Ini::Parse("[game."+id+"]\nenglish_translation=true\n");
+    Require(ResolveSettings(en,id).english_translation &&
+            !ResolveSettings(en,"espgaluda2").english_translation &&
+            !ResolveSettings(translated,id).english_translation,"Per-game menu language isolation");
+  }
 }
 void Restart(const fs::path& root,std::wstring_view code,std::wstring_view nickname,std::wstring_view game) {
   std::wstring executable(32768,L'\0');
@@ -2811,6 +2823,11 @@ void CommunityChecks(const std::string& url) {
   QTimer::singleShot(100,[&]{
     if(auto* page=app.renderer.pageView) {
       settings=page->findChild<QComboBox*>("launchResolution")!=nullptr;
+      for (const auto* id:{"espgaluda2","futari","sdoj","espgaluda","ibara","daioujou-ps2"}) {
+        auto* menu=page->findChild<QComboBox*>(QString::fromLatin1(id)+"MenuLanguage");
+        settings=settings && menu && menu->count()==2 && menu->currentIndex()==0;
+      }
+      settings=settings && !page->findChild<QComboBox*>("rtype-finalMenuLanguage");
       page->reject();
     }
   });

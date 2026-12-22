@@ -202,6 +202,15 @@ static Settings ResolveSettingsImpl(const Ini& ini, std::string_view game_id) {
             result.sdoj_frame_delay > 3)
             Error(entry->line, "game.sdoj", "frame_delay", "expected 0, 1, 2 or 3");
     }
+    if (SupportsEnglishMenu(game_id)) {
+        const auto section="game."+std::string(game_id);
+        if (const auto* entry = ini.Get(section, "english_translation")) {
+            const auto value = Lower(entry->text);
+            if (value!="true" && value!="false")
+                Error(entry->line,section,"english_translation","expected true or false");
+            result.english_translation = value=="true";
+        }
+    }
     if (game_id == "espgaluda2") if (const auto* entry = ini.Get("game.espgaluda2", "frame_delay")) {
         const auto& value = entry->text;
         const auto parsed = std::from_chars(value.data(), value.data()+value.size(), result.g2_frame_delay);
