@@ -10,6 +10,14 @@ another historical narrative or one-off input script.
 
 ## Current objective
 
+v0.12.1 Windows and experimental Linux candidates are ready locally in
+`releases/v0121-03d16b8/`. Both were built from clean source `03d16b8` on
+`local/v0.12.1-rc`, separate from the ongoing Futari AI changes. Only tests and
+documentation changed after packaging. Both extracted archives started Guwange
+and exited cleanly. See the [v0.12.1 results](docs/TEST_MATRIX.md#v0121-玩家反馈与游戏数据兼容)
+and [release notes](docs/RELEASE_NOTES_v0.12.1.md). No v0.12.1 tag or public release yet.
+Keep the local branch and packages together for release review.
+
 [v0.12.0](https://github.com/zxl0714/EVAC-PC-LABEL/releases/tag/v0.12.0) is available for Windows and Linux (experimental).
 Both packages in `releases/v0120-3a12cd2/` were built from the tagged commit `3a12cd2`.
 The public update feed returned v0.12.0. Both downloads were reachable and their sizes and SHA-256 digests matched the local packages.

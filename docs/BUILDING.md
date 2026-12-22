@@ -12,7 +12,7 @@ A full build generates native code from the following game data. Put each game's
 | Platform | Game directory IDs | Build input |
 | --- | --- | --- |
 | Xbox 360 | `futari`, `espgaluda2`, `sdoj`, `guwange` | Extracted game files with `default.xex` at the top level. For `sdoj`, include the disc TU 1.01 file or its three extracted patches. |
-| PS2 | `espgaluda`, `ibara`, `daioujou-ps2`, `rtype-final` | Original disc ISO. Use the US disc for R-Type Final and Japanese discs for the other three. |
+| PS2 | `espgaluda`, `ibara`, `daioujou-ps2`, `rtype-final` | Original disc ISO. Use the US or European disc for R-Type Final and Japanese discs for the other three. |
 
 The public workflows list the included games at configure time and report each game skipped for missing build inputs. Reconfigure after adding data. A build with missing games produces a `-partial` archive. Its launcher shows which games were omitted, including when extracted over an older installation. Supplied inputs still go through the usual validation. Death Label in PS4 DaiOuJou also requires the PS2 DaiOuJou component.
 
@@ -33,6 +33,8 @@ The ZIP is written to a new directory under `releases/`. Extract it and run `EVA
 To build just the launcher, run `cmake --preset windows` followed by `cmake --build --preset windows`. This target works without game data.
 
 For game files outside the checkout, set each path once before running the workflow, for example `cmake --preset windows "-DEVAC_DATA_futari=D:/Games/Futari"`.
+
+To support both regions of R-Type Final in the same build, put one US ISO and one European ISO in the directory selected by `EVAC_DATA_rtype-final`. A single ISO builds only that region.
 
 ## Linux x86-64 (including WSL 2)
 

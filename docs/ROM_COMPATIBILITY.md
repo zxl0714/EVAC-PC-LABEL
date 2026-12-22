@@ -165,10 +165,11 @@ Arcade 和 Death Label 均用原版日版 ISO 逐帧核对了读键后的首张�
 
 ### R-Type Final `rtype-final`
 
-| 功能 | SLUS-20780 1.01 · 美版 ISO |
-| --- | :---: |
-| 启动器全屏启动、游戏内 `Esc` 返回 | ✓ |
-| NVIDIA Reflex 低延迟呈现 | ✓ |
-| 99 槽即时存档 | ✓ |
+| 功能 | SLUS-20780 1.01 · 美版 ISO | SLES-51952 1.01 · 欧版 ISO／CHD |
+| --- | :---: | :---: |
+| 全屏启动 | ✓ | ✓ |
+| 配置 `Esc` 为退出游戏快捷键 | ✓ | ✓ |
+| NVIDIA Reflex 低延迟呈现 | ✓ | ✓ |
+| 99 槽即时存档 | ✓ | ✓ |
 
-[游玩与候选包验收](TEST_MATRIX.md#v0104-ps2-验收)
+欧版 ISO 已验证 Windows 启动器全屏和 Linux 全屏下的 Esc 退出。欧版 CHD 在 50 Hz 下测试第 02 槽，ISO 在 60 Hz 下测试第 99 槽。美版与欧版分开保存记忆卡和即时存档。[欧版验收](TEST_MATRIX.md#v0121-玩家反馈与游戏数据兼容) · [美版验收](TEST_MATRIX.md#v0104-ps2-验收)
