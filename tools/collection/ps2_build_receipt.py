@@ -27,6 +27,15 @@ OUTPUTS = ('espgaluda.exe', 'espgaluda.pdb', 'SDL3.dll', 'SDL3.pdb')
 DAIOUJOU_KEYS = {'boot': 'PS2_DAIOUJOU_GENERATED', 'death': 'PS2_DAIOUJOU_DEATH_GENERATED',
                  'gallery': 'PS2_DAIOUJOU_GALLERY_GENERATED'}
 RTYPE_KEYS = {'boot': 'PS2_RTYPE_FINAL_GENERATED', 'banks': 'PS2_RTYPE_FINAL_BANKS', 'vu': 'PS2_RTYPE_FINAL_VU'}
+RTYPE_EU_KEYS = {name: key.replace('_FINAL_', '_FINAL_EU_') for name, key in RTYPE_KEYS.items()}
+
+
+def rtype_inputs(values):
+    yield RTYPE, RTYPE_KEYS
+    if values.get(RTYPE_EU_KEYS['boot']):
+        yield RTYPE + '-eu', RTYPE_EU_KEYS
+
+
 GAME_KEYS = {'espgaluda': 'PS2_GAME_GENERATED', 'ibara': 'PS2_IBARA_GENERATED', DAIOUJOU: DAIOUJOU_KEYS['boot'],
              RTYPE: RTYPE_KEYS['boot']}
 
@@ -38,6 +47,9 @@ def configured_games(values):
     rtype = [values.get(key) for key in RTYPE_KEYS.values()]
     if any(rtype) and not all(rtype):
         raise ValueError('PS2 certification requires the R-Type Final boot program, all banks and VU1 sources')
+    european = [values.get(key) for key in RTYPE_EU_KEYS.values()]
+    if any(european) and not (all(rtype) and all(european)):
+        raise ValueError('Incomplete secondary R-Type Final program set')
     games = [game for game, key in GAME_KEYS.items() if values.get(key)]
     if not games:
         raise ValueError('PS2 certification requires a configured game')
@@ -116,14 +128,15 @@ def generation(values, refresh=False):
             raise ValueError('PS2 build mixes different DaiOuJou disc program inputs')
         result[DAIOUJOU] = dict(plan=digest(output/'plan.json'), programs=identities)
     if RTYPE in games:
-        output = Path(values[RTYPE_KEYS['boot']]).parent.parent
-        identities = {}
-        programs = generate_rtype(output, refresh=refresh, source_identities=identities)
-        if any(Path(values[key]).resolve() != Path(programs[name]).resolve() for name, key in RTYPE_KEYS.items()):
-            raise ValueError('PS2 build mixes different R-Type Final disc program inputs')
-        result[RTYPE] = dict(plan=digest(output/'plan.json'), banks=digest(Path(programs['banks'])),
-                             staticEdges=digest(output/'static-edges.json'), programs=identities,
-                             vu=digest(Path(programs['vu']).parent/'receipt.json'))
+        for edition, keys in rtype_inputs(values):
+            output = Path(values[keys['boot']]).parent.parent
+            identities = {}
+            programs = generate_rtype(output, refresh=refresh, source_identities=identities)
+            if any(Path(values[key]).resolve() != Path(programs[name]).resolve() for name, key in keys.items()):
+                raise ValueError('PS2 build mixes different R-Type Final disc program inputs')
+            result[edition] = dict(plan=digest(output/'plan.json'), banks=digest(Path(programs['banks'])),
+                                 staticEdges=digest(output/'static-edges.json'), programs=identities,
+                                 vu=digest(Path(programs['vu']).parent/'receipt.json'))
     return result
 
 
@@ -174,10 +187,12 @@ def snapshot(refresh=False):
         state['daioujouFunctionTables'] = {name: verify_function_table(Path(values[key])/'register_functions.cpp', BUILD/'function-tables')
                                            for name, key in DAIOUJOU_KEYS.items()}
     if RTYPE in games:
-        output = Path(values[RTYPE_KEYS['boot']]).parent.parent
-        state['rtypeFunctionTables'] = {
-            name: verify_function_table(output/name/'generated/register_functions.cpp', BUILD/'function-tables')
-            for name in state['generated'][RTYPE]['programs']}
+        state['rtypeFunctionTables'] = {}
+        for edition, keys in rtype_inputs(values):
+            output = Path(values[keys['boot']]).parent.parent
+            state['rtypeFunctionTables'][edition] = {
+                name: verify_function_table(output/name/'generated/register_functions.cpp', BUILD/'function-tables')
+                for name in state['generated'][edition]['programs']}
         state['movieDecoder'] = verify_movie_sdk(values['PS2_RTYPE_FINAL_FFMPEG'])
     state['sha256'] = hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
     return state

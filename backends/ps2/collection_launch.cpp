@@ -192,7 +192,8 @@ std::unique_ptr<CollectionLaunch> CollectionLaunch::Parse(int argc,char** argv,c
 #endif
     Require(inspection.data_state==DataState::Unverified && !inspection.disc_image.empty(),"Supported PS2 disc image is missing");
     value->disc=inspection.disc_image;
-    value->data=PreparePs2Disc(paths,value->disc,game.disc_sha256,game.files);
+    const auto& disc=game.alternate && inspection.variant==game.alternate->id?*game.alternate:game;
+    value->data=PreparePs2Disc(paths,value->disc,disc.disc_sha256,disc.files);
     StartupTrace("disc-prepare-complete");
     value->elf=value->data/"boot.elf";
     value->timings=value->report/"frame-times.csv";

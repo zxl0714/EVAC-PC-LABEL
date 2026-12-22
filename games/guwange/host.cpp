@@ -40,6 +40,9 @@ private:
         test_community_->Stop();test_community_.reset();
     }
     void OnGamePreSetup(rex::RuntimeConfig&) override {
+        // Guwange selects its own localized assets via XCONFIG_USER_LANGUAGE.
+        if (!rex::cvar::SetFlagByName("user_language", run().settings.guwange_japanese ? "2" : "1"))
+            throw std::runtime_error("Cannot configure Guwange language");
         guwange::performance::StartNativeWait(run().settings.guwange_post_swap_wait);
         // The base game's UI emits type-0 texture fetch constants. Reuse the
         // existing Xenos compatibility path, scoped to this executable.

@@ -1,4 +1,4 @@
-EVAC PC LABEL v0.12.0
+EVAC PC LABEL v0.12.1
 
 开始游玩
 运行 EVAC PC LABEL.exe，选择游戏，点击 Launch game。点击右上角的地球图标可切换为简体中文。

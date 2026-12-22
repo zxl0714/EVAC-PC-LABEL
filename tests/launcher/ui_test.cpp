@@ -2264,11 +2264,13 @@ void MenuControllerChecks() {
   const auto second_row=initial+app.layout.columns();
   Require(app.VisiblePosition()==second_row && app.layout.scroll>0 && !app.work,
           "Desktop controller did not scroll to the next cover row using the library snapshot");
+  // The first selection can take longer than the stick's repeat delay.
+  // Test two discrete moves here. Big Picture below also covers a held stick.
+  Require(SDL_SetJoystickVirtualHat(stick,0,SDL_HAT_CENTERED),"Release arcade stick Down");
   Require(SDL_SetJoystickVirtualButton(gamepad,SDL_GAMEPAD_BUTTON_DPAD_RIGHT,true),"Press gamepad Right");
   tick();
   Require(app.VisiblePosition()==second_row+1,"Desktop controller did not select the adjacent cover");
-  Require(SDL_SetJoystickVirtualHat(stick,0,SDL_HAT_CENTERED) && SDL_SetJoystickVirtualButton(gamepad,SDL_GAMEPAD_BUTTON_DPAD_RIGHT,false),
-          "Release desktop directions");
+  Require(SDL_SetJoystickVirtualButton(gamepad,SDL_GAMEPAD_BUTTON_DPAD_RIGHT,false),"Release gamepad Right");
   tick();
   Require(SDL_SetJoystickVirtualButton(gamepad,SDL_GAMEPAD_BUTTON_SOUTH,true),"Press gamepad Confirm");
   tick();

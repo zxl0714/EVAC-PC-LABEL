@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "queue_failure.h"
 #include <algorithm>
 #include <magic_enum/magic_enum.hpp>
 
@@ -462,7 +463,11 @@ void BufferCache::SubmitPendingArenaBinds(Vulkan::SubmitInfo& info) {
 
     info.AddWait(signal_sema, signal_tick);
     auto submit_result = instance.GetGraphicsQueue().bindSparse(sparse_info);
-    ASSERT_MSG(submit_result != vk::Result::eErrorDeviceLost, "Device lost during submit");
+    if (submit_result != vk::Result::eSuccess) {
+        Ketsui::GpuCore::QueueFailure(instance, submit_result, "bind_sparse",
+                                      signal_tick, sparse_info.bufferBindCount,
+                                      sparse_info.waitSemaphoreCount, sparse_info.signalSemaphoreCount);
+    }
 
     pending_binds.clear();
 }

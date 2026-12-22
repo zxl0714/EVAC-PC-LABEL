@@ -1,4 +1,6 @@
 #include "module_symbols.h"
+#include "common/catalogue.h"
+#include <algorithm>
 #include "../content/content_view.h"
 #include "common/crypto_digest.h"
 #include <cstring>
@@ -43,13 +45,19 @@ void VerifyModuleDigest(kt::content::ReadOnlyFile& source, const std::array<std:
         throw std::runtime_error("Prepared module differs from the patch-first content view; prepare the selected original module");
 }
 std::span<const char* const> LinkedOriginalModules(const std::array<std::uint8_t,32>& contract) {
-    constexpr std::array<std::uint8_t,32> garegga{
-        0x4c,0xc8,0x96,0x22,0x3d,0x6a,0x5d,0x85,0x29,0x78,0xbe,0x63,0x91,0x61,0x42,0xb7,
-        0x02,0x21,0x34,0xe9,0xb0,0xb4,0x8c,0x4d,0x85,0xa6,0x65,0x13,0xd5,0x0b,0xc9,0x84};
-    constexpr std::array<std::uint8_t,32> garegga_jp{
-        0xbb,0x5a,0xd8,0x51,0x43,0x23,0x4a,0x13,0xd5,0x3a,0xee,0xce,0x58,0xad,0x92,0x2b,
-        0xde,0xea,0xaf,0x70,0x29,0x5c,0x75,0xae,0xbd,0x17,0xf6,0xde,0xb2,0x58,0x59,0x29};
-    if (contract != garegga && contract != garegga_jp) return {};
+    // Preparation records the canonical eboot digest for equivalent ELF/SELF exports.
+    constexpr char digits[] = "0123456789abcdef";
+    std::string hash;
+    hash.reserve(64);
+    for (const auto byte : contract) {
+        hash += digits[byte >> 4];
+        hash += digits[byte & 15];
+    }
+    const auto linked_title = std::ranges::any_of(FindGame("garegga").variants, [&](const DataVariant& v) {
+        const auto entry = std::ranges::find(v.files, v.entry, &DataFile::path);
+        return entry != v.files.end() && entry->sha256 == hash;
+    });
+    if (!linked_title) return {};
     // Battle Garegga links these six original PRXs in DT_NEEDED. Unlike
     // later titles it does not load them via sceKernelLoadStartModule.
     // Integration is their only game-module dependency, so start it first.

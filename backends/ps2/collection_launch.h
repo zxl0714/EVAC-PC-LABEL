@@ -8,6 +8,7 @@ namespace cave::ps2 {
 struct CollectionGame {
     std::string_view id, disc_sha256;
     std::span<const Ps2PreparedFile> files;
+    const CollectionGame* alternate=nullptr;
 };
 class CollectionLaunch {
 public:

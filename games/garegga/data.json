@@ -410,6 +410,229 @@
         "CUSA10207-app",
         "CUSA10207-patch"
       ]
+    },
+    {
+      "id": "base-us",
+      "titleId": "CUSA06734",
+      "contentId": "UP2789-CUSA06734_00-BATTLEGAREGGAUSA",
+      "version": "01.00",
+      "layout": "base",
+      "entry": "eboot.bin",
+      "files": [
+        {
+          "path": "2000/movie/title_opening.mp4",
+          "bytes": 12467129,
+          "sha256": "1f9aeea3e28cbbbc7f8d4e0b09c8afa080fbe9228e1aae413945ba6b7830d21c",
+          "program": false
+        },
+        {
+          "path": "2000/movie/title_staff.mp4",
+          "bytes": 28603012,
+          "sha256": "b99f71b7402dcc76e4decc4565a40bcbf09f63a12ebc27bc874f47eb7c274b96",
+          "program": false
+        },
+        {
+          "path": "eboot.bin",
+          "bytes": 3204152,
+          "sha256": "b6668663a8cce95ca4cd1086496a944a0c2b3289fb1d5652e688f252904277ca",
+          "program": true,
+          "programFingerprint": "13a457734f428638cb14325285ece1281236078d7fb5eeeff7a06c4a0ceae188"
+        },
+        {
+          "path": "emu_integration.prx",
+          "bytes": 831429,
+          "sha256": "2351ba425994b86a90d7b71f21c254d6bcbd8b7b6429d16c13e3cac1cfccb4b0",
+          "program": true,
+          "programFingerprint": "400ccaf43a5e605bcef54e7245d1803150d9319d6a36391ad5b7183515b8bce4"
+        },
+        {
+          "path": "emu_integration_01100.prx",
+          "bytes": 831725,
+          "sha256": "bf6a7f22da2eab10e2ff7ef8e39e6466ace7f9a12c5ec1ca4b4f6372e20fbfc0",
+          "program": true,
+          "programFingerprint": "4356f858326cdd3ecafb874c247bead8c4b7c691b5b620d6359c28ea4dddb001"
+        },
+        {
+          "path": "garegga_01000.prx",
+          "bytes": 10963527,
+          "sha256": "c07cffa9e62c37b3429e0b0530cc29ef19c1b12e0a1097b4cfe701b582b36c95",
+          "program": true,
+          "programFingerprint": "bc81d6237438dfc2f8704d63f4c1e137c91fba31184f09850df9ad0db4e409db"
+        },
+        {
+          "path": "garegga_01010.prx",
+          "bytes": 10963527,
+          "sha256": "fa49906e16e083fd583540af838d8d6e22ab7a885ebc4c41263bc705efc21f0e",
+          "program": true,
+          "programFingerprint": "be1f53e4213878dae7ba53e0461cece3415b372c89b52552007f35d96794cc42"
+        },
+        {
+          "path": "garegga_01020.prx",
+          "bytes": 10963607,
+          "sha256": "de07cd2a941c28772322514c8eb9be1674d73ec7f437c93f3ae3324a5fe08256",
+          "program": true,
+          "programFingerprint": "6a5760dd2de2f3272ee30338cf00f3298670eed114dde3fc6887f1623874c7cd"
+        },
+        {
+          "path": "garegga_01030.prx",
+          "bytes": 10963607,
+          "sha256": "0d9ca6a8aab490c3e2f2666f581249b4b5d02add13ba67b8885a616298c1a525",
+          "program": true,
+          "programFingerprint": "68d19992ac6c62cf45c0c30313d6952a3e8041d87a89b5331aeb62d3cadaf664"
+        },
+        {
+          "path": "garegga_01040.prx",
+          "bytes": 10980391,
+          "sha256": "c8995522c6bdbcbd03fa7da59223da191e1eba11611f6b4698a8c346762ab84d",
+          "program": true,
+          "programFingerprint": "a3e27ef18642978f74bfff80ce3beea4b9c59e343a4447b59fc436a87c43d17e"
+        },
+        {
+          "path": "ps4data_body.bin",
+          "bytes": 637308389,
+          "sha256": "08281f9db7b78963921fe1fff34efeea5cc2b5451e8aaa12a87aa88ff8b69391",
+          "program": false
+        },
+        {
+          "path": "ps4data_info.psb.m",
+          "bytes": 24791,
+          "sha256": "b92aa2ed02e7923e6f34eab6b8a002bb55959b9fd44b701c02b0701a47f85a9a",
+          "program": false
+        },
+        {
+          "path": "sce_module/libc.prx",
+          "bytes": 1015242,
+          "sha256": "ed7120d9a593c6df71805981f44059ab94233024d685eebcd74b64d25d2654b1",
+          "program": true,
+          "programFingerprint": "f4bf013884b6bc57e4b46014cfb959fa7cca4f5cc0d6230936f4fdca447d06ef"
+        },
+        {
+          "path": "sce_sys/param.sfo",
+          "bytes": 1800,
+          "sha256": "4f543619a4ad441a59cbefc0052719eda42e9e312285511f5367a861f97fbada",
+          "program": false
+        }
+      ],
+      "forbiddenFiles": [
+        "ps4data_patch_info.psb.m",
+        "ps4data_patch_body.bin"
+      ]
+    },
+    {
+      "id": "update-103-us",
+      "titleId": "CUSA06734",
+      "contentId": "UP2789-CUSA06734_00-BATTLEGAREGGAUSA",
+      "version": "01.03",
+      "layout": "merged-patch",
+      "entry": "eboot.bin",
+      "files": [
+        {
+          "path": "2000/movie/title_opening.mp4",
+          "bytes": 12467129,
+          "sha256": "1f9aeea3e28cbbbc7f8d4e0b09c8afa080fbe9228e1aae413945ba6b7830d21c",
+          "program": false
+        },
+        {
+          "path": "2000/movie/title_staff.mp4",
+          "bytes": 28603012,
+          "sha256": "b99f71b7402dcc76e4decc4565a40bcbf09f63a12ebc27bc874f47eb7c274b96",
+          "program": false
+        },
+        {
+          "path": "eboot.bin",
+          "bytes": 3204456,
+          "sha256": "c6ec117ee9bd2cee094e60b9f805470eba726a1b692047c658e8b02cd73bdb4f",
+          "program": true,
+          "programFingerprint": "570c4330b860a63636311344d931cecec0267fd03362f1a9c589bcd6cb190322"
+        },
+        {
+          "path": "emu_integration.prx",
+          "bytes": 831429,
+          "sha256": "2351ba425994b86a90d7b71f21c254d6bcbd8b7b6429d16c13e3cac1cfccb4b0",
+          "program": true,
+          "programFingerprint": "400ccaf43a5e605bcef54e7245d1803150d9319d6a36391ad5b7183515b8bce4"
+        },
+        {
+          "path": "emu_integration_01100.prx",
+          "bytes": 831725,
+          "sha256": "bf6a7f22da2eab10e2ff7ef8e39e6466ace7f9a12c5ec1ca4b4f6372e20fbfc0",
+          "program": true,
+          "programFingerprint": "4356f858326cdd3ecafb874c247bead8c4b7c691b5b620d6359c28ea4dddb001"
+        },
+        {
+          "path": "garegga_01000.prx",
+          "bytes": 10963527,
+          "sha256": "c07cffa9e62c37b3429e0b0530cc29ef19c1b12e0a1097b4cfe701b582b36c95",
+          "program": true,
+          "programFingerprint": "bc81d6237438dfc2f8704d63f4c1e137c91fba31184f09850df9ad0db4e409db"
+        },
+        {
+          "path": "garegga_01010.prx",
+          "bytes": 10963527,
+          "sha256": "fa49906e16e083fd583540af838d8d6e22ab7a885ebc4c41263bc705efc21f0e",
+          "program": true,
+          "programFingerprint": "be1f53e4213878dae7ba53e0461cece3415b372c89b52552007f35d96794cc42"
+        },
+        {
+          "path": "garegga_01020.prx",
+          "bytes": 10963607,
+          "sha256": "de07cd2a941c28772322514c8eb9be1674d73ec7f437c93f3ae3324a5fe08256",
+          "program": true,
+          "programFingerprint": "6a5760dd2de2f3272ee30338cf00f3298670eed114dde3fc6887f1623874c7cd"
+        },
+        {
+          "path": "garegga_01030.prx",
+          "bytes": 10963607,
+          "sha256": "0d9ca6a8aab490c3e2f2666f581249b4b5d02add13ba67b8885a616298c1a525",
+          "program": true,
+          "programFingerprint": "68d19992ac6c62cf45c0c30313d6952a3e8041d87a89b5331aeb62d3cadaf664"
+        },
+        {
+          "path": "garegga_01040.prx",
+          "bytes": 10980391,
+          "sha256": "c8995522c6bdbcbd03fa7da59223da191e1eba11611f6b4698a8c346762ab84d",
+          "program": true,
+          "programFingerprint": "a3e27ef18642978f74bfff80ce3beea4b9c59e343a4447b59fc436a87c43d17e"
+        },
+        {
+          "path": "ps4data_body.bin",
+          "bytes": 637308389,
+          "sha256": "08281f9db7b78963921fe1fff34efeea5cc2b5451e8aaa12a87aa88ff8b69391",
+          "program": false
+        },
+        {
+          "path": "ps4data_info.psb.m",
+          "bytes": 24791,
+          "sha256": "b92aa2ed02e7923e6f34eab6b8a002bb55959b9fd44b701c02b0701a47f85a9a",
+          "program": false
+        },
+        {
+          "path": "ps4data_patch_body.bin",
+          "bytes": 11239973,
+          "sha256": "b495e90c841856022f989435a333588be0e7dcd913ba260432b5e934e3a5a9b0",
+          "program": false
+        },
+        {
+          "path": "ps4data_patch_info.psb.m",
+          "bytes": 5175,
+          "sha256": "8fb81dcf37f2bf33f37cb37bbb37c030fc9c00a8864788ff8f713e41ffb5cc8c",
+          "program": false
+        },
+        {
+          "path": "sce_module/libc.prx",
+          "bytes": 1015242,
+          "sha256": "ed7120d9a593c6df71805981f44059ab94233024d685eebcd74b64d25d2654b1",
+          "program": true,
+          "programFingerprint": "f4bf013884b6bc57e4b46014cfb959fa7cca4f5cc0d6230936f4fdca447d06ef"
+        },
+        {
+          "path": "sce_sys/param.sfo",
+          "bytes": 1840,
+          "sha256": "9b7bb83669bf83294a5eb596e53edf709749b597a9bd8b9f27b3f6e4b3ae7d3e",
+          "program": false
+        }
+      ],
+      "forbiddenFiles": []
     }
   ]
 }

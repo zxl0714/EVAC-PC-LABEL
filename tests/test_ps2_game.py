@@ -17,12 +17,37 @@ import ps2_rtype
 
 class Ps2GameTests(unittest.TestCase):
     def test_rtype_stage_one_object_callbacks_are_in_their_own_bank(self):
-        stage = next(item for item in ps2_rtype.metadata()['programs'] if item.get('bank') == 4)
-        callbacks = {0x5d79c0, 0x5d7d10}
-        rows = csv.DictReader(io.StringIO(ps2_game.read_map(ps2_rtype.METADATA.parent, stage).decode()))
-        entries = {int(row['Start'], 0) for row in rows}
-        self.assertTrue(callbacks <= entries)
-        self.assertTrue(callbacks <= set(stage['objectCallbacks']))
+        for manifest, bank, callbacks in (
+            (ps2_rtype.METADATA, 4, {0x5d79c0, 0x5d7d10}),
+            (ps2_rtype.EU_METADATA, 7, {0x5e0b40, 0x5e0e90}),
+        ):
+            with self.subTest(manifest=manifest):
+                stage = next(item for item in ps2_rtype.metadata(manifest)['programs'] if item.get('bank') == bank)
+                rows = csv.DictReader(io.StringIO(ps2_game.read_map(manifest.parent, stage).decode()))
+                entries = {int(row['Start'], 0) for row in rows}
+                self.assertTrue(callbacks <= entries)
+                self.assertTrue(callbacks <= set(stage['objectCallbacks']))
+
+    def test_rtype_disc_selection_by_boot_program(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            us, eu, other = (root / name for name in ('z.iso', 'a.iso', 'other.iso'))
+            editions = {us: ps2_rtype.METADATA, eu: ps2_rtype.EU_METADATA}
+            def inspect(path):
+                sha = ps2_rtype.metadata(editions[path])['programs'][0]['elfSha256'] if path in editions else '0' * 64
+                return dict(candidateGame='rtype-final', elf=dict(sha256=sha))
+            with patch.object(ps2_rtype, 'inspect_disc', side_effect=inspect):
+                other.touch()
+                with self.assertRaisesRegex(ValueError, 'supported'):
+                    ps2_rtype.find_discs(root)
+                eu.touch()
+                self.assertEqual(ps2_rtype.find_discs(root), [(eu, editions[eu])])
+                us.touch()
+                self.assertEqual(ps2_rtype.find_discs(root), list(editions.items()))
+                self.assertEqual(ps2_rtype.find_discs(us), [(us, editions[us])])
+                editions[other] = editions[eu]
+                with self.assertRaisesRegex(ValueError, 'one R-Type Final ISO per region'):
+                    ps2_rtype.find_discs(root)
 
     def test_boot_transform_callback_table_is_linked(self):
         spec=ps2_game.load_metadata()['modules'][0]

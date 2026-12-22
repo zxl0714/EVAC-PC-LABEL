@@ -10,6 +10,12 @@ another historical narrative or one-off input script.
 
 ## Current objective
 
+[v0.12.1](https://github.com/zxl0714/EVAC-PC-LABEL/releases/tag/v0.12.1) is available for Windows and Linux (experimental).
+Both packages in `releases/v0121-03d16b8/` were built from the tagged commit `03d16b8`.
+The public update feed returned v0.12.1. Both downloads were reachable and their published sizes and SHA-256 digests matched the local packages.
+See the [release notes](docs/RELEASE_NOTES_v0.12.1.md) and [test results](docs/TEST_MATRIX.md#v0121-玩家反馈与游戏数据兼容).
+The Korean launcher translation (#73) and the ESP Ra.De. Psi title correction (#72) are on main for the next release.
+
 [v0.12.0](https://github.com/zxl0714/EVAC-PC-LABEL/releases/tag/v0.12.0) is available for Windows and Linux (experimental).
 Both packages in `releases/v0120-3a12cd2/` were built from the tagged commit `3a12cd2`.
 The public update feed returned v0.12.0. Both downloads were reachable and their sizes and SHA-256 digests matched the local packages.

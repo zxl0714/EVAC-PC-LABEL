@@ -11,7 +11,7 @@
 - **游戏设置**　调整帧延迟等选项。点最下面的「打开配置文件」可以编辑 `user-data/config.ini`，调整音量、摇杆死区等。所有选项见[默认配置](../config/default.ini)。
 - **游戏数据**　[选择游戏目录、导入镜像或存档](GAME_DATA.md)。
 
-排行榜昵称在游戏库右上角修改。如果昵称里有某款游戏显示不了的字，保存时会列出游戏名和游戏里实际显示的昵称。点地球图标可以切换启动器的中、英、日、韩文界面，不影响游戏语言。
+排行榜昵称在游戏库右上角修改。如果昵称里有某款游戏显示不了的字，保存时会列出游戏名和游戏里实际显示的昵称。点地球图标可以切换启动器的中、英、日文界面，不影响游戏语言。源码版还支持韩语。
 
 ### 游戏库
 
@@ -113,6 +113,10 @@ neo = false
 Linux 上，cerroverb 版《虫姬二》和 ESPGaluda II 默认用各自的画面设置。想跟随启动器，在「设置 → 画面」里分别打开这两款游戏的 cerroverb 窗口与垂直同步设置。也可以在 `[game.futari]` 或 `[game.espgaluda2]` 下设 `cerroverb_display=true`。
 
 启动器会把全屏和垂直同步设置传给游戏，窗口模式会按 DPI 换算窗口大小。详细参数见 [虫姬二](https://github.com/cerroverb/futari-linux/blob/main/docs/settings.md) 和 [ESPGaluda II](https://github.com/cerroverb/espgaluda2-recomp/blob/main/docs/settings.md)。
+
+## 《狱门山》游戏语言
+
+点启动器右上角的齿轮，打开「游戏设置」，向下滚动找到「ぐわんげ」（英文界面显示为 Guwange）。把「游戏语言」从默认的 English 改为「日本語」，点「保存设置」。下次启动《狱门山》时生效，启动器的界面语言不变。
 
 ## Xbox 360 片头加速
 

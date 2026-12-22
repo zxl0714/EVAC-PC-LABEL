@@ -9,10 +9,10 @@
 EVAC PC LABEL is an open-source project that brings classic shoot ’em ups to PC. Play 16 releases from Xbox 360, PS4, PS2 and the arcade through one launcher. **Game data is not included.** You only need files for the games you want to play.
 
 <p align="center">
-  <strong>Download v0.12.0</strong> ·
-  <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/download/v0.12.0/EVAC-PC-LABEL-v0.12.0-win-x64.zip">Windows x64 (ZIP)</a> ·
-  <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/download/v0.12.0/EVAC-PC-LABEL-v0.12.0-linux-x64.tar.gz">Linux x64 (experimental, tar.gz)</a> ·
-  <a href="docs/RELEASE_NOTES_v0.12.0.md#english">Release notes</a>
+  <strong>Download v0.12.1</strong> ·
+  <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/download/v0.12.1/EVAC-PC-LABEL-v0.12.1-win-x64.zip">Windows x64 (ZIP)</a> ·
+  <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/download/v0.12.1/EVAC-PC-LABEL-v0.12.1-linux-x64.tar.gz">Linux x64 (experimental, tar.gz)</a> ·
+  <a href="docs/RELEASE_NOTES_v0.12.1.md#english">Release notes</a>
 </p>
 
 <p align="center">
@@ -41,7 +41,7 @@ Select a title to check the supported editions, filenames and folder layout.
 
 | Platform | Files you need | Games |
 | --- | --- | --- |
-| Xbox 360 | Extracted folder containing `default.xex` | [Mushihimesama Futari](docs/GAME_DATA.en.md#futari) · [ESPGaluda II](docs/GAME_DATA.en.md#espgaluda2) · [DoDonPachi SaiDaiOuJou](docs/GAME_DATA.en.md#sdoj) ([SDOJ-Recomp by eandis](https://github.com/eandis/SDOJ-Recomp)) · [Guwange](docs/GAME_DATA.en.md#guwange) |
+| Xbox 360 | Extracted folder containing `default.xex` | [Mushihimesama Futari](docs/GAME_DATA.en.md#futari) · [ESPGaluda II](docs/GAME_DATA.en.md#espgaluda2) · [DoDonPachi SaiDaiOuJou](docs/GAME_DATA.en.md#sdoj) ([SDOJ-Recomp by eandis](https://github.com/eandis/SDOJ-Recomp)) · [Guwange](docs/GAME_DATA.en.md#guwange) ([play in Japanese](docs/SETTINGS.en.md#guwange-language)) |
 | PS4 | Extracted folder containing `eboot.bin` and `sce_sys/` | [Ketsui Deathtiny](docs/GAME_DATA.en.md#ketsui) · [DaiOuJou Re:Incarnation](docs/GAME_DATA.en.md#daioujou) · [ESP Ra.De. Ψ](docs/GAME_DATA.en.md#esprade) · [Dangun Feveron](docs/GAME_DATA.en.md#feveron) · [Battle Garegga Rev.2016](docs/GAME_DATA.en.md#garegga) |
 | PS2 | ISO or CHD disc image | [ESPGaluda](docs/GAME_DATA.en.md#espgaluda) · [Ibara](docs/GAME_DATA.en.md#ibara) · [DaiOuJou (PS2)](docs/GAME_DATA.en.md#daioujou-ps2) · [R-Type Final](docs/GAME_DATA.en.md#rtype-final) |
 | Arcade | ROM ZIP and matching Recomp program | [DonPachi](docs/GAME_DATA.en.md#donpachi) ([DonPachi Recomp by CapsLock4284](https://github.com/CapsLock4284/DonPachi-Recomp)) · [DoDonPachi](docs/GAME_DATA.en.md#dodonpachi) ([DoDonPachi Recomp by CapsLock4284](https://github.com/CapsLock4284/DoDonPachi-Recomp)) · [ESP Ra.De.](docs/GAME_DATA.en.md#esprade-arcade) ([ESP Ra.De. Recomp by CapsLock4284](https://github.com/CapsLock4284/ESPRaDe-Recomp)) |

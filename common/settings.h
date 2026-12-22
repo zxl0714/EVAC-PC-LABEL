@@ -35,6 +35,7 @@ struct Settings {
     unsigned sdoj_frame_delay{0};
     unsigned g2_frame_delay{0};
     bool guwange_post_swap_wait{true};
+    bool guwange_japanese{};
     bool neo{true};
     std::string log_level{"info"}, endpoint{"https://xiaolu.life/cave/api/v1"}, nickname{"Player"};
     std::array<Binding,16> keyboard;

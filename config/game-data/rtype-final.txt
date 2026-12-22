@@ -1,11 +1,11 @@
 R-Type Final
-PlayStation 2 / USA / SLUS-20780 / 1.01
+PlayStation 2 / USA (SLUS-20780) or Europe (SLES-51952) / 1.01
 
 game-data/
   rtype-final/
     README.txt
     R-Type Final (USA).iso
 
-将上述版本的 ISO 或 CHD 放入此目录，文件名不限。也可在启动器的“游戏数据…”→“选择光盘镜像…”直接选取镜像。ZIP 或 7z 需先解压。
+将美版或欧版的一份 ISO 或 CHD 放入此目录，文件名不限。也可在启动器的“游戏数据…”→“选择光盘镜像…”直接选取镜像。ZIP 或 7z 需先解压。
 
-Place the US disc here as an ISO or CHD, or select the image under Game data… → Choose disc image… in the launcher. Keep the original filename. Extract ZIP or 7z archives first.
+Place one US or European disc here as an ISO or CHD, or select the image under Game data… → Choose disc image… in the launcher. Any filename works. Extract ZIP or 7z archives first.

@@ -4,7 +4,7 @@
 
 ## Launcher and controls
 
-Open the gear at the top right. **Display** offers borderless fullscreen and 16:9 or 16:10 windows. Scroll down to set resolution, VSync and PS4 NEO mode per game. **Game settings** lists title-specific options such as frame delay. Choose **Save settings** to apply changes on the next launch. Edit your leaderboard nickname at the top right. Use the globe to switch between English, Simplified Chinese, Japanese and Korean. If a game cannot display characters in your nickname, saving shows the affected games and the names passed to them. In-game languages depend on the original game.
+Open the gear at the top right. **Display** offers borderless fullscreen and 16:9 or 16:10 windows. Scroll down to set resolution, VSync and PS4 NEO mode per game. **Game settings** lists title-specific options such as frame delay. Choose **Save settings** to apply changes on the next launch. Edit your leaderboard nickname at the top right. Use the globe to switch between English, Simplified Chinese and Japanese. Builds from the main branch also offer Korean. If a game cannot display characters in your nickname, saving shows the affected games and the names passed to them. In-game languages depend on the original game.
 
 For DonPachi Recomp and DoDonPachi Recomp, the display selector offers **Windowed** and **Fullscreen**. Each game sets its own window size. After editing `config.ini`, press **F5** in the launcher to reload the settings and check the game data again.
 
@@ -86,6 +86,10 @@ neo = false
 ```
 
 Use `[game.daioujou]`, `[game.esprade]`, `[game.feveron]` or `[game.garegga]` for DaiOuJou, ESP Ra.De., Dangun Feveron or Battle Garegga. Set `neo=true` to enable it again.
+
+## Guwange language
+
+Click the gear in the top right of the launcher, open **Game settings** and scroll down to **Guwange**. Set **Game language** to **日本語** or **English** (default), then click **Save settings**. The change takes effect the next time you launch Guwange. The launcher language stays the same.
 
 ## Xbox 360 startup logos
 
