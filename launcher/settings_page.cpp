@@ -63,10 +63,9 @@ QString Sheet(const DesktopPalette& c) {
     QHeaderView::section {background:%2;color:%5;border:0;padding:7px;}
     QPushButton#nav {text-align:left;border:none;background:transparent;padding:11px 13px;}
     QPushButton:hover,QPushButton#nav:hover,QMenu::item:selected {background:%8;}
-    QPushButton#nav:checked,QPushButton#primary,QPushButton#submit,QRadioButton:checked {background:%6;color:%7;border-color:%6;}
+    QPushButton#nav:checked,QPushButton#primary,QPushButton#submit,QPushButton#inputTab:checked {background:%6;color:%7;border-color:%6;}
     QPushButton#submit:disabled,QPushButton:disabled,QComboBox:disabled {background:%2;color:%5;}
-    QRadioButton {padding:7px 9px;border:1px solid %4;}
-    QRadioButton::indicator {width:0;height:0;}
+    QPushButton#inputTab {border-radius:0px;text-align:center;padding:7px 9px;}
     QPlainTextEdit:focus,QComboBox:focus,QPushButton:focus,QTableWidget:focus {border:1px solid %9;}
     QScrollArea {border:0;}
     QScrollBar:vertical {background:transparent;width:10px;margin:0;}

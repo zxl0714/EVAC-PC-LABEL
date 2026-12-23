@@ -55,6 +55,7 @@ class StoreTests(unittest.TestCase):
             self.store.upload(replay(receipt, request, data))
         rows = self.store.leaderboard(0, 'standard')['entries']
         self.assertEqual({e['nickname']: e.get('replay_character') for e in rows}, {'A': 1, 'B': None})
+        self.assertEqual({e['nickname']: e.get('replay_stage') for e in rows}, {'A': 2, 'B': None})
 
     def test_nickname_normalization_limits_and_internal_identity(self):
         self.assertEqual(live.nickname('  Ａlice  '), 'Alice')
