@@ -52,30 +52,56 @@ class Service(BaseHTTPRequestHandler):
         fmt = FORMATS[game]
         ps4 = 'npscore' in fmt
         key = 'board' if ps4 else 'view'
+        view_id = {'sdoj': 23, 'espgaluda2': 24, 'guwange': 1}.get(game, 100)
         if op == 'boards':
             if game == 'futari':
                 return self.reply(dict(boards=[dict(view=view, rules='standard', players=4)
-                                               for view in (100, 101, 102, 103, 104, 110, 111, 120, 500, 520)]))
-            return self.reply(dict(boards=[dict(id=1, mode='arcade', ship='all') if ps4
-                                           else dict(view=23 if game == 'sdoj' else 100, rules='standard', players=4)]))
+                                               for view in (100, 101, 102, 103, 104, 110, 111, 120, 300, 500, 520)]))
+            if ps4:
+                boards = [dict(id=6 if game == 'daioujou' else 0, mode='arcade', ship='all')]
+                if game == 'ketsui':
+                    boards = [dict(id=base + i, mode=mode, ship=ship)
+                              for base, mode in [(0, 'arcade'), (10, 'arcade_2'), (20, 'arcade_sp'), (40, 'deathtiny')]
+                              for i, ship in enumerate(('all', 'type_a', 'type_b'))]
+                    boards.append(dict(id=99, mode='unclassified', ship='unclassified'))
+                return self.reply(dict(boards=boards))
+            return self.reply(dict(boards=[dict(view=view_id, rules='standard', players=4)]))
         if op == ('leaderboards' if ps4 else 'leaderboard'):
             query = parse_qs(url.query)
             if game == 'futari':
-                assert query[key][0] in ('100', '101', '102', '103', '104', '110', '111', '120', '500', '520')
-            elif game == 'sdoj':
-                assert query[key] == ['23']
+                assert query[key][0] in ('100', '101', '102', '103', '104', '110', '111', '120', '300', '500', '520')
+            elif game == 'ketsui':
+                assert query[key][0] in ('0', '20', '22', '42')
+            elif ps4:
+                assert query[key] == (['6'] if game == 'daioujou' else ['0'])
             else:
-                assert query[key] == (['1'] if ps4 else ['100'])
+                assert query[key] == [str(view_id)]
             assert query['rules'] == ['standard'] and query['start'] == ['1']
             rows = []
             for i, nick in enumerate(['Player 1', 'Player 2', 'Player 3', 'Player 4']):
                 row = dict(nickname=nick, rank=i+1, score=str(482953119-i*20560000), id='c'*32, build='fixture')
+                if ps4:
+                    if game == 'ketsui':
+                        row['nickname'] = 'Board ' + query[key][0]
+                    selector = dict(garegga=104, ketsui=5, daioujou=3, esprade=5, feveron=275)[game]
+                    stage = dict(garegga=12, ketsui=159, daioujou=132, esprade=25, feveron=10)[game]
+                    comment = [f'U1={stage},U0={selector},U2=0,', 'U0=0,U1=31,', 'U0=2,U0=3,U1=1,U1=2,', 'U0=5,U1=12,'][i]
+                    row['comment_base64'] = base64.b64encode(comment.encode().ljust(64, b'\0')).decode()
+                    if i == 3:
+                        row['replay_character'] = 0
+                        row['replay_stage'] = dict(garegga=14, ketsui=95, daioujou=167, esprade=0, feveron=21)[game]
+                if game in ('espgaluda2', 'guwange'):
+                    row['columns'] = [dict(id=0x10000008, type=1, value=1)]
                 if game == 'futari':
                     # Includes an old entry with no character metadata.
                     if query[key]==['100'] and i<3:
                         row['columns']=[dict(id=4,type=1,value=i%2),dict(id=5,type=1,value=i//2)]
                     elif query[key]==['110']:
                         row['columns']=[dict(id=4,type=1,value=i%2),dict(id=5,type=1,value=i//2)]
+                if not ps4 and game != 'demo' and not i:
+                    column, value = dict(futari=(6, 5), espgaluda2=(0x1000000c, 5),
+                                         guwange=(0x10000006, 6), sdoj=(0x10000006, 0))[game]
+                    row.setdefault('columns', []).append(dict(id=column, type=1, value=value))
                 if not i:
                     if ps4:
                         row.update(entry_id='a'*32, replay=dict(sha256=SHA, size=len(DATA), format=fmt))

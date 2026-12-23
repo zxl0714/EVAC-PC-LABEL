@@ -34,7 +34,7 @@ PYTHONPATH=tests python3 -B -m unittest tests.ketsui.test_community tests.test_p
 curl -fsS 'https://xiaolu.life/cave/api/v1/games/ketsui/leaderboards?board=0&rules=standard&start=1&count=20' | python3 -m json.tool
 ```
 
-4. 有可解析录像的 entries 行应出现整数 `replay_character`，0 也是合法值。绊地狱 0–3 为 A，4–7 为 B。确认相同 entry_id 的分数、名次和摘要未改变，旧客户端仍能读取。无录像或无法解析的条目允许缺省该字段。读取仅检查当前页关联录像的前 4096 字节，解压输出上限为 114 字节。无需下载整场录像。
+4. 有可解析录像的 entries 行应出现整数 `replay_character` 和 `replay_stage`，0 也是合法值。绊地狱 0–3 为 A，4–7 为 B。确认相同 entry_id 的分数、名次和摘要未改变，旧客户端仍能读取。无录像或无法解析的条目允许缺省该字段。读取仅检查当前页关联录像的前 4096 字节，解压输出上限为 116 字节。无需下载整场录像。
 5. 如果发现异常，将相应服务的发行路径切回原目录，仅重启该服务并复查同一页。保留当前工作库，避免覆盖升级期间的新成绩。
 
 ## 新项目

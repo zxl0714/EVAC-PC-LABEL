@@ -37,7 +37,7 @@ QString Text(const Json& data,const char* key) {
   return QString::fromStdString(data.value(key,"")).replace('_',' ');
 }
 // Native view IDs are not sequential. Keep these in sync with COMMUNITY_INTEGRATION.md.
-// Futari uses edition / difficulty / ship. Other games use mode / ship /
+// Futari and Ketsui use edition / sub-board / ship. Other games use mode / ship /
 // period, doll or style. Separate rule partitions always stay distinct.
 using Filters=std::array<QString,4>;
 Filters BoardFilters(const std::string& game,const Json& item) {
@@ -45,6 +45,18 @@ Filters BoardFilters(const std::string& game,const Json& item) {
     auto mode=Text(item,"mode"),ship=Text(item,"ship"),doll=Text(item,"doll");
     if(mode.isEmpty())mode=QString::number(item.at("id").get<int>());
     if(ship=="all")ship="All";
+    if(game=="ketsui") {
+      if(ship=="type a")ship="Type A";
+      if(ship=="type b")ship="Type B";
+      // Arcade always submits to the overall board. Second-loop runs
+      // additionally submit to the board selected by getRoundAndRoundType.
+      const int base=item.at("id").get<int>()/10;
+      if(base>=0 && base<=2) {
+        static const char* groups[]={"Overall","Omote","Ura"};
+        return {"Arcade",groups[base],ship,{}};
+      }
+      return {mode,{},ship,{}};
+    }
     if(doll=="all" && ship=="All")doll.clear();
     return {mode,ship,doll,{}};
   }
@@ -109,6 +121,7 @@ class Rankings final:public QFrame {
   int selected=-1;
   int onlineStart=1,localStart=1;
   bool pendingFilter=false;
+  int ShipLevel() const {return game=="futari" || game=="ketsui"?2:1;}
   void Remember(const QString& key,const QVariant& value) {
     if(state)state->setValue(key,value);
   }
@@ -125,7 +138,7 @@ class Rankings final:public QFrame {
         const auto& value=boards[i].filters[level];
         if(!values.contains(value))values<<value;
       }
-      const auto preferred=level==(game=="futari"?2:1)?QStringLiteral("All"):level==3?QStringLiteral("standard"):QString();
+      const auto preferred=level==ShipLevel()?QStringLiteral("All"):level==3?QStringLiteral("standard"):QString();
       if(values.removeOne(preferred))values.prepend(preferred);
       if(!values.contains(wanted[level]))wanted[level]=values.front();
       if(level>changed) {
@@ -133,10 +146,15 @@ class Rankings final:public QFrame {
         while(bar->count())bar->removeTab(0);
         for(const auto& value:values) {
           auto label=value.isEmpty()?QStringLiteral("All"):value;
+          if(game=="ketsui" && level==1) {
+            if(value=="Overall")label=tr3("总榜","Overall","総合","종합");
+            if(value=="Omote")label=tr3("表二周","Omote · Loop 2","表2周目","표 2주차");
+            if(value=="Ura")label=tr3("里二周","Ura · Loop 2","裏2周目","이면 2주차");
+          }
           if(level==3 && label.size()>22)label=label.left(18)+QStringLiteral("…");
           const auto n=bar->addTab(label.replace("&","&&"));
           bar->setTabData(n,value);
-          bar->setTabToolTip(n,value.toHtmlEscaped());
+          bar->setTabToolTip(n,(level==3?value:label).toHtmlEscaped());
         }
         bar->setCurrentIndex(int(values.indexOf(wanted[level])));
         bar->setVisible(level==0 || values.size()>1 || (!wanted[level].isEmpty() &&
@@ -313,7 +331,8 @@ class Rankings final:public QFrame {
          !output.commit())throw std::runtime_error(output.errorString().toStdString());
       const Json info={{"game",game},{"format",format},{"id",id},{"build",row.value("build","")},
                        {"rules",boards[selected].filters[3].toStdString()},{"boardId",boards[selected].id},{"board",boards[selected].title().toStdString()},{"nickname",row.at("nickname")},
-                       {"score",Score(row)},{"ship",Ship(row).toStdString()},{"size",bytes.size()},{"sha256",community::ReplaySha256(bytes)}};
+                       {"score",Score(row)},{"ship",Ship(row).toStdString()},{"stage",Stage(row).toStdString()},
+                       {"size",bytes.size()},{"sha256",community::ReplaySha256(bytes)}};
       const auto metadata=info.dump();
       auto sidecar=target;
       sidecar+=".json";
@@ -403,16 +422,91 @@ class Rankings final:public QFrame {
     }
     return -1;
   }
+  static int Ps4Field(const Json& row,const char* key,const char* prefix,bool allowComment) {
+    const auto field=row.find(key);
+    if(field!=row.end() && field->is_number_integer() && *field>=0 && *field<2048)
+      return field->get<int>();
+    // Original M2 score comments carry the same selector even without a replay.
+    if(!allowComment)return -1;
+    const auto comment=row.find("comment_base64");
+    if(comment==row.end() || !comment->is_string())return -1;
+    const auto& encoded=comment->get_ref<const std::string&>();
+    if(encoded.size()!=88)return -1;
+    auto data=QByteArray::fromBase64(QByteArray::fromStdString(encoded),QByteArray::AbortOnBase64DecodingErrors);
+    if(data.size()!=64)return -1;
+    const auto end=data.indexOf('\0');
+    if(end>=0)data.truncate(end);
+    int result=-1;
+    for(const auto& part:data.split(',')) {
+      if(!part.startsWith(prefix))continue;
+      if(result!=-1 || part.size()<4 || part.size()>7)return -1;
+      result=0;
+      for(auto digit:part.mid(3)) {
+        if(digit<'0' || digit>'9')return -1;
+        result=result*10+digit-'0';
+      }
+    }
+    return result<2048?result:-1;
+  }
+  bool Aggregate(int id) const {
+    return (game=="daioujou" && id==99) || (game=="esprade" && (id==88 || id==99));
+  }
+  QString Stage(const Json& row) const {
+    const auto id=boards[selected].id;
+    if(Aggregate(id))return "—";
+    if(game=="futari" || game=="espgaluda2" || game=="guwange" || game=="sdoj") {
+      const int n=Column(row,game=="futari"?6:game=="espgaluda2"?0x1000000c:0x10000006);
+      const int count=(game=="espgaluda2" || game=="guwange")?6:5;
+      if(n==count)return "ALL";
+      return n>=0 && n<count?QString::number(n+1):QStringLiteral("—");
+    }
+    // M2 stores a scene, not a stage number. Interpret the native ranking
+    // scene tables separately, including ending and second-loop flags.
+    const int n=Ps4Field(row,"replay_stage","U1=",true);
+    if(n<0)return "—";
+    if(game=="ketsui") {
+      const int scene=n%64;
+      if(n>=192 || scene<4 || scene>31 || scene==28)return "—";
+      const bool loops=id<30;
+      const QString prefix=!loops?"":n<64?"1-":"2-";
+      return prefix+(scene==31?QStringLiteral("ALL"):QString::number(std::min(5,1+(scene-4)/5)));
+    }
+    if(game=="daioujou") {
+      const int scene=n%128;
+      if(n>=256 || scene<3 || scene>39)return "—";
+      const QString prefix=n<128?"1-":"2-";
+      if(scene==35 || scene>=38)return prefix+"ALL";
+      return prefix+QString::number(scene<9?1:scene<14?2:scene<19?3:scene<26?4:5);
+    }
+    if(game=="garegga") {
+      if(n==14)return "ALL";
+      if(n<14)return QString::number(1+n/2);
+    }
+    if(game=="esprade") {
+      // The first three stages can appear in any order.
+      if(n<18)return QString::number(1+(n%6)/2);
+      if(n<20)return "4";
+      if(n<25)return "5";
+      if(n==25 || n==26)return "ALL";
+    }
+    if(game=="feveron") {
+      if(id/10%2)return "TA";
+      if(n==20 || n==21)return "ALL";
+      if(n>=4 && n<=19)return QString::number(std::min(5,1+(n-4)/3));
+    }
+    return "—";
+  }
   QString Ship(const Json& row) const {
     if(row.contains("ship") && row.at("ship").is_string() && !row.at("ship").empty())return Text(row,"ship");
     const auto& board=boards[selected];
     const auto& filters=board.filters;
-    auto ship=filters[game=="futari"?2:1];
+    auto ship=filters[ShipLevel()];
     if(ship=="All" || ship=="unclassified")ship.clear();
     if(game=="futari") {
       const int character=Column(row,4),shot=Column(row,5);
       const int family=board.id/100;
-      if(family!=3 && (character==0 || character==1)) {
+      if(family==3)return "Reco / Palm";
+      if(character==0 || character==1) {
         const QString pilot=character==0?"Reco":"Palm";
         if(family==5 || family==6)return pilot;
         if(shot==0 || shot==1)return pilot+(shot==0?" Normal":" Abnormal");
@@ -430,9 +524,8 @@ class Rankings final:public QFrame {
     } else if(game=="sdoj") {
       if(!filters[2].isEmpty())ship+=" · "+filters[2];
     } else {
-      auto field=row.find("replay_character");
-      if(field!=row.end() && field->is_number_integer() && *field>=0 && *field<2048) {
-        const int c=field->get<int>();
+      const int c=Ps4Field(row,"replay_character","U0=",ship.isEmpty() && !Aggregate(board.id));
+      if(c>=0) {
         if(game=="ketsui" && c<8)return c<4?"Type A":"Type B";
         if(game=="daioujou" && c<6) {
           static const char* dolls[]={"Shotia","Leinyan","Exy"};
@@ -442,7 +535,7 @@ class Rankings final:public QFrame {
           static const char* pilots[]={"Yusuke","J-B","Irori","Alice"};
           return pilots[c%4];
         }
-        if(game=="feveron") {
+        if(game=="feveron" && (c&255)<=0x34 && (c&15)<=4) {
           static const char* pilots[]={"Type A","Type B","Type C","Uotaro/Poko"};
           return pilots[(c>>8)&3];
         }
@@ -475,15 +568,16 @@ class Rankings final:public QFrame {
         label->setMinimumWidth(x==1?58:76);
         label->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
       }
-      label->setAlignment((x==3?Qt::AlignRight:Qt::AlignLeft)|Qt::AlignVCenter);
+      label->setAlignment((x==4?Qt::AlignRight:x==3?Qt::AlignHCenter:Qt::AlignLeft)|Qt::AlignVCenter);
       rows->addWidget(label,y,x);
       return label;
     };
     cell(0,0,"#");
     cell(0,1,tr3("玩家","Player","プレイヤー","플레이어"));
     cell(0,2,tr3("机体","Ship","機体","기체"));
-    cell(0,3,tr3("得分","Score","スコア","점수"));
-    cell(0,4,"Replay");
+    cell(0,3,"Stage");
+    cell(0,4,tr3("得分","Score","スコア","점수"));
+    cell(0,5,"Replay");
     int y=0;
     for(const auto& row:records) {
       cell(++y,0,QString::number(row.at("rank").get<int>()));
@@ -493,20 +587,21 @@ class Rankings final:public QFrame {
       for(int i=int(score.size())-3;i>0;i-=3)score.insert(i,',');
       auto* pilot=cell(y,2,Ship(row));
       pilot->setObjectName("scoreShip");
-      cell(y,3,score);
+      cell(y,3,Stage(row))->setObjectName("scoreStage");
+      cell(y,4,score);
       if((row.contains("replay") && row.at("replay").is_object()) ||
          (row.contains("replay_id") && row.at("replay_id").is_string())) {
         auto* save=Button(tr3("下载","Download","ダウンロード","다운로드"));
         save->setObjectName("downloadReplay");
-        rows->addWidget(save,y,4);
+        rows->addWidget(save,y,5);
         connect(save,&QPushButton::clicked,this,[this,row,save]{Download(row,save);});
         const auto format=row.contains("entry_id")?row.at("replay").value("format",""):row.value("replay_format","");
         if(Playable(boards[selected].id,format)) {
           auto* play=PlayButton();
-          rows->addWidget(play,y,5);
+          rows->addWidget(play,y,6);
           connect(play,&QPushButton::clicked,this,[this,row,save]{Download(row,save,true);});
         }
-      } else cell(y,4,QStringLiteral("—"));
+      } else cell(y,5,QStringLiteral("—"));
     }
   }
   void Load(int position) {
@@ -529,8 +624,8 @@ class Rankings final:public QFrame {
     panel->setContentsMargins(16,14,16,14);
     panel->setSpacing(12);
     auto* toolbar=new QHBoxLayout;
-    const char* ids[]={"boardModes",game=="futari"?"boardDifficulty":"boardShips",
-                       game=="futari"?"boardShips":"boardVariants","boardRules"};
+    const char* ids[]={"boardModes",ShipLevel()==2?"boardDifficulty":"boardShips",
+                       ShipLevel()==2?"boardShips":"boardVariants","boardRules"};
     for(int i=0;i<4;++i) {
       auto* bar=tabs[i]=new QTabBar;
       bar->setObjectName(ids[i]);
@@ -602,6 +697,7 @@ class Rankings final:public QFrame {
     Run([](const evac::Client& api){return api.Boards();},[this,key](const Json& items){
       QList<Board> fresh;
       for(const auto& item:items) {
+        if(game=="ketsui" && item.value("id",-1)==99 && item.value("mode","")=="unclassified")continue;
         Board board{item.at(item.contains("view")?"view":"id").get<int>(),BoardFilters(game,item)};
         board.filters[3]=QString::fromStdString(item.value("rules","standard"));
         fresh<<board;

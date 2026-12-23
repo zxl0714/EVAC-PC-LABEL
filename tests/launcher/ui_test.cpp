@@ -24,6 +24,8 @@
 #include <QTableWidget>
 #include <QTabBar>
 #include <QScrollArea>
+#include <QVBoxLayout>
+#include "../../launcher/rankings.h"
 #include <QScrollBar>
 #include <QWheelEvent>
 #include <QRawFont>
@@ -1943,8 +1945,8 @@ void GamePageChecks() {
               dialog->grab().save(folder+"/garegga-"+QString::fromLatin1(LanguageCode(lang))+".png");
             }
             editions->setCurrentIndex(1);
-            ok=ok && editions->tabText(1)=="Premium" && tabs->count()==2 && !tabs->isHidden() &&
-               tabs->tabText(1)=="Blast Branch" && !manual->text().contains("Shadow");
+            ok=ok && editions->tabText(1)=="Premium" && tabs->count()==1 && tabs->isHidden() &&
+               manual->text().contains(ja?"ブラストブランチ":"Blast Branch") && !manual->text().contains("Shadow");
           } else {
             ok=html.contains(lang==Language::Chinese?"A机":lang==Language::Japanese?"A-タイプ":"A-Type") &&
                html.contains(lang==Language::Chinese?"B机":lang==Language::Japanese?"B-タイプ":"B-Type");
@@ -2116,6 +2118,16 @@ void MainChecks() {
         nav->button(i)->click();
         QApplication::processEvents();
         if(!folder.isEmpty())page->grab().save(folder+"/zh-settings-"+QString::number(i)+".png");
+        if(i==1) {
+          const auto tabs=page->findChildren<QPushButton*>("inputTab");
+          if(tabs.size()!=2 || !tabs[0]->isChecked() || tabs[1]->isChecked()){page->reject();return;}
+          tabs[1]->click();
+          tabs[1]->click(); // Clicking the active tab must not deselect it.
+          if(tabs[0]->isChecked() || !tabs[1]->isChecked()){page->reject();return;}
+          if(!folder.isEmpty())tabs[1]->grab().save(folder+"/input-controller.png");
+          tabs[0]->click();
+          if(!tabs[0]->isChecked() || tabs[1]->isChecked()){page->reject();return;}
+        }
       }
       nav->button(0)->click();
       if(!folder.isEmpty()) {
@@ -2544,6 +2556,67 @@ void CommunityChecks(const std::string& url) {
     bool rejected=false;
     try {(void)api.DownloadReplay(row);}catch(const std::exception&){rejected=true;}
     Require(rejected,"Replay integrity failure was ignored");
+    QScrollArea host;
+    QWidget panel;
+    auto* layout=new QVBoxLayout(&panel);
+    AddRankings(layout,nullptr,fixture.root,id,Language::Chinese,nullptr,&host,layout);
+    for(int i=0;i<300 && !panel.findChild<QLabel*>("scoreShip");++i) {
+      QApplication::processEvents();
+      Sleep(10);
+    }
+    const auto names=panel.findChildren<QLabel*>("scoreShip");
+    const std::map<std::string,QString> expected{
+      {"garegga","Miyamoto"},{"ketsui","Type B"},{"daioujou","B · Leinyan"},
+      {"esprade","J-B"},{"feveron","Type B"},{"futari","Reco Normal"},
+      {"guwange","Kosame"},{"espgaluda2","Tateha"},{"sdoj","Saya · Shot"}};
+    Require(names.size()==4 && names[0]->text()==expected.at(id),id);
+    const auto stages=panel.findChildren<QLabel*>("scoreStage");
+    const std::map<std::string,QString> progress{
+      {"garegga","7"},{"ketsui","2-ALL"},{"daioujou","2-1"},{"esprade","ALL"},
+      {"feveron","3"},{"futari","ALL"},{"guwange","ALL"},{"espgaluda2","6"},{"sdoj","1"}};
+    Require(stages.size()==4 && stages[0]->text()==progress.at(id) && stages[2]->text()=="—",id);
+    if(ps4) {
+      const std::map<std::string,QString> replayStages{
+        {"garegga","ALL"},{"ketsui","2-ALL"},{"daioujou","2-ALL"},{"esprade","1"},{"feveron","ALL"}};
+      Require(stages[3]->text()==replayStages.at(id),"Replay stage takes priority");
+    }
+    if(ps4)Require(names[1]->text()!="—" && names[2]->text()=="—" &&
+                   names[3]->text()==names[1]->text(),"PS4 selector validation");
+    if(std::string_view(id)=="ketsui") {
+      Require(stages[1]->text()=="1-ALL","Ketsui first loop clear");
+      auto* modes=panel.findChild<QTabBar*>("boardModes");
+      auto* groups=panel.findChild<QTabBar*>("boardDifficulty");
+      auto* ships=panel.findChild<QTabBar*>("boardShips");
+      Require(modes->count()==2 && modes->tabText(0)=="Arcade" && groups->count()==3 &&
+              groups->tabText(0)=="总榜" && groups->tabText(1)=="表二周" && groups->tabText(2)=="里二周" &&
+              ships->count()==3 && ships->tabText(2)=="Type B","Arcade board grouping");
+      auto waitBoard=[&](QString title) {
+        for(int i=0;i<300;++i) {
+          QApplication::processEvents();
+          for(auto* cell:panel.findChildren<QLabel*>("scoreCell"))
+            if(!cell->isHidden() && cell->text()==title)return true;
+          Sleep(10);
+        }
+        return false;
+      };
+      groups->setCurrentIndex(2);
+      ships->setCurrentIndex(2);
+      Require(waitBoard("Board 22"),"Arcade SP Type B board");
+      modes->setCurrentIndex(1);
+      Require(groups->isHidden() && waitBoard("Board 42"),"Deathtiny Type B board");
+      QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
+      Require(panel.findChild<QLabel*>("scoreStage")->text()=="ALL","Deathtiny single loop");
+    }
+    if(std::string_view(id)=="futari") {
+      panel.findChild<QTabBar*>("boardModes")->setCurrentIndex(1);
+      QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
+      for(int i=0;i<300 && !panel.findChild<QLabel*>("scoreShip");++i) {
+        QApplication::processEvents();
+        Sleep(10);
+      }
+      auto* pair=panel.findChild<QLabel*>("scoreShip");
+      Require(pair && pair->text()=="Reco / Palm","Arrange uses both characters");
+    }
   }
   CheckSdojReplayActions(fixture.root);
   Frame frame(fixture.root,"futari");
@@ -2648,7 +2721,7 @@ void CommunityChecks(const std::string& url) {
     auto* versions=view->findChild<QTabBar*>("boardModes");
     auto* modes=view->findChild<QTabBar*>("boardDifficulty");
     auto* ships=view->findChild<QTabBar*>("boardShips");
-    if(!versions || versions->count()!=2 || !modes || !ships || modes->count()!=3){view->reject();return;}
+    if(!versions || versions->count()!=3 || !modes || !ships || modes->count()!=3){view->reject();return;}
     if(!download && b->isEnabled()) {
       if(!switched && ships->count()==5){
         const auto names=view->findChildren<QLabel*>("scoreShip");

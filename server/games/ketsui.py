@@ -319,16 +319,18 @@ class Store:
         query = f'SELECT entry_id, substr(payload,1,4096) FROM replays WHERE entry_id IN ({markers})'
         for entry_id, prefix in db.execute(query, tuple(attached)):
             try:
-                header = zlib.decompressobj().decompress(prefix, 114)
+                header = zlib.decompressobj().decompress(prefix, 116)
             except zlib.error:
                 continue
-            if len(header) != 114 or header[104:106] != b'\0\0':
+            if len(header) < 114 or header[104:106] != b'\0\0':
                 continue
             if self.title == TITLE and (int.from_bytes(header[:4], 'little') != 0x10001 or
                                         header[80:92] != b'ARCADE_01000' or
                                         int.from_bytes(header[112:114], 'little') >= 8):
                 continue
             attached[entry_id]['replay_character'] = int.from_bytes(header[112:114], 'little')
+            if len(header) == 116:
+                attached[entry_id]['replay_stage'] = int.from_bytes(header[114:116], 'little')
         return entries
 
     def leaderboard(self, board, rules, start=1, count=20, account=None):
