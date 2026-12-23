@@ -9,10 +9,10 @@
 EVAC PC LABEL 是一个开源的经典 STG 移植项目。用同一个 PC 启动器就能玩《虫姬二》《大往生》《铸蔷薇》等游戏，涵盖 Xbox 360、PS4、PS2 和街机版。**游戏数据需自备。**
 
 <p align="center">
-  <strong>下载 v0.12.1</strong> ·
-  <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/download/v0.12.1/EVAC-PC-LABEL-v0.12.1-win-x64.zip">Windows x64（ZIP）</a> ·
-  <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/download/v0.12.1/EVAC-PC-LABEL-v0.12.1-linux-x64.tar.gz">Linux x64（实验性支持，tar.gz）</a> ·
-  <a href="docs/RELEASE_NOTES_v0.12.1.md#简体中文">更新说明</a>
+  <strong>下载 v0.12.2</strong> ·
+  <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/download/v0.12.2/EVAC-PC-LABEL-v0.12.2-win-x64.zip">Windows x64（ZIP）</a> ·
+  <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/download/v0.12.2/EVAC-PC-LABEL-v0.12.2-linux-x64.tar.gz">Linux x64（实验性支持，tar.gz）</a> ·
+  <a href="docs/RELEASE_NOTES_v0.12.2.md#简体中文">更新说明</a>
 </p>
 
 <p align="center">

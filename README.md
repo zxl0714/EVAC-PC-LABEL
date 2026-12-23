@@ -9,10 +9,10 @@
 EVAC PC LABEL is an open-source project that brings classic shoot ’em ups to PC. Play 16 releases from Xbox 360, PS4, PS2 and the arcade through one launcher. **Game data is not included.** You only need files for the games you want to play.
 
 <p align="center">
-  <strong>Download v0.12.1</strong> ·
-  <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/download/v0.12.1/EVAC-PC-LABEL-v0.12.1-win-x64.zip">Windows x64 (ZIP)</a> ·
-  <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/download/v0.12.1/EVAC-PC-LABEL-v0.12.1-linux-x64.tar.gz">Linux x64 (experimental, tar.gz)</a> ·
-  <a href="docs/RELEASE_NOTES_v0.12.1.md#english">Release notes</a>
+  <strong>Download v0.12.2</strong> ·
+  <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/download/v0.12.2/EVAC-PC-LABEL-v0.12.2-win-x64.zip">Windows x64 (ZIP)</a> ·
+  <a href="https://github.com/zxl0714/EVAC-PC-LABEL/releases/download/v0.12.2/EVAC-PC-LABEL-v0.12.2-linux-x64.tar.gz">Linux x64 (experimental, tar.gz)</a> ·
+  <a href="docs/RELEASE_NOTES_v0.12.2.md#english">Release notes</a>
 </p>
 
 <p align="center">

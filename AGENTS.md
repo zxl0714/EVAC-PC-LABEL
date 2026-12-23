@@ -15,11 +15,15 @@ in the separate AI worktree.
 
 ## Current objective
 
+[v0.12.2](https://github.com/zxl0714/EVAC-PC-LABEL/releases/tag/v0.12.2) is the latest Windows and experimental Linux release.
+Both archives in `releases/v0122-ccc0a52/` were built from main at `ccc0a52` and include PRs #72–#75.
+The public update feed, release notes, asset sizes, SHA-256 digests and both public download links were verified.
+See the [release notes](docs/RELEASE_NOTES_v0.12.2.md) and [test results](docs/TEST_MATRIX.md#v0122-启动器语言与输入设置).
+
 [v0.12.1](https://github.com/zxl0714/EVAC-PC-LABEL/releases/tag/v0.12.1) is available for Windows and Linux (experimental).
 Both packages in `releases/v0121-03d16b8/` were built from the tagged commit `03d16b8`.
 The public update feed returned v0.12.1. Both downloads were reachable and their published sizes and SHA-256 digests matched the local packages.
 See the [release notes](docs/RELEASE_NOTES_v0.12.1.md) and [test results](docs/TEST_MATRIX.md#v0121-玩家反馈与游戏数据兼容).
-The Korean launcher translation (#73) and the ESP Ra.De. Psi title correction (#72) are on main for the next release.
 
 [v0.12.0](https://github.com/zxl0714/EVAC-PC-LABEL/releases/tag/v0.12.0) is available for Windows and Linux (experimental).
 Both packages in `releases/v0120-3a12cd2/` were built from the tagged commit `3a12cd2`.
