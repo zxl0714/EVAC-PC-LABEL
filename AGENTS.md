@@ -8,6 +8,11 @@ maintained playbook for input mappings, pulse duration, stale screenshots and
 other repeated testing traps. Update a resolved recipe there instead of adding
 another historical narrative or one-off input script.
 
+Before packaging, fetch origin/main and check that the local main branch contains it.
+Build both public archives from the same clean main commit. Verify sourceCommit in
+both packages and tag that exact commit when publishing. Keep Futari AI experiments
+in the separate AI worktree.
+
 ## Current objective
 
 [v0.12.1](https://github.com/zxl0714/EVAC-PC-LABEL/releases/tag/v0.12.1) is available for Windows and Linux (experimental).
