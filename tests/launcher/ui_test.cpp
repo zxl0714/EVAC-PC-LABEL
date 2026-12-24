@@ -1509,6 +1509,11 @@ void GamePageChecks() {
         Require(!content.contains("1.01"),"Base and Black Label guides must not reference 1.01");
         if(edition=="Black Label")Require(!content.contains("1.5"),"Black Label must stand alone");
       }
+      if(guide.id=="ibara" && edition!="Arcade") {
+        Require(edition=="Arrange" && mode.empty() && content.contains("×300") &&
+                content.contains("^10,000^36") && content.contains("^60^18,000^16"),
+                "Ibara Arrange tab and rank tables");
+      }
       if(guide.id=="daioujou" || guide.id=="daioujou-ps2") {
         if(edition=="White Label" || mode=="White Label")
           Require(!content.contains("Black Label") && !content.contains("黑版") && !content.contains("黒版"),"White Label guide separation");
