@@ -1113,7 +1113,8 @@ std::optional<VersionAction> LibraryRenderer::GamePage(QWidget* parent,quintptr 
     label(tips,tr(L"暂无系统说明"),"sub");
   } else {
     if(memory) {
-      const auto saved=memory->value("edition").toString();
+      auto saved=memory->value("edition").toString();
+      if(game.id=="ibara" && saved=="PS2")saved="Arrange";
       QSignalBlocker block(editions);
       for(int i=0;i<editions->count();++i)if(editions->tabText(i)==saved)editions->setCurrentIndex(i);
     }
