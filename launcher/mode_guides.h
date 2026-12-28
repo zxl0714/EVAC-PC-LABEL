@@ -270,10 +270,6 @@ inline constexpr ModeGuide kModeGuides[]{
     {"分数奖命仅 100 万、200 万两次。Slayer 的掉落物改为 1UP。",
      "スコアエクステンドは100万点と200万点のみ。スレイヤーのドロップは1UPになる。",
      "Only 1M and 2M. Slayer drops an extend."}},
-  {"garegga","Premium","Blast Branch",
-    {"100 万、200 万各奖一命。",
-     "100万点、200万点で各1機追加。",
-     "One extend each at 1M and 2M."}},
   // espgaluda
   {"espgaluda","PS2","Arcade",
     {"400 万、1400 万。三面飞艇段末，在觉圣状态击破地面的球体取得 1UP。",

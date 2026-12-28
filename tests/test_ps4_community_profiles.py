@@ -238,6 +238,7 @@ class Ps4CommunityProfiles(unittest.TestCase):
                 self.assertEqual(store.download(receipt['entry_id'])[0],payload)
                 entries=store.leaderboard(6,'standard',account=receipt['account_id'])['entries']
                 self.assertEqual(entries[0]['replay_character'],info['character'])
+                self.assertEqual(entries[0]['replay_stage'],info['stage'])
             self.assertEqual(store.leaderboard(6,'standard')['total'],2)
         for version,region in ((0x1000e,b'ARCADE_01010'),(0x1000d,b'ARCADE_01000'),
                                (0x10010,b'ARCADE_01000'),(0x10020,b'ARCADE_01000')):

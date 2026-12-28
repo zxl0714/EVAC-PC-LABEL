@@ -11,7 +11,6 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QPushButton>
-#include <QRadioButton>
 #include <QScreen>
 #include <QSignalBlocker>
 #include <QTableWidget>
@@ -52,7 +51,7 @@ struct Dialog final : QDialog {
     QTableWidget list;
     QComboBox device_control,player_control,scope,player_mode;
     QWidget* routing{};
-    QRadioButton keyboard_tab,controller_tab;
+    QPushButton keyboard_tab,controller_tab;
     QLabel status;
     QPushButton bind,clear,reset,swap,save,cancel;
     QTimer timer;
@@ -627,7 +626,14 @@ struct Dialog final : QDialog {
         column->addLayout(top);
         keyboard_tab.setText(Text(T(L"键盘",L"Keyboard",L"キーボード",L"키보드")));
         controller_tab.setText(Text(T(L"手柄 / 摇杆",L"Controller / stick",L"コントローラー",L"컨트롤러 / 스틱")));
-        top->addWidget(&keyboard_tab);top->addWidget(&controller_tab);top->addStretch();top->addWidget(&scope);
+        for(auto* tab:{&keyboard_tab,&controller_tab}) {
+            tab->setObjectName("inputTab");
+            tab->setCheckable(true);
+            tab->setAutoExclusive(true);
+            tab->setAutoDefault(false);
+            top->addWidget(tab);
+        }
+        top->addStretch();top->addWidget(&scope);
         scope.addItem(Text(T(L"所有游戏",L"All games",L"すべてのゲーム",L"모든 게임")));
         scope.addItem(Text(T(L"当前游戏",L"Current game",L"現在のゲーム",L"현재 게임")));
         auto* inputs=new QHBoxLayout;
@@ -673,8 +679,8 @@ struct Dialog final : QDialog {
         save.setText(Text(T(L"保存",L"Save",L"保存",L"저장")));
         footer->addStretch();footer->addWidget(&cancel);footer->addWidget(&save);
         for(auto* button:{&bind,&clear,&reset,&swap,&cancel,&save})button->setAutoDefault(false);
-        connect(&keyboard_tab,&QRadioButton::clicked,this,[this]{Guard([&]{ChangeMode(false);});});
-        connect(&controller_tab,&QRadioButton::clicked,this,[this]{Guard([&]{ChangeMode(true);});});
+        connect(&keyboard_tab,&QPushButton::clicked,this,[this]{Guard([&]{ChangeMode(false);});});
+        connect(&controller_tab,&QPushButton::clicked,this,[this]{Guard([&]{ChangeMode(true);});});
         connect(&scope,&QComboBox::currentIndexChanged,this,[this](int i){Guard([&]{
             capture=-1;game_only=i==1;if(controller)Scan(true);Refresh();
         });});
