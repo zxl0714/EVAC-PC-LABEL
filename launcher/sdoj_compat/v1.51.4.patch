@@ -1,0 +1,113 @@
+diff --git a/thirdparty/rexglue-sdk/include/rex/graphics/d3d12/command_processor.h b/thirdparty/rexglue-sdk/include/rex/graphics/d3d12/command_processor.h
+index d977ebe4..e85e12bb 100644
+--- a/thirdparty/rexglue-sdk/include/rex/graphics/d3d12/command_processor.h
++++ b/thirdparty/rexglue-sdk/include/rex/graphics/d3d12/command_processor.h
+@@ -83,6 +83,7 @@ class D3D12CommandProcessor : public CommandProcessor {
+     queue_operations_done_since_submission_signal_ = true;
+   }
+ 
++  uint32_t SdojRestoreDestination() const { return sdoj_restore_destination_; }
+   uint64_t GetCurrentFrame() const { return frame_current_; }
+   uint64_t GetCompletedFrame() const { return frame_completed_; }
+ 
+@@ -771,6 +772,8 @@ class D3D12CommandProcessor : public CommandProcessor {
+ 
+   // Temporary storage for memexport stream constants used in the draw.
+   std::vector<draw_util::MemExportRange> memexport_ranges_;
++  uint32_t sdoj_restore_destination_ = 0;
++  bool sdoj_only_clears_ = true;
+ };
+ 
+ }  // namespace rex::graphics::d3d12
+diff --git a/thirdparty/rexglue-sdk/src/core/filesystem_win.cpp b/thirdparty/rexglue-sdk/src/core/filesystem_win.cpp
+index 8cc3036e..f705a0d9 100644
+--- a/thirdparty/rexglue-sdk/src/core/filesystem_win.cpp
++++ b/thirdparty/rexglue-sdk/src/core/filesystem_win.cpp
+@@ -49,7 +49,16 @@ std::filesystem::path GetExecutablePath() {
+ }
+ 
+ std::filesystem::path GetExecutableFolder() {
+-  return GetExecutablePath().parent_path();
++  // EVAC runs a verified copy of the executable with the original provider
++  // directory as its working directory. Keep the title's TOML and user data there.
++  const auto exe = GetExecutablePath();
++  std::error_code ec;
++  const auto original = std::filesystem::current_path(ec);
++  if (!ec && exe.filename() == L"DoDonPachi SaiDaiOuJou.exe" &&
++      std::filesystem::is_regular_file(original / exe.filename(), ec)) {
++    return original;
++  }
++  return exe.parent_path();
+ }
+ 
+ std::filesystem::path GetUserFolder() {
+diff --git a/thirdparty/rexglue-sdk/src/graphics/d3d12/command_processor.cpp b/thirdparty/rexglue-sdk/src/graphics/d3d12/command_processor.cpp
+index 746151f0..8d15e054 100644
+--- a/thirdparty/rexglue-sdk/src/graphics/d3d12/command_processor.cpp
++++ b/thirdparty/rexglue-sdk/src/graphics/d3d12/command_processor.cpp
+@@ -2306,7 +2306,10 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
+   xenos::EdramMode edram_mode = regs.Get<reg::RB_MODECONTROL>().edram_mode;
+   if (edram_mode == xenos::EdramMode::kCopy) {
+     // Special copy handling.
+-    return IssueCopy();
++    const bool result = IssueCopy();
++    sdoj_restore_destination_ = 0;
++    sdoj_only_clears_ = true;
++    return result;
+   }
+ 
+   bool surface_pitch_is_zero = regs.Get<reg::RB_SURFACE_INFO>().surface_pitch == 0;
+@@ -2484,6 +2487,31 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
+   scissor.extent[0] *= draw_resolution_scale_x;
+   scissor.extent[1] *= draw_resolution_scale_y;
+ 
++  // Only the SDOJ TU1 restore quad may follow the initial clear triangles.
++  // Any additional draw before the resolve invalidates the candidate.
++  sdoj_restore_destination_ = 0;
++  if (sdoj_only_clears_ && (draw_resolution_scale_x > 1 || draw_resolution_scale_y > 1) &&
++      index_count == 6 && used_texture_mask == 1 && !memexport_used &&
++      vertex_shader->ucode_data_hash() == 0x1f3ffdcfb1f8bdf9ULL &&
++      pixel_shader && pixel_shader->ucode_data_hash() == 0x6e57a6e305d5d69bULL &&
++      !scissor.offset[0] && !scissor.offset[1] &&
++      scissor.extent[0] == 384 * draw_resolution_scale_x &&
++      scissor.extent[1] == 768 * draw_resolution_scale_y) {
++    const auto source = regs.GetTextureFetch(0);
++    if (source.tiled && source.size_2d.width == 767 && source.size_2d.height == 767 &&
++        source.base_address && viewport_info.ndc_scale[1] == 1.0f) {
++      // 384 pixels across the first row of 32x32 RGBA8 tiles.
++      constexpr uint32_t kRightHalfOffset = 384 * 32 * 4;
++      if (viewport_info.ndc_scale[0] == 1.0f) {
++        sdoj_restore_destination_ = source.base_address << 12;
++      } else if (viewport_info.ndc_scale[0] == 2.0f) {
++        sdoj_restore_destination_ = (source.base_address << 12) + kRightHalfOffset;
++      }
++    }
++  }
++  sdoj_only_clears_ = sdoj_only_clears_ && index_count == 3 && !used_texture_mask &&
++      vertex_shader->ucode_data_hash() == 0x1e6883fccde1f688ULL;
++
+   // Update viewport, scissor, blend factor and stencil reference.
+   UpdateFixedFunctionState(viewport_info, scissor, primitive_polygonal, normalized_depth_control);
+ 
+diff --git a/thirdparty/rexglue-sdk/src/graphics/d3d12/render_target_cache.cpp b/thirdparty/rexglue-sdk/src/graphics/d3d12/render_target_cache.cpp
+index 8e269c46..3a406865 100644
+--- a/thirdparty/rexglue-sdk/src/graphics/d3d12/render_target_cache.cpp
++++ b/thirdparty/rexglue-sdk/src/graphics/d3d12/render_target_cache.cpp
+@@ -1191,7 +1191,16 @@ bool D3D12RenderTargetCache::Resolve(const memory::Memory& memory, D3D12SharedMe
+ 
+   // Copying.
+   bool copied = false;
+-  if (resolve_info.copy_dest_extent_length) {
++  // SDOJ restores each half of the playfield from the destination itself.
++  // A scaled round trip feeds small sampling errors back into the next frame.
++  // Preserve the texture, but still perform the requested EDRAM clears below.
++  const auto restore = command_processor_.SdojRestoreDestination();
++  const bool preserve = restore && restore == resolve_info.copy_dest_extent_start &&
++      !resolve_info.IsCopyingDepth() && !resolve_info.copy_dest_info.copy_dest_array &&
++      resolve_info.copy_dest_coordinate_info.pitch_aligned_div_32 == 24 &&
++      resolve_info.coordinate_info.width_div_8 == 48 &&
++      resolve_info.height_div_8 == 96;
++  if (resolve_info.copy_dest_extent_length && !preserve) {
+     draw_util::ResolveCopyShaderConstants copy_shader_constants;
+     uint32_t copy_group_count_x, copy_group_count_y;
+     draw_util::ResolveCopyShaderIndex copy_shader =

@@ -25,6 +25,9 @@ public:
     // Adds into existing float samples; never clips individual voices. Invalid
     // destinations leave both destination and source position untouched.
     bool Mix(std::span<float> destination, unsigned output_channels, unsigned output_rate);
+    // A source can end partway through a buffer. Return the number of output
+    // frames consumed so the caller can continue with the next queued block.
+    bool Mix(std::span<float> destination, unsigned output_channels, unsigned output_rate, std::size_t& rendered);
     bool Playing() const { return playing_; }
     double Position() const { return position_; }
 private:

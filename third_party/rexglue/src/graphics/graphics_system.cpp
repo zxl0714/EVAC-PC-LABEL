@@ -20,6 +20,10 @@
 #include <utility>
 #if defined(_WIN32)
 #include <windows.h>
+#elif defined(__linux__)
+#include <rex/graphics/linux_deadline.h>
+#include <cstdlib>
+#include <string_view>
 #endif
 
 #include <rex/cvar.h>
@@ -78,7 +82,13 @@ class VideoDeadlineWait final {
     return false;
 #endif
   }
-  void Wait(uint64_t micros) {
+  uint64_t SampleDeadlineClock() const {
+#if REX_PLATFORM_GNU_LINUX
+    if (absolute_) return rex::graphics::LinuxMonotonicNs();
+#endif
+    return 0;
+  }
+  void Wait(uint64_t micros, [[maybe_unused]] uint64_t sampled_ns) {
 #if defined(_WIN32)
     if (timer_ && micros) {
       LARGE_INTEGER due;
@@ -90,6 +100,12 @@ class VideoDeadlineWait final {
     // GuestVblankHostWaitMicros already accounts for guest speed and bounds
     // shutdown latency. Recheck the guest clock after waking, just as on Windows.
     if (precise_wait_ && micros) {
+      if (absolute_ && sampled_ns) {
+        // The time spent calculating the budget is part of the budget.
+        if (rex::graphics::LinuxSleepUntil(sampled_ns + micros * 1000)) return;
+        absolute_ = false;
+        return;  // Recompute from the guest clock before using the fallback.
+      }
       rex::thread::Sleep(std::chrono::microseconds(micros));
       return;
     }
@@ -102,6 +118,10 @@ class VideoDeadlineWait final {
   HANDLE timer_ = nullptr;
 #elif REX_PLATFORM_GNU_LINUX
   const bool precise_wait_ = REXCVAR_GET(gpu_precise_vblank);
+  bool absolute_ = [] {
+    const char* option = std::getenv("EVAC_VBLANK_ABSOLUTE");
+    return option && std::string_view(option) == "1";
+  }();
 #endif
 };
 
@@ -223,6 +243,10 @@ X_STATUS GraphicsSystem::SetupGuestGpu(runtime::FunctionDispatcher* function_dis
         uint64_t last_frame_time = chrono::Clock::QueryGuestTickCount();
         FrameTiming vblank_timing;
         VideoDeadlineWait video_wait;
+#if REX_PLATFORM_GNU_LINUX
+        REXGPU_INFO("EVAC_VBLANK_ABSOLUTE active={}",
+                    video_wait.precise() && video_wait.SampleDeadlineClock() != 0);
+#endif
         REXGPU_INFO("VIDEO_CLOCK refresh_hz={} guest_tick_frequency={} interval_ticks={} host_vsync={} precise_wait={}",
                     refresh_rate_hz, guest_tick_frequency, interval_ticks, REXCVAR_GET(vsync), video_wait.precise());
         while (vsync_worker_running_) {
@@ -247,12 +271,13 @@ X_STATUS GraphicsSystem::SetupGuestGpu(runtime::FunctionDispatcher* function_dis
           rex::input::PublishGuestVblankDeadlineMicros(deadline_remaining
               ? FrameTiming::NowMicros() + deadline_remaining : 0);
           if (video_wait.precise()) {
+            const auto sampled_ns = video_wait.SampleDeadlineClock();
             const auto after = chrono::Clock::QueryGuestTickCount();
             if (after - last_frame_time < interval_ticks) {
               const auto micros = GuestVblankHostWaitMicros(
                   interval_ticks - (after - last_frame_time), guest_tick_frequency,
                   chrono::Clock::guest_time_scalar());
-              if (micros) video_wait.Wait(micros);
+              if (micros) video_wait.Wait(micros, sampled_ns);
               else rex::thread::MaybeYield();
             }
           } else {

@@ -19,6 +19,10 @@
 
 #include <rex/dbg.h>
 #include <rex/input/flags.h>
+#ifdef __linux__
+#include <rex/input/late_sample.h>
+#include <rex/graphics/frame_timing.h>
+#endif
 #include <rex/input/input_driver.h>
 #include <rex/input/input_system.h>
 #include <rex/input/guest_input_frame.h>
@@ -71,6 +75,33 @@ uint64_t GuestVblankDeadlineMicros() { return guest_vblank_deadline.load(std::me
 void PublishGuestVblankDeadlineMicros(uint64_t deadline) {
   guest_vblank_deadline.store(deadline, std::memory_order_release);
 }
+
+#ifdef __linux__
+namespace {
+std::atomic<bool> late_enabled{};
+std::atomic<uint64_t> swap_end{};
+FirstPollHistory history;
+void MeasureFirstPoll() {
+  LateSampleSimulation::Stats stats;
+  if (history.Record([](LateSampleSimulation& simulation) {
+        const auto frame = GuestInputFrame();
+        return simulation.Observe(frame, graphics::FrameTiming::NowMicros(),
+                                  GuestVblankDeadlineMicros(),
+                                  swap_end.load(std::memory_order_acquire));
+      }, stats)) {
+    REXLOG_INFO("EVAC_LATE_INPUT simulation polls={} candidates={} misses={} unknown={}",
+                stats.polls, stats.candidates, stats.misses, stats.unknown);
+  }
+}
+}
+void EnableLateSampling(bool enabled) {
+  late_enabled.store(enabled, std::memory_order_release);
+}
+void ObserveGuestSwap(uint64_t end_us) {
+  if (late_enabled.load(std::memory_order_relaxed))
+    swap_end.store(end_us, std::memory_order_release);
+}
+#endif
 
 InputSystem::InputSystem(rex::ui::Window* window) : window_(window) {}
 
@@ -145,6 +176,9 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
   if (user_index >= merged_states_.size()) {
     return X_ERROR_BAD_ARGUMENTS;
   }
+#ifdef __linux__
+  if (user_index == 0 && late_enabled.load(std::memory_order_acquire)) MeasureFirstPoll();
+#endif
   // Serialize polling and publication. Each guest controller has one packet
   // sequence for its visible merged state, not the max of unrelated devices.
   std::lock_guard state_lock(state_mutex_);

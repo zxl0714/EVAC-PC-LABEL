@@ -22,6 +22,7 @@
 #include <rex/perf/counter.h>
 #include <rex/platform.h>
 #include <rex/chrono/clock.h>
+#include <rex/input/guest_input_frame.h>
 #include <rex/graphics/command_processor.h>
 #include <rex/graphics/command_wait.h>
 #include <rex/graphics/flags.h>
@@ -1145,6 +1146,9 @@ bool CommandProcessor::ExecutePacketType3_XE_SWAP(memory::RingBuffer* reader, ui
   }
   IssueSwap(frontbuffer_ptr, frontbuffer_width, frontbuffer_height);
   const auto swap_end_us = FrameTiming::NowMicros();
+#if REX_PLATFORM_GNU_LINUX
+  rex::input::ObserveGuestSwap(swap_end_us);
+#endif
   swap_busy_max_ms_ = std::max(swap_busy_max_ms_, double(swap_end_us - swap_start_us) / 1000);
   if (const auto stats = frame_timing_.Observe(swap_end_us)) {
     REXGPU_INFO("FRAME_DIAG stream=guest_swap intervals={} window_ms={:.1f} fps={:.2f} "

@@ -1,0 +1,15 @@
+# Windows collection builds supply a pinned, patched runtime. Standalone
+# development builds may omit it, in which case eandis uses its native scale.
+function(evac_sdoj_runtime target)
+  if(NOT EVAC_SDOJ_RUNTIME)
+    return()
+  endif()
+  file(TO_CMAKE_PATH "${EVAC_SDOJ_RUNTIME}" dll)
+  file(SHA256 "${dll}" sha)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${dll}")
+  set(rc "${CMAKE_CURRENT_BINARY_DIR}/sdoj_compat.rc")
+  file(CONFIGURE OUTPUT "${rc}" CONTENT "18080 RCDATA \"@dll@\"\n" @ONLY)
+  set_source_files_properties("${rc}" PROPERTIES OBJECT_DEPENDS "${dll}")
+  target_sources(${target} PRIVATE "${rc}")
+  target_compile_definitions(${target} PRIVATE EVAC_SDOJ_RUNTIME_SHA256="${sha}")
+endfunction()

@@ -68,6 +68,11 @@ struct Presenter::Impl {
   vk::UniqueSwapchainKHR chain;
   vk::SwapchainKHR replacement_old{};
   vk::Extent2D extent{};
+  unsigned stable_frames_left{};
+  bool raw_sdr{};
+  static bool Unorm(vk::Format f) {
+    return f == vk::Format::eB8G8R8A8Unorm || f == vk::Format::eR8G8B8A8Unorm;
+  }
   vk::Format format{};
   std::vector<vk::Image> images;
   std::vector<vk::UniqueImageView> views;
@@ -92,6 +97,7 @@ struct Presenter::Impl {
     vk::UniqueFence copied;
     std::unique_ptr<VideoCore::UniqueImage> snapshot;
     vk::UniqueImageView snapshot_view;
+    vk::UniqueImageView raw_view;
     vk::Extent2D snapshot_extent{};
     vk::Format snapshot_format{};
     bool snapshot_initialized{}, copy_pending{}, reader_done{};
@@ -138,6 +144,12 @@ struct Presenter::Impl {
         copy_timeline{scheduler.GetWorkSemaphore()->Handle()},
         output_queue{shared_present_queue ? instance.GetGraphicsQueue()
                                           : instance.GetPresentQueue()} {
+#ifdef __linux__
+    // Nearest sampling with no blending can pass SDR codes through unchanged.
+    // Use this only on software Vulkan. Hardware keeps its normal image tiling.
+    raw_sdr = instance.GetPhysicalDevice().getProperties().deviceType ==
+              vk::PhysicalDeviceType::eCpu;
+#endif
     Require(window.render_surface != nullptr, "Presenter needs a live window");
     std::fprintf(stderr, "gpu_runtime_present_completion: %s\n",
                  instance.HasPresentFences() ? "maintenance1_fence" : "image_acquire_compatibility");
@@ -315,10 +327,13 @@ struct Presenter::Impl {
     if (!frame.snapshot || frame.snapshot_extent != size ||
         frame.snapshot_format != source_format) {
       // This slot's prior GPU reader was retired before reaching here.
+      frame.raw_view.reset();
       frame.snapshot_view.reset();
       frame.snapshot = std::make_unique<VideoCore::UniqueImage>(
           instance.GetDevice(), instance.GetAllocator());
-      frame.snapshot->Create({.imageType = vk::ImageType::e2D,
+      frame.snapshot->Create({.flags = raw_sdr ? vk::ImageCreateFlagBits::eMutableFormat
+                                               : vk::ImageCreateFlags{},
+                              .imageType = vk::ImageType::e2D,
                               .format = source_format,
                               .extent = {size.width, size.height, 1},
                               .mipLevels = 1,
@@ -329,15 +344,21 @@ struct Presenter::Impl {
                                        vk::ImageUsageFlagBits::eTransferSrc |
                                        vk::ImageUsageFlagBits::eSampled,
                               .sharingMode = vk::SharingMode::eExclusive});
-      frame.snapshot_view =
-          Checked(instance.GetDevice().createImageViewUnique(
-                      {.image = frame.snapshot->image,
-                       .viewType = vk::ImageViewType::e2D,
-                       .format = source_format,
-                       .components = {.a = vk::ComponentSwizzle::eOne},
-                       .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0,
-                                            1, 0, 1}}),
-                  "Create snapshot view");
+      vk::ImageViewCreateInfo view{
+          .image = frame.snapshot->image,
+          .viewType = vk::ImageViewType::e2D,
+          .format = source_format,
+          .components = {.a = vk::ComponentSwizzle::eOne},
+          .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1}};
+      frame.snapshot_view = Checked(instance.GetDevice().createImageViewUnique(view),
+                                    "Create snapshot view");
+      if (raw_sdr) {
+        view.format = source_format == vk::Format::eB8G8R8A8Srgb
+                          ? vk::Format::eB8G8R8A8Unorm
+                          : vk::Format::eR8G8B8A8Unorm;
+        frame.raw_view = Checked(instance.GetDevice().createImageViewUnique(view),
+                                 "Create raw SDR snapshot view");
+      }
       frame.snapshot_extent = size;
       frame.snapshot_format = source_format;
       frame.snapshot_initialized = false;
@@ -526,11 +547,19 @@ struct Presenter::Impl {
     const auto formats = Checked(
         instance.GetPhysicalDevice().getSurfaceFormatsKHR(surface.value),
         "Query window formats");
-    const auto selected = std::ranges::find_if(formats, [](const auto &value) {
-      return (value.format == vk::Format::eB8G8R8A8Srgb ||
-              value.format == vk::Format::eR8G8B8A8Srgb) &&
-             value.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear;
-    });
+    auto selected = formats.end();
+    if (raw_sdr) {
+      selected = std::ranges::find_if(formats, [](const auto &value) {
+        return Unorm(value.format) && value.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear;
+      });
+    }
+    if (selected == formats.end()) {
+      selected = std::ranges::find_if(formats, [](const auto &value) {
+        return (value.format == vk::Format::eB8G8R8A8Srgb ||
+                value.format == vk::Format::eR8G8B8A8Srgb) &&
+               value.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear;
+      });
+    }
     Require(selected != formats.end(), "No SDR sRGB presentation format");
     Require(bool(caps.supportedUsageFlags &
                  vk::ImageUsageFlagBits::eColorAttachment),
@@ -691,21 +720,32 @@ struct Presenter::Impl {
       if (!WindowSize(window, client_width, client_height) ||
           !client_width || !client_height)
         return false;
-      const auto caps = Checked(
-          instance.GetPhysicalDevice().getSurfaceCapabilitiesKHR(surface.value),
-          "Query window capabilities");
-      auto size = caps.currentExtent;
-      if (size.width == UINT32_MAX) {
-        size = {
-            std::clamp(client_width,
-                       caps.minImageExtent.width, caps.maxImageExtent.width),
-            std::clamp(client_height,
-                       caps.minImageExtent.height, caps.maxImageExtent.height)};
+      // X11 surface queries may round-trip to the server. SDL publishes the
+      // pixel size independently. Check WSI again on resize, retry, suboptimal
+      // status or after at most 59 frames. Never delay acquisition or latching.
+      if (window.type == Frontend::WindowSystemType::X11 && chain && !retry &&
+          stable_frames_left && extent.width == client_width && extent.height == client_height) {
+        --stable_frames_left;
+      } else {
+        stable_frames_left = 0;
+        const auto caps = Checked(
+            instance.GetPhysicalDevice().getSurfaceCapabilitiesKHR(surface.value),
+            "Query window capabilities");
+        auto size = caps.currentExtent;
+        if (size.width == UINT32_MAX) {
+          size = {
+              std::clamp(client_width,
+                         caps.minImageExtent.width, caps.maxImageExtent.width),
+              std::clamp(client_height,
+                         caps.minImageExtent.height, caps.maxImageExtent.height)};
+        }
+        if (!size.width || !size.height)
+          return false;
+        if (!chain || extent != size)
+          CreateChain(size, caps);
+        stable_frames_left = 59;
       }
-      if (!size.width || !size.height)
-        return false;
-      if (!chain || extent != size)
-        CreateChain(size, caps);
+      const auto size = extent;
       const auto device = instance.GetDevice();
       const auto frame_index = next_frame;
       auto &frame = frames[frame_index];
@@ -765,10 +805,16 @@ struct Presenter::Impl {
           .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1}};
       command.pipelineBarrier2(
           {.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &before});
+      // The opaque fullscreen triangle writes every channel. Clear only
+      // when letterboxing can leave pixels outside the viewport.
+      const bool covers_output =
+          uint64_t(size.width) * snapshot.snapshot_extent.height ==
+          uint64_t(size.height) * snapshot.snapshot_extent.width;
       const vk::RenderingAttachmentInfo attachment{
           .imageView = *views[index],
           .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
-          .loadOp = vk::AttachmentLoadOp::eClear,
+          .loadOp = covers_output ? vk::AttachmentLoadOp::eDontCare
+                                  : vk::AttachmentLoadOp::eClear,
           .storeOp = vk::AttachmentStoreOp::eStore,
           .clearValue = {
               .color = {.float32 = std::array<float, 4>{0, 0, 0, 1}}}};
@@ -792,7 +838,7 @@ struct Presenter::Impl {
       command.setScissor(0, scissor);
       command.bindPipeline(vk::PipelineBindPoint::eGraphics, *pipeline);
       const vk::DescriptorImageInfo sampled{
-          *sampler, *snapshot.snapshot_view,
+          *sampler, Unorm(format) ? *snapshot.raw_view : *snapshot.snapshot_view,
           vk::ImageLayout::eShaderReadOnlyOptimal};
       const vk::WriteDescriptorSet binding{
           .dstBinding = 0,
@@ -886,6 +932,8 @@ struct Presenter::Impl {
       frame.gpu_pending = false;
       const auto gpu_completed_at = kt::diagnostics::MonotonicMicroseconds();
       initialized[index] = true;
+      if (acquire == vk::Result::eSuboptimalKHR || status == vk::Result::eSuboptimalKHR)
+        stable_frames_left = 0;
       if (status == vk::Result::eErrorOutOfDateKHR) {
         RetireChain();
         continue;

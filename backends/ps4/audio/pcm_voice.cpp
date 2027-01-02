@@ -61,10 +61,16 @@ void PcmVoice::Advance(double step) {
     if (position_ >= static_cast<double>(frames_)) { end_phase_ = position_ - static_cast<double>(frames_); position_ = static_cast<double>(frames_); playing_ = false; }
 }
 bool PcmVoice::Mix(std::span<float> destination, unsigned channels, unsigned rate) {
+    std::size_t rendered{};
+    return Mix(destination, channels, rate, rendered);
+}
+bool PcmVoice::Mix(std::span<float> destination, unsigned channels, unsigned rate, std::size_t& rendered) {
+    rendered = 0;
     if ((channels != 1 && channels != 2) || rate < 8000 || rate > 192000 || destination.size() % channels) { return false; }
     if (!playing_) { return true; }
     const double step = static_cast<double>(rate_) / rate * pitch_;
-    for (std::size_t offset = 0; offset < destination.size() && playing_; offset += channels) {
+    std::size_t offset = 0;
+    for (; offset < destination.size() && playing_; offset += channels) {
         const auto frame = static_cast<std::size_t>(position_);
         auto next = (std::min)(frame + 1, frames_ - 1);
         if (remaining_ && next == loop_end_) { next = loop_begin_; }
@@ -88,6 +94,7 @@ bool PcmVoice::Mix(std::span<float> destination, unsigned channels, unsigned rat
         else { accumulate(destination[offset], samples[0] * gain_[0]); accumulate(destination[offset + 1], samples[1] * gain_[1]); }
         Advance(step);
     }
+    rendered = offset / channels;
     return true;
 }
 
@@ -150,7 +157,9 @@ bool PcmVoiceSelfTest() {
     (void)whole_voice.Mix(whole_stream, 1, 32000);
     (void)stream_voice.Configure(std::as_bytes(std::span(continuous).first(2)), PcmType::Float32LE, 1, 48000);
     (void)stream_voice.SetNextFrame(std::as_bytes(std::span(continuous).subspan(2, 1))); stream_voice.Play();
-    (void)stream_voice.Mix(std::span(split_stream).first(2), 1, 32000);
+    std::size_t rendered{};
+    check(stream_voice.Mix(split_stream, 1, 32000, rendered) && rendered == 2 && !stream_voice.Playing() &&
+          split_stream[2] == 0 && split_stream[3] == 0, "short_block_reports_exact_output_frames_before_next_source");
     const auto phase = stream_voice.EndPhase();
     (void)stream_voice.Configure(std::as_bytes(std::span(continuous).subspan(2)), PcmType::Float32LE, 1, 48000);
     (void)stream_voice.PlayFrom(phase); (void)stream_voice.Mix(std::span(split_stream).subspan(2), 1, 32000);
@@ -159,6 +168,16 @@ bool PcmVoiceSelfTest() {
     (void)stream_voice.Configure(std::as_bytes(std::span(sequence)), PcmType::Float32LE, 1, 48000, 1, 3, UINT32_MAX);
     const auto started = stream_voice.PlayFrom(static_cast<double>(std::uint64_t{1} << 40) + 0.5);
     const auto old_position = stream_voice.Position();
+    auto batched = stream_voice;
+    auto scalar = stream_voice;
+    std::array<float, 512> batch{}, reference{};
+    bool matched = batched.Mix(batch, 2, 44100, rendered) && rendered == 256;
+    for (std::size_t i = 0; i < reference.size(); i += 2) {
+        matched &= scalar.Mix(std::span(reference).subspan(i, 2), 2, 44100);
+    }
+    check(matched && batch == reference && batched.Position() == scalar.Position(), "batched_stereo_matches_single_frame_loop");
+    batched.Pause();
+    check(batched.Mix(batch, 2, 44100, rendered) && !rendered && batch == reference, "paused_block_consumes_no_frames");
     check(started && old_position == 2.5 && !stream_voice.PlayFrom(-1) && !stream_voice.PlayFrom(std::numeric_limits<double>::infinity()) &&
           stream_voice.Position() == old_position && !stream_voice.SetNextFrame(std::span<const std::byte>(reinterpret_cast<const std::byte*>(pcm.data()), 2)),
           "stream_phase_validation_and_large_loop_phase_are_bounded_and_transactional");

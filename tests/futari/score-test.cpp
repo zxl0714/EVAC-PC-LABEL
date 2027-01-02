@@ -1,4 +1,5 @@
 #include "score/score.h"
+#include "training/floor.h"
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -10,6 +11,19 @@ static void check(bool value, const char* failure) {
 }
 
 int main() {
+    using futari::training::total;
+    for (unsigned type = 0; type < 5; ++type)
+        for (unsigned mode = 0; mode < 3; ++mode) {
+            const bool applies = type == 2 && mode == 0;
+            for (unsigned level = 0; level <= 10; ++level) {
+                const unsigned limit = level * 100000;
+                for (unsigned value : {0u, limit - 1, limit, limit + 1, 999999u}) {
+                    const bool clamp = applies && level > 0 && level < 10 && value < limit;
+                    check(total(level, type, mode, value) == (clamp ? limit : value),
+                          "training floor scope and threshold");
+                }
+            }
+        }
     Run run;
     auto native = run.add(0, originalLimit - 10, 10);
     check(native == originalLimit && run.total(0, native) == native, "at cap");

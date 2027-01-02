@@ -94,6 +94,41 @@ std::vector<u32> GetFetchShaderCode(const Info& info, u32 sgpr_base) {
     throw std::runtime_error("Fetch shader has no bounded return instruction");
 }
 
+void FetchShaderData::ReadVertexBuffers(const Info& info) const {
+    // Coalesce only adjacent descriptors from the same table. Never reuse a
+    // previous draw's contents or read holes between unrelated attributes.
+    constexpr size_t words = sizeof(AmdGpu::Buffer) / sizeof(u32);
+    auto& buffers = info.fetch_buffers;
+    info.fetch_buffers_valid = false;
+    buffers.resize(attributes.size());
+    for (size_t i = 0; i < attributes.size();) {
+        const auto& first = attributes[i];
+        size_t end = i + 1;
+        while (end < attributes.size() && attributes[end].sgpr_base == first.sgpr_base &&
+               attributes[end].dword_offset == first.dword_offset + (end - i) * words) {
+            ++end;
+        }
+        if (end > i + 1) {
+            try {
+                info.ReadUdRange(first.sgpr_base, first.dword_offset, &buffers[i],
+                                 (end - i) * sizeof(AmdGpu::Buffer));
+            } catch (const std::runtime_error&) {
+                // A backend can expose adjacent mappings as separate ranges.
+                end = i + 1;
+            }
+        }
+        if (end == i + 1) {
+            buffers[i] = first.GetSharp(info);
+        } else {
+            for (size_t j = i; j < end; ++j) {
+                buffers[j] = attributes[j].ApplyOverrides(buffers[j]);
+            }
+        }
+        i = end;
+    }
+    info.fetch_buffers_valid = true;
+}
+
 bool ParseFetchShader(const Shader::Info& info, FetchShaderData& out_fetch_data) {
     if (!info.has_fetch_shader) {
         return false;

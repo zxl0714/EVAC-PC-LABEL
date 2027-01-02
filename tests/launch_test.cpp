@@ -158,6 +158,17 @@ void LaunchChecks(Fixture& fixture,const fs::path& executable) {
     spec.arguments.insert(spec.arguments.end(),payload.begin(),payload.end());
     Require(!GameIsRunning(fixture.root),"Prior game lock leaked");
     spec.request_windows_dpi_awareness=(code==27);
+    spec.compatibility_executable.clear();
+    spec.compatibility_arguments.clear();
+    if(code==27) {
+      spec.executable=fixture.root/"provider.exe";
+      spec.compatibility_executable=helper;
+      spec.compatibility_arguments={payload.back()};
+      spec.arguments.pop_back();
+    } else if(code==37) {
+      spec.compatibility_executable=fixture.root/"missing.exe";
+      spec.compatibility_arguments={L"--resolution_scale=3"};
+    }
     auto child=StartGame(spec);
     if(WaitForSingleObject(ready.value,5000)!=WAIT_OBJECT_0){SetEvent(release.value);child.Wait();throw std::runtime_error("Fixture child did not initialize");}
     Require(!child.ExitCode() && child.pid()!=0,"Live child reported exited");

@@ -22,16 +22,19 @@ extern "C" [[noreturn]] void NativeJumpUnsupported(unsigned reason, const void* 
 
 namespace {
 void* KT_SYSV Fill(void* destination, int value, std::size_t size) {
-    NativeHostOperationScope timing("memset", "memory", size, __builtin_return_address(0), size >= 65536);
-    return size ? std::memset(destination, value, size) : destination;
+    if (size < 65536) { return size ? std::memset(destination, value, size) : destination; }
+    NativeHostOperationScope timing("memset", "memory", size, __builtin_return_address(0));
+    return std::memset(destination, value, size);
 }
 void* KT_SYSV Copy(void* destination, const void* source, std::size_t size) {
-    NativeHostOperationScope timing("memcpy", "memory", size, __builtin_return_address(0), size >= 65536);
-    return size ? std::memcpy(destination, source, size) : destination;
+    if (size < 65536) { return size ? std::memcpy(destination, source, size) : destination; }
+    NativeHostOperationScope timing("memcpy", "memory", size, __builtin_return_address(0));
+    return std::memcpy(destination, source, size);
 }
 void* KT_SYSV Move(void* destination, const void* source, std::size_t size) {
-    NativeHostOperationScope timing("memmove", "memory", size, __builtin_return_address(0), size >= 65536);
-    return size ? std::memmove(destination, source, size) : destination;
+    if (size < 65536) { return size ? std::memmove(destination, source, size) : destination; }
+    NativeHostOperationScope timing("memmove", "memory", size, __builtin_return_address(0));
+    return std::memmove(destination, source, size);
 }
 int KT_SYSV Compare(const void* first, const void* second, std::size_t size) {
     return size ? std::memcmp(first, second, size) : 0;

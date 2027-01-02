@@ -3,6 +3,9 @@
 #include <cstdlib>
 #include <fstream>
 #ifdef _WIN32
+#include <algorithm>
+#include <QFile>
+#include <QSaveFile>
 #include <Windows.h>
 #include <Xinput.h>
 #include <hidusage.h>
@@ -103,6 +106,72 @@ std::string DetectSdojInputBackend() {
   return "sdl";
 #endif
 }
+
+#ifdef _WIN32
+fs::path SdojCompatibleExecutable(const fs::path& root,const fs::path& program) {
+#ifdef EVAC_SDOJ_RUNTIME_SHA256
+  // Exact Windows v1.51.4 release. Never mix a patched SDK with unknown modules.
+  static constexpr struct { const char* name; const char* hash; } files[]={
+    {"DoDonPachi SaiDaiOuJou.exe","8355f1d553ec687b8cf66e192bae758533d5cd5ab4c40a36b655b54e18992ff1"},
+    {"saidaioujou_recomp_tu1_CA022100.dll","224f342532afa666f35503ee8ab4a9a3f610b4c64182420fbad24a9fe554e02f"},
+    {"saidaioujou_recomp_tu1_CA022110.dll","8f63d16cd3485aae54cdc2e447ca953574957aa271090189a08afda3918c0fe1"},
+    {"TracyClient.dll","28aec4a8032cf5988e5a8b3e997b833d87f0797889c72ea7549daa360ac0da70"},
+    {"msvcp140.dll","639342ea9a67c0009122238ce070a8257e2e04d367d627509fec29f8442afb42"},
+    {"msvcp140_atomic_wait.dll","d759dd381bdbd6142372de4cb57acc382e1b80c106b7414a408816564ee1eb6a"},
+    {"vcruntime140.dll","19c293ac482fdb882cd29d2b0e6d807419efdcada04068f03e5723670895e17d"},
+    {"vcruntime140_1.dll","a253a12e4a8e9e23ebfe0ced829f7751e4f42c60066986bf20515ced8dcc68cd"},
+  };
+  try {
+    const auto source=program.parent_path();
+    if(program.filename()!=files[0].name ||
+       Sha256(source/"rexruntime.dll")!="f37fa2589589b03f914a32264ae3874bd3c840b140ca7eec28b022771278929e")return {};
+    for(const auto& file:files)
+      if(Sha256(source/file.name)!=file.hash)return {};
+
+    const auto module=GetModuleHandleW(nullptr);
+    const auto resource=FindResourceW(module,MAKEINTRESOURCEW(18080),MAKEINTRESOURCEW(10));
+    if(!resource)return {};
+    const auto bytes=SizeofResource(module,resource);
+    const auto data=static_cast<const char*>(LockResource(LoadResource(module,resource)));
+    if(!data || !bytes)return {};
+
+    fs::path cache=root;
+    for(const auto& part:fs::path("cache/sdoj-recomp/1.51.4-" EVAC_SDOJ_RUNTIME_SHA256)) {
+      cache/=part;
+      if(IsLinkedPath(cache))return {};
+      fs::create_directory(cache);
+    }
+    // Do not load extra DLLs or follow redirects in a pre-existing cache.
+    for(const auto& entry:fs::directory_iterator(cache)) {
+      const auto name=entry.path().filename();
+      if(IsLinkedPath(entry.path()) || !entry.is_regular_file() ||
+         (name!="rexruntime.dll" && std::ranges::none_of(files,[&](const auto& f){return name==f.name;})))
+        return {};
+    }
+    auto ensure=[&](const char* name,const char* hash,const char* payload=nullptr) {
+      const auto path=cache/name;
+      if(fs::exists(path) && Sha256(path)==hash)return true;
+      QSaveFile output(QString::fromStdWString(path.native()));
+      if(!output.open(QIODevice::WriteOnly))return false;
+      if(payload) {
+        if(output.write(payload,bytes)!=bytes)return false;
+      } else {
+        QFile input(QString::fromStdWString((source/name).native()));
+        if(!input.open(QIODevice::ReadOnly))return false;
+        if(output.write(input.readAll())!=input.size())return false;
+      }
+      return output.commit() && Sha256(path)==hash;
+    };
+    if(!ensure("rexruntime.dll",EVAC_SDOJ_RUNTIME_SHA256,data))return {};
+    for(const auto& file:files)if(!ensure(file.name,file.hash))return {};
+    return cache/program.filename();
+  } catch(const std::exception&) {
+    // Optional compatibility cache may be read-only or unavailable.
+  }
+#endif
+  return {};
+}
+#endif
 
 bool SdojRecompHasRenderScale(const fs::path& directory) {
   for(const auto* key:{"REX_RESOLUTION_SCALE","REX_DRAW_RESOLUTION_SCALE_X","REX_DRAW_RESOLUTION_SCALE_Y"})

@@ -427,6 +427,9 @@ Surface::TypeFlags VulkanPresenter::GetSurfaceTypesSupportedByInstance(
   }
 #endif
 #if REX_PLATFORM_GNU_LINUX
+  if (instance_extensions.ext_KHR_wayland_surface) {
+    type_flags |= Surface::kTypeFlag_WaylandWindow;
+  }
   if (instance_extensions.ext_KHR_xcb_surface) {
     type_flags |= Surface::kTypeFlag_XcbWindow;
   }
@@ -801,6 +804,14 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
       } break;
 #endif
 #if REX_PLATFORM_GNU_LINUX
+      case Surface::kTypeIndex_WaylandWindow: {
+        const auto& window = static_cast<const WaylandWindowSurface&>(new_surface);
+        VkWaylandSurfaceCreateInfoKHR info{VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR};
+        info.display = window.display();
+        info.surface = window.surface();
+        vulkan_surface_create_result = ifn.vkCreateWaylandSurfaceKHR(
+            instance, &info, nullptr, &paint_context_.vulkan_surface);
+      } break;
       case Surface::kTypeIndex_XcbWindow: {
         auto& xcb_window_surface = static_cast<const XcbWindowSurface&>(new_surface);
         VkXcbSurfaceCreateInfoKHR surface_create_info;
@@ -1531,6 +1542,11 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
 }
 
 VkSwapchainKHR VulkanPresenter::PaintContext::PrepareForSwapchainRetirement() {
+#if REX_PLATFORM_GNU_LINUX
+  pending_present_id = 0;
+  present_checks = present_pending = 0;
+  feedback_disabled = false;
+#endif
   if (swapchain != VK_NULL_HANDLE) {
     submission_tracker.AwaitAllSubmissionsCompletion();
   }
@@ -1649,6 +1665,25 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
   const VulkanDevice::Functions& dfn = vulkan_device_->functions();
   const VkDevice device = vulkan_device_->device();
 
+#if REX_PLATFORM_GNU_LINUX
+  // A feedback sample must never block submission of the next frame.
+  // A timeout here means the previous image is still pending, not a driver error.
+  if (paint_context_.pending_present_id) {
+    const auto id = paint_context_.pending_present_id;
+    paint_context_.pending_present_id = 0;
+    const auto result = dfn.vkWaitForPresentKHR(device, paint_context_.swapchain, id, 0);
+    if (result == VK_SUCCESS || result == VK_TIMEOUT) {
+      if (result == VK_TIMEOUT) ++paint_context_.present_pending;
+      if (++paint_context_.present_checks == 300) {
+        REXLOG_INFO("EVAC_PRESENT_WAIT samples=300 pending={}", paint_context_.present_pending);
+        paint_context_.present_checks = paint_context_.present_pending = 0;
+      }
+    } else {
+      paint_context_.feedback_disabled = true;
+      REXLOG_INFO("EVAC_PRESENT_WAIT disabled for swapchain result={}", int(result));
+    }
+  }
+#endif
   VkCommandPool draw_command_pool = paint_submission.draw_command_pool();
   if (dfn.vkResetCommandPool(device, draw_command_pool, 0) != VK_SUCCESS) {
     REXLOG_ERROR(
@@ -2342,7 +2377,13 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
   present_info.pImageIndices = &swapchain_image_index;
   present_info.pResults = nullptr;
   VkPresentIdKHR present_id{VK_STRUCTURE_TYPE_PRESENT_ID_KHR};
-  if (paint_context_.swapchain_reflex) {
+  bool use_present_id = paint_context_.swapchain_reflex;
+#if REX_PLATFORM_GNU_LINUX
+  const bool track_present = vulkan_device_->extensions().ext_KHR_present_wait &&
+      !paint_context_.feedback_disabled && current_paint_submission_index != 0 && guest_output_image;
+  use_present_id |= track_present;
+#endif
+  if (use_present_id) {
     present_id.swapchainCount = 1;
     present_id.pPresentIds = &current_paint_submission_index;
     present_info.pNext = &present_id;
@@ -2353,6 +2394,10 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
         vulkan_device_->AcquireQueue(paint_context_.present_queue_family, 0);
     present_result = dfn.vkQueuePresentKHR(queue_acquisition.queue(), &present_info);
   }
+#if REX_PLATFORM_GNU_LINUX
+  if (present_result == VK_SUCCESS && track_present)
+    paint_context_.pending_present_id = current_paint_submission_index;
+#endif
   if ((present_result == VK_SUCCESS || present_result == VK_SUBOPTIMAL_KHR) && guest_output_image)
     GuestFramePresented();
   switch (present_result) {

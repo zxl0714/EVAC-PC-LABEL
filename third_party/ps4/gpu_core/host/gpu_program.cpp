@@ -36,8 +36,9 @@ Shader::ShaderParams ReadProgram(VAddr address, std::span<const u32, 16> user_da
     std::array<u32, 2> header;
     u64 prefetched{};
     bool combine = true;
+    ProgramStore::ReadExtent hint{};
     if (const auto extent = current->read_extents.find(address); extent != current->read_extents.end()) {
-        const auto hint = extent->second;
+        hint = extent->second;
         combine = hint.read_bytes > hint.code_bytes;
         code.resize(hint.read_bytes / 4);
         try {
@@ -67,6 +68,11 @@ Shader::ShaderParams ReadProgram(VAddr address, std::span<const u32, 16> user_da
         code.resize(info.length / 4);
         CacheMemory().ReadProgram(address, code.data(), info.length);
     }
+    if (hint.program && prefetched && hint.signature == info.shader_hash && hint.type == u64{info.type} &&
+        hint.program->size() == info.length / 4 &&
+        std::memcmp(hint.program->data(), code.data(), info.length) == 0) {
+        return {.user_data=user_data, .code=*hint.program, .hash=hint.hash, .guest_base=address};
+    }
     const auto hash = HashCombine(u64{XXH3_64bits(code.data(), info.length)}, HashCombine(info.shader_hash, u64{info.type}));
     auto it = current->programs.find(hash);
     const std::size_t words = info.length / 4;
@@ -84,7 +90,8 @@ Shader::ShaderParams ReadProgram(VAddr address, std::span<const u32, 16> user_da
     static_assert(info_bytes % sizeof(u32) == 0);
     const auto next_read = combine && offset - info.length <= 64
         ? static_cast<u32>(offset + info_bytes) : static_cast<u32>(info.length);
-    current->read_extents.insert_or_assign(address, ProgramStore::ReadExtent{static_cast<u32>(info.length), next_read});
+    current->read_extents.insert_or_assign(address, ProgramStore::ReadExtent{static_cast<u32>(info.length), next_read,
+        info.shader_hash, u64{info.type}, hash, &it->second});
     return {.user_data=user_data, .code=it->second, .hash=hash, .guest_base=address};
 }
 }

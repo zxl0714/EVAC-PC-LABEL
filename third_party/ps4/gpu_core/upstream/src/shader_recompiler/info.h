@@ -157,17 +157,21 @@ struct Info : InfoPersistent {
         T data; std::memcpy(&data, flattened_ud_buf.data() + sharp_idx, sizeof(T)); return data;
     }
 
-    template <typename T>
-    T ReadUdReg(u32 ptr_index, u32 dword_offset) const {
-        T data;
+    void ReadUdRange(u32 ptr_index, u32 dword_offset, void* data, size_t bytes) const {
         if (ptr_index != IR::NumScalarRegs) {
             if (ptr_index >= user_data.size() || user_data.size() - ptr_index < 2) { throw std::out_of_range("Shader user-data pointer exceeds input registers"); }
             const u64 base = (u64{user_data[ptr_index]} | (u64{user_data[ptr_index + 1]} << 32)) & 0xFFFFFFFFFFFFULL;
-            Ketsui::GpuCore::CacheMemory().ReadMetadata(base + u64{dword_offset} * sizeof(u32), &data, sizeof(T));
+            Ketsui::GpuCore::CacheMemory().ReadMetadata(base + u64{dword_offset} * sizeof(u32), data, bytes);
         } else {
-            if (dword_offset > user_data.size() || sizeof(T) > (user_data.size() - dword_offset) * sizeof(u32)) { throw std::out_of_range("Shader user-data read exceeds input registers"); }
-            std::memcpy(&data, user_data.data() + dword_offset, sizeof(T));
+            if (dword_offset > user_data.size() || bytes > (user_data.size() - dword_offset) * sizeof(u32)) { throw std::out_of_range("Shader user-data read exceeds input registers"); }
+            std::memcpy(data, user_data.data() + dword_offset, bytes);
         }
+    }
+
+    template <typename T>
+    T ReadUdReg(u32 ptr_index, u32 dword_offset) const {
+        T data;
+        ReadUdRange(ptr_index, dword_offset, &data, sizeof(data));
         return data;
     }
 

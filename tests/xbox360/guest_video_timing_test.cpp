@@ -1,4 +1,7 @@
 #include <rex/graphics/guest_video_timing.h>
+#ifdef __linux__
+#include <rex/graphics/linux_deadline.h>
+#endif
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -8,6 +11,13 @@ void Require(bool condition, const char* text) {
 }
 int main() {
     try {
+#ifdef __linux__
+        const auto now = rex::graphics::LinuxMonotonicNs();
+        Require(now && rex::graphics::LinuxSleepUntil(now-1),"Expired deadline");
+        const auto deadline = rex::graphics::LinuxMonotonicNs()+1000000;
+        Require(rex::graphics::LinuxSleepUntil(deadline) &&
+                rex::graphics::LinuxMonotonicNs()>=deadline,"Absolute deadline returned early");
+#endif
         using rex::graphics::GuestVblankIntervalTicks;
         using rex::graphics::GuestVblankHostWaitMicros;
         Require(GuestVblankHostWaitMicros(1000000,60000000,1)==16666,"Remaining guest interval to host deadline");

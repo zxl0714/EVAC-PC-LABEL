@@ -5,9 +5,16 @@
 namespace Ketsui::GpuCore {
 struct ProgramStore {
     std::map<u64, std::vector<u32>> programs;
-    // Only read extents are remembered. Code and metadata are reread on every
-    // lookup, including reuse of the same address after guest writes/remapping.
-    struct ReadExtent { u32 code_bytes{}, read_bytes{}; };
+    ProgramStore() = default;
+    ProgramStore(const ProgramStore&) = delete;
+    ProgramStore& operator=(const ProgramStore&) = delete;
+    // The map owns immutable program vectors. Verify live bytes and metadata
+    // on every lookup, including remaps, before reusing a content hash.
+    struct ReadExtent {
+        u32 code_bytes{}, read_bytes{};
+        u64 signature{}, type{}, hash{};
+        const std::vector<u32>* program{};
+    };
     std::map<u64, ReadExtent> read_extents;
     std::vector<u32> read_scratch;
     bool scratch_leased{};

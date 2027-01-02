@@ -183,6 +183,9 @@ class VulkanDevice {
   struct Extensions {
     bool ext_KHR_swapchain = false;                     // #2
     bool ext_NV_low_latency2 = false;
+#if REX_PLATFORM_GNU_LINUX
+    bool ext_KHR_present_wait = false;
+#endif
     bool ext_AMD_anti_lag = false;
     bool ext_1_1_KHR_dedicated_allocation = false;      // #128
     bool ext_EXT_shader_stencil_export = false;         // #141
@@ -208,6 +211,9 @@ class VulkanDevice {
   VkDevice device() const { return device_; }
 
   struct Functions {
+#if REX_PLATFORM_GNU_LINUX
+    PFN_vkWaitForPresentKHR vkWaitForPresentKHR = nullptr;
+#endif
 #define XE_UI_VULKAN_FUNCTION(name) PFN_##name name = nullptr;
 #define XE_UI_VULKAN_FUNCTION_PROMOTED(extension_name, core_name) \
   PFN_##core_name core_name = nullptr;

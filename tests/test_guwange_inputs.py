@@ -138,7 +138,7 @@ class GuwangeInputTests(unittest.TestCase):
         host = (self.root / 'host.cpp').read_text()
         self.assertIn('SetFlagByName("license_mask", "1")', host)
         self.assertIn('SetFlagByName("gpu_allow_invalid_fetch_constants", "true")', host)
-        shared = (ROOT / 'backends/xbox360/host.cpp').read_text()
+        shared = (ROOT / 'backends/xbox360/host.cpp').read_text(encoding='utf-8')
         self.assertNotIn('license_mask', shared)
         self.assertNotIn('gpu_allow_invalid_fetch_constants', shared)
 

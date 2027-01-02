@@ -18,6 +18,8 @@ set_source_files_properties("${CMAKE_BINARY_DIR}/include/artwork.rc" PROPERTIES 
 include("${CAVE_ROOT}/cmake/LauncherInput.cmake")
 find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets)
 add_executable(cave_launcher_checks ui_test.cpp "${CAVE_ROOT}/launcher/library_view.cpp" "${CAVE_ROOT}/launcher/game_page.cpp" "${CAVE_ROOT}/launcher/online_catalogue.cpp" "${CAVE_ROOT}/launcher/rankings.cpp" "${CAVE_ROOT}/launcher/settings_page.cpp" "${CAVE_ROOT}/launcher/input_settings.cpp" "${CAVE_ROOT}/launcher/sdoj_recomp.cpp" "${CMAKE_BINARY_DIR}/include/artwork.h" "${CMAKE_BINARY_DIR}/include/artwork.rc")
+include(../../launcher/sdoj_compat/embed.cmake)
+evac_sdoj_runtime(cave_launcher_checks)
 target_sources(cave_launcher_checks PRIVATE "${CAVE_ROOT}/launcher/sdoj_playback.cpp"
                "${CAVE_ROOT}/games/sdoj/community/replay_format.cpp")
 target_include_directories(cave_launcher_checks PRIVATE "${CMAKE_BINARY_DIR}/include" "${CAVE_ROOT}/common")

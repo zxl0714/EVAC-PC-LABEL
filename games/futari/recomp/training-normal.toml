@@ -1,0 +1,24 @@
+[[midasm_hook]]
+address = 0x8813B204
+name = "FutariTrainingStart"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x88137A60
+name = "FutariTrainingMiss"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x88136B10
+name = "FutariTrainingBomb"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x881641E8
+name = "FutariTrainingBombTick"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x881381C4
+name = "FutariTrainingDecay"
+registers = ["context", "memory"]

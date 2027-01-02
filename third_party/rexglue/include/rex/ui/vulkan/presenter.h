@@ -415,6 +415,11 @@ class VulkanPresenter final : public Presenter {
     VkExtent2D swapchain_extent = {};
     bool swapchain_is_fifo = false;
     bool swapchain_reflex = false;
+#if REX_PLATFORM_GNU_LINUX
+    uint64_t pending_present_id = 0;
+    unsigned present_checks = 0, present_pending = 0;
+    bool feedback_disabled = false;
+#endif
     std::vector<VkImage> swapchain_images;
     std::vector<SwapchainFramebuffer> swapchain_framebuffers;
   };

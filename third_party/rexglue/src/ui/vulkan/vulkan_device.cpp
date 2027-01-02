@@ -17,6 +17,7 @@
 
 #include <rex/assert.h>
 #include <rex/cvar.h>
+#include <cstdlib>
 #include <rex/logging.h>
 #include <rex/platform.h>
 #include <rex/string.h>
@@ -248,6 +249,9 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
 #undef XE_UI_VULKAN_LOCAL_PROMOTED_EXTENSION
 
   std::vector<const char*> enabled_extensions;
+#if REX_PLATFORM_GNU_LINUX
+  bool present_wait_available = false;
+#endif
   bool present_id_available = false, low_latency_available = false, anti_lag_available = false;
   {
     uint32_t supported_extension_count = 0;
@@ -269,6 +273,9 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
       assert_true(supported_extension_count == supported_extensions.size());
       for (const VkExtensionProperties& supported_extension : supported_extensions) {
         const std::string_view name(supported_extension.extensionName);
+#if REX_PLATFORM_GNU_LINUX
+        present_wait_available |= name == VK_KHR_PRESENT_WAIT_EXTENSION_NAME;
+#endif
         present_id_available |= name == VK_KHR_PRESENT_ID_EXTENSION_NAME;
         anti_lag_available |= name == VK_AMD_ANTI_LAG_EXTENSION_NAME;
         low_latency_available |= name == VK_NV_LOW_LATENCY_2_EXTENSION_NAME;
@@ -776,8 +783,39 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
       device->extensions_.ext_AMD_anti_lag = true;
     }
   }
+#if REX_PLATFORM_GNU_LINUX
+  // Keep existing vendor-specific pacing paths exclusive. Retry without these
+  // optional extensions if a driver advertises them but rejects the device.
+  VkPhysicalDevicePresentWaitFeaturesKHR wait_feature{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR};
+  const char* wait_option = std::getenv("EVAC_PRESENT_WAIT");
+  const bool requested = wait_option && std::string_view(wait_option) == "1";
+  if (requested && with_swapchain && present_id_available && present_wait_available &&
+      properties.apiVersion >= VK_API_VERSION_1_1 && get_physical_device_properties2_supported &&
+      !device->extensions_.ext_NV_low_latency2 && !device->extensions_.ext_AMD_anti_lag) {
+    wait_feature.pNext = &present_id;
+    VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &wait_feature};
+    ifn.vkGetPhysicalDeviceFeatures2(physical_device, &query);
+    if (present_id.presentId && wait_feature.presentWait) {
+      present_id.pNext = const_cast<void*>(device_create_info.pNext);
+      device_create_info.pNext = &wait_feature;
+      enabled_extensions.push_back(VK_KHR_PRESENT_ID_EXTENSION_NAME);
+      enabled_extensions.push_back(VK_KHR_PRESENT_WAIT_EXTENSION_NAME);
+      device_create_info.enabledExtensionCount = uint32_t(enabled_extensions.size());
+      device_create_info.ppEnabledExtensionNames = enabled_extensions.data();
+      device->extensions_.ext_KHR_present_wait = true;
+    }
+  }
+#endif
   VkResult device_create_result =
       ifn.vkCreateDevice(physical_device, &device_create_info, nullptr, &device->device_);
+#if REX_PLATFORM_GNU_LINUX
+  if (device_create_result != VK_SUCCESS && device->extensions_.ext_KHR_present_wait) {
+    device->extensions_.ext_KHR_present_wait = false;
+    device_create_info.pNext = present_id.pNext;
+    device_create_info.enabledExtensionCount = uint32_t(base_extension_count);
+    device_create_result = ifn.vkCreateDevice(physical_device, &device_create_info, nullptr, &device->device_);
+  }
+#endif
   if (device_create_result != VK_SUCCESS && device->extensions_.ext_AMD_anti_lag) {
     REXLOG_INFO("AMD_ANTI_LAG backend=vulkan active=false reason=device_creation result={}", int(device_create_result));
     device->extensions_.ext_AMD_anti_lag = false;
@@ -806,6 +844,14 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
   bool functions_loaded = true;
 
   Functions& dfn = device->functions_;
+#if REX_PLATFORM_GNU_LINUX
+  if (device->extensions_.ext_KHR_present_wait) {
+    dfn.vkWaitForPresentKHR = reinterpret_cast<PFN_vkWaitForPresentKHR>(
+        ifn.vkGetDeviceProcAddr(device->device_, "vkWaitForPresentKHR"));
+    device->extensions_.ext_KHR_present_wait = dfn.vkWaitForPresentKHR != nullptr;
+  }
+  if (requested) REXLOG_INFO("EVAC_PRESENT_WAIT active={}", device->extensions_.ext_KHR_present_wait);
+#endif
 
 #define XE_UI_VULKAN_FUNCTION(name) \
   functions_loaded &=               \

@@ -51,6 +51,9 @@ struct Analysis {
 // counted, not executed. A failed journal is partial and cannot be submitted.
 // ClearState invalidates knowledge; it does not assert hardware reset = zero.
 Analysis Analyze(std::span<const std::uint32_t> words);
+// Preflight an owned submission before any GPU side effects. The executing
+// pass still applies every register write in order.
+Error Validate(std::span<const std::uint32_t> words);
 // Advance exactly one decoded packet. Callers execute waits/draws against the
 // state at this position, before advancing to subsequent register writes.
 Error Advance(const Packet& packet, Analysis& state);

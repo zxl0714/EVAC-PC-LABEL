@@ -35,8 +35,11 @@ struct VertexAttribute {
         return static_cast<InstanceIdType>(instance_data);
     }
 
-    constexpr AmdGpu::Buffer GetSharp(const Shader::Info& info) const noexcept {
-        auto buffer = info.ReadUdReg<AmdGpu::Buffer>(sgpr_base, dword_offset);
+    constexpr AmdGpu::Buffer GetSharp(const Shader::Info& info) const {
+        return ApplyOverrides(info.ReadUdReg<AmdGpu::Buffer>(sgpr_base, dword_offset));
+    }
+
+    constexpr AmdGpu::Buffer ApplyOverrides(AmdGpu::Buffer buffer) const noexcept {
         buffer.base_address += inst_offset;
         if (data_format) {
             buffer.data_format = data_format;
@@ -58,6 +61,8 @@ struct FetchShaderData {
         return attributes == other.attributes && vertex_offset_sgpr == other.vertex_offset_sgpr &&
                instance_offset_sgpr == other.instance_offset_sgpr;
     }
+
+    void ReadVertexBuffers(const Info& info) const;
 
     bool Empty() const {
         return size == 0;
