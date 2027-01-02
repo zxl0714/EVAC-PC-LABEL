@@ -16,6 +16,8 @@ TEXT = {'.py', '.ps1', '.md', '.txt', '.json', '.ini', '.cpp', '.h', '.hpp', '.c
 SECRET = re.compile(rb'-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----|'
                     rb'gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}')
 LAUNCHER_FONTS = {
+    'launcher/fonts/saira/Saira.ttf': 'b4c31da11b0f202b49278ca1b1bd8cf661e440112c62500e0177a946e8d123c2',
+    'launcher/fonts/wenyuan/WenYuanRoundedSC-Regular.ttf': '8609ea189b6cedef06f842486702a8132732eb98df11f2db161b04745cdd2bca',
     'launcher/fonts/selawik/selawk.ttf': 'e9d98518d8ac2817782a9a382430463a2e0793ea68350b695bb727d9a830ee1c',
     'launcher/fonts/selawik/selawksb.ttf': '0a9e9d0549a10f24bef9b3a29e06fe6e0b5c21e7a784c503b048a307841a7783',
 }
@@ -37,7 +39,11 @@ RUNTIME_ARTWORK = {
 }
 DOC_SCREENSHOTS = {
     'docs/images/launcher.png':
-        'aa98b6dd2b01654dd175258fba8c249b246892c0e4678e1ffe4c1d2f583689b4',
+        'f64ab48063764a9a5e034950216049a0fa20154f731c2448652c499d80429606',
+    'docs/images/launcher-data.png':
+        'e9407c0e9f608c6e7e25cb05c3897d76d9b406613ecf0cced3d1fa128098ad2e',
+    'docs/images/launcher-details.png':
+        'a65cb85ccb0c4ee379ec8bbb943b316749dbe7c537627ac89f609988b95e5df9',
     'docs/images/ketsui-x-arrange.jpg':
         'c92de91289b8fdcb3ffb3b295561c219362dec19021b0b71674859f307c525f4',
     'docs/images/daioujou-death-label-menu.png':

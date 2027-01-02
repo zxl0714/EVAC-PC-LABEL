@@ -40,6 +40,18 @@ class CatalogueTests(unittest.TestCase):
             *('garegga_'+version+'.prx' for version in ('01000','01010','01020','01030','01040'))})
         self.assertEqual(set(game['forbiddenFiles']),{'ps4data_patch_info.psb.m','ps4data_patch_body.bin'})
 
+    def test_garegga_us_base_and_update_are_separate(self):
+        game=next(g for g in catalogue.load(self.path) if g['id']=='garegga')
+        us={v['id']:v for v in game['variants'] if v['titleId']=='CUSA06734'}
+        self.assertEqual({key:(v['version'],v['layout']) for key,v in us.items()},
+                         {'base-us':('01.00','base'),'update-103-us':('01.03','merged-patch')})
+        patch={'ps4data_patch_info.psb.m','ps4data_patch_body.bin'}
+        self.assertEqual(set(us['base-us']['forbiddenFiles']),patch)
+        self.assertTrue(patch <= {f['path'] for f in us['update-103-us']['files']})
+        for v in us.values():
+            self.assertTrue({'eboot.bin','garegga_01040.prx'} <=
+                            {f['path'] for f in v['files'] if f['program']})
+
     def test_feveron_base_manifest_uses_application_version_and_own_modules(self):
         game = next(g for g in catalogue.load(self.path) if g['id'] == 'feveron')
         manifest = catalogue.read_json(self.root / 'games/feveron/data.json')

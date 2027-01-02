@@ -9,6 +9,7 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -16,6 +17,7 @@
 
 #include <fmt/format.h>
 #include <rex/assert.h>
+#include <rex/cvar.h>
 #include <rex/image_info.h>
 #include <rex/logging.h>
 #include <rex/math.h>
@@ -28,6 +30,7 @@
 #include <rex/system/kernel_module.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/function_dispatcher.h>
+#include <atomic>
 #include <chrono>
 #include <thread>
 
@@ -44,9 +47,9 @@
 #include <rex/system/xthread.h>
 #include <rex/system/xtimer.h>
 
-namespace rex::system {
+REXCVAR_DEFINE_BOOL(fast_save_reads, false, "Kernel", "Shorten local save enumeration and open delay");
 
-constexpr uint32_t kDeferredOverlappedDelayMillis = 100;
+namespace rex::system {
 
 // This is a global object initialized with the XboxkrnlModule.
 // It references the current kernel state object that all kernel methods should
@@ -1268,21 +1271,31 @@ void KernelState::CompleteOverlappedDeferred(std::function<X_RESULT()> completio
 
 void KernelState::CompleteOverlappedDeferredEx(
     std::function<X_RESULT(uint32_t&, uint32_t&)> completion_callback, uint32_t overlapped_ptr,
-    std::function<void()> pre_callback, std::function<void()> post_callback) {
+    std::function<void()> pre_callback, std::function<void()> post_callback, DeferredWork work) {
+  const auto delay_ms = DeferredDelayMs(work, REXCVAR_GET(fast_save_reads));
+  if (work != DeferredWork::Other) {
+    // Record actual use, without paths, account IDs, or unbounded per-slot logging.
+    static std::atomic_uint requests{0};
+    const auto index = requests.fetch_add(1, std::memory_order_relaxed);
+    if (index < 8) {
+      REXSYS_INFO("SAVE_READ request={} operation={} delay_ms={}", index + 1,
+                  work == DeferredWork::SaveList ? "list" : "open", delay_ms);
+    }
+  }
   REXSYS_DEBUG("CompleteOverlappedDeferredEx: queuing for overlapped {:08X}", overlapped_ptr);
   auto ptr = memory()->TranslateVirtual(overlapped_ptr);
   XOverlappedSetResult(ptr, X_ERROR_IO_PENDING);
   XOverlappedSetContext(ptr, XThread::GetCurrentThreadHandle());
   auto global_lock = global_critical_region_.Acquire();
   dispatch_queue_.push_back(
-      [this, completion_callback, overlapped_ptr, pre_callback, post_callback]() {
+      [this, completion_callback, overlapped_ptr, pre_callback, post_callback, delay_ms]() {
         REXSYS_DEBUG("Deferred overlapped {:08X}: running pre_callback", overlapped_ptr);
         if (pre_callback) {
           pre_callback();
         }
         REXSYS_DEBUG("Deferred overlapped {:08X}: sleeping {}ms", overlapped_ptr,
-                     kDeferredOverlappedDelayMillis);
-        rex::thread::Sleep(std::chrono::milliseconds(kDeferredOverlappedDelayMillis));
+                     delay_ms);
+        rex::thread::Sleep(std::chrono::milliseconds(delay_ms));
         uint32_t extended_error, length;
         REXSYS_DEBUG("Deferred overlapped {:08X}: running completion", overlapped_ptr);
         auto result = completion_callback(extended_error, length);

@@ -1,5 +1,7 @@
 # Connect your recomp to EVAC-PC-LABEL
 
+[Community SDK for C and C++](COMMUNITY_SDK.en.md) · [C ABI](../common/community/sdk/evac.h)
+
 EVAC-PC-LABEL hosts community rankings and replays for the nine games below. Choose your game, read a board, and submit an eligible run. To share its recording, attach the original network replay to the score returned by the server.
 
 The launcher's `[community]` section stores the shared API root (`https://xiaolu.life/cave/api/v1`) in `endpoint`. To make HTTP requests for one game, append `/games/{game-id}` to that root.
@@ -173,6 +175,10 @@ GET /leaderboards?board=51&rules=standard&account_id=7782643393547210698
 
 `total` counts nicknames before filtering. `serial_rank` is the 1-based position, earlier submissions first on ties. Equal scores share `rank`. `created_us` and `sorted_us` are decimal strings in Unix microseconds. `sorted_us` is the time of the latest accepted personal best on the board. An empty board returns `total:0`, `"sorted_us":"0"` and `entries:[]`. An unranked account returns an empty `entries` with the board's normal `total`. An attached `replay` is an object with `sha256`, `size` in bytes and `format`.
 
+An entry with a recording may also include `replay_character`, the unsigned 16-bit selector at byte 112 of the decompressed native record. Interpret it using the game's replay profile below. Older servers and entries without readable headers can omit this field.
+
+On All boards for the five built-in PS4 titles, the launcher can also read the decimal `U0` selector from the original 64-byte score comment when the replay selector is absent. For example, `U1=12,U0=104,U2=0,` identifies Miyamoto in Battle Garegga. Preserve the original comment when submitting scores. This fallback is for display only. It skips aggregate challenges and leaves the ship unknown when the selector is missing or ambiguous. Browsing a page does not require fetching recordings.
+
 ### POST /scores (PS4)
 
 Use the eight fields below for all five PS4 games. Each [game section](#ps4-game-reference) includes a complete JSON body and the correct score units.
@@ -293,6 +299,8 @@ For example, Black Label Xbox 360 / God / Palm uses `view=622`. The character of
 | 8 | `0x10000008` | 1 | Packed name-entry bytes from the game, as a signed integer. |
 | 9 | `0x10000009` | 1 | Replay size from the game's stats write, in bytes. |
 | 32785 | `0x10008011` | 1 | Storage size from the game's stats write, in bytes, when present. |
+
+For Futari, column 4 selects Reco (0) or Palm (1) and column 5 selects Normal (0) or Abnormal (1) on boards with shot variants. Black Label only needs the character. Arrange has no character-specific boards.
 
 The wire ID is the original property ID masked with `0xffff`. An independent ranking client can send only column 1. Copy the additional properties when bridging the original UI. This body submits a Ver.1.5 Arcade / Original score to the All board.
 
@@ -490,7 +498,11 @@ All five formats carry the original zlib stream of a `0x80000`-byte network reco
 | 80 | 16 bytes | Original core name, NUL-terminated. |
 | 104 / 106 | `u16` each | Record kind (0) and game mode. |
 | 108 | `u32` | Score in the game's native units. |
-| 112 / 114 | `u16` each | Packed ship or character selector and stage. |
+| 112 / 114 | `u16` each | Packed ship or character selector and native ranking scene. |
+
+The optional PS4 leaderboard field `replay_stage` contains the little-endian value at byte 114. Older servers may omit it. The launcher can also read the original decimal `U1` field from the score comment. Neither field is a universal stage number. Ketsui uses offsets 64 and 128 for the two second-loop routes, while DaiOuJou uses 128 for its second loop. The other titles have their own scene tables. No extra replay requests are needed.
+
+Xbox 360 rankings use the existing result columns. Futari uses column 6, ESPGaluda II uses `0x1000000C`, and Guwange and SDOJ use `0x10000006`. Pass through the original values without adding one on the server.
 
 Keep the snapshot and input stream from the original recording. The per-game ship and mode values explain how to match a network record to a score. PS4 replay eligibility is based on the entry's serial rank at the time the score is accepted.
 
@@ -500,9 +512,9 @@ Use `board = base + ship`, with `ship` equal to 0 for All, 1 for Type-A and 2 fo
 
 | Mode | Base | Replay mode |
 | --- | ---: | ---: |
-| Arcade | 0 | 0 |
-| Arcade 2 | 10 | 0 |
-| Arcade SP | 20 | 0 |
+| Arcade (overall, including second-loop runs) | 0 | 0 |
+| Arcade 2 (Omote second loop) | 10 | 0 |
+| Arcade SP (Ura second loop) | 20 | 0 |
 | Super Easy | 30 | 1 |
 | Deathtiny | 40 | 2 |
 | IKD 2007 | 50 | 4 |

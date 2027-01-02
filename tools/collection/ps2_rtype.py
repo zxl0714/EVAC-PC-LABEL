@@ -1,4 +1,4 @@
-"""Build the reviewed SLUS-20780 boot program and native code banks from its ISO."""
+"""Build the reviewed US and European boot programs and native code banks from disc ISOs."""
 
 import argparse
 import hashlib
@@ -21,9 +21,10 @@ from ps2_translation_units import write_changed
 
 GAME = 'rtype-final'
 BOOT = 'SLUS_207.80'
-CORE = 1
-BANKS = (CORE, *range(4, 16), *range(17, 23), 33, 34, 35, 37, 38)
+BANKS = (1, *range(4, 16), *range(17, 23), 33, 34, 35, 37, 38)
 METADATA = ROOT / 'games' / GAME / 'analysis/manifest.json'
+EU_METADATA = METADATA.parent / 'eu/manifest.json'
+EDITIONS = {BOOT: METADATA, 'SLES_519.52': EU_METADATA}
 TOOL = native_tool()
 VU_TOOL = native_tool(name='ps2_vu_aot')
 
@@ -31,10 +32,13 @@ VU_TOOL = native_tool(name='ps2_vu_aot')
 def metadata(path=METADATA):
     data = json.loads(path.read_text(encoding='utf-8'))
     programs = data['programs']
+    boot = programs[0]['discPath']
+    # The PAL disc puts three language data banks before GAME.BIN.
+    offset = 3 if boot == 'SLES_519.52' else 0
     if (data.get('format') != 1 or data.get('game') != GAME or
-            [item.get('bank') for item in programs] != [None, *BANKS] or
-            programs[0]['discPath'] != BOOT or data['dataBank']['bank'] != 2):
-        raise ValueError('Expected the complete reviewed SLUS-20780 program inventory')
+            [item.get('bank') for item in programs] != [None, *(n + offset for n in BANKS)] or
+            boot not in EDITIONS or data['dataBank']['bank'] != 2 + offset):
+        raise ValueError('Expected the complete reviewed R-Type Final program inventory')
     for item in programs:
         expected = 'boot' if 'bank' not in item else f"bank-{item['bank']:02}"
         if (item['name'] != expected or item['map'] != expected + '.csv.gz' or
@@ -44,28 +48,30 @@ def metadata(path=METADATA):
 
 
 def analysis_sources(root=ROOT):
-    path = Path(root) / METADATA.relative_to(ROOT)
-    if not path.exists():
-        return {}
-    return {(path.parent / item['map']).relative_to(root).as_posix(): read_map(path.parent, item)
-            for item in metadata(path)['programs']}
+    result = {}
+    for manifest in EDITIONS.values():
+        path = Path(root) / manifest.relative_to(ROOT)
+        if path.exists():
+            result.update({(path.parent / item['map']).relative_to(root).as_posix(): read_map(path.parent, item)
+                           for item in metadata(path)['programs']})
+    return result
 
 
-def default_output():
-    sources = [METADATA, Path(__file__), TOOL, ROOT / 'tools/collection/ps2_codegen.py',
+def default_output(manifest=METADATA):
+    sources = [manifest, Path(__file__), TOOL, ROOT / 'tools/collection/ps2_codegen.py',
                ROOT / 'tools/collection/ps2_compact.py', ROOT / 'tools/collection/ps2_module.py']
     fingerprint = hashlib.sha256(''.join(digest(path) for path in sources).encode()).hexdigest()[:20]
     return ROOT / '.local/ps2' / GAME / fingerprint
 
 
-def find_iso(path):
+def find_discs(path):
     path = Path(path).absolute()
     reject_link(path)
     candidates = [path] if path.is_file() else list(path.glob('*.iso'))
     if len(candidates) > 64:
         raise ValueError('Select the R-Type Final ISO or its containing directory')
-    expected = metadata()['programs'][0]['elfSha256']
-    matches = []
+    expected = {metadata(p)['programs'][0]['elfSha256']: p for p in EDITIONS.values()}
+    matches = {}
     for candidate in candidates:
         reject_link(candidate)
         if not candidate.is_file() or candidate.suffix.lower() != '.iso':
@@ -74,11 +80,25 @@ def find_iso(path):
             disc = inspect_disc(candidate)
         except (ValueError, OSError):
             continue
-        if disc['candidateGame'] == GAME and disc['elf']['sha256'] == expected:
-            matches.append(candidate.resolve())
-    if len(matches) != 1:
-        raise ValueError('Select one supported R-Type Final SLUS-20780 ISO')
-    return matches[0]
+        manifest = expected.get(disc['elf']['sha256'])
+        if disc['candidateGame'] == GAME and manifest:
+            if manifest in matches:
+                raise ValueError('Select one R-Type Final ISO per region')
+            matches[manifest] = candidate.resolve()
+    if not matches:
+        raise ValueError('Select a supported R-Type Final ISO (USA or Europe)')
+    return [(matches[p], p) for p in EDITIONS.values() if p in matches]
+
+
+def build_discs(path):
+    result = dict(euBoot='', euBanks='', euVu='')
+    for index, (iso, manifest) in enumerate(find_discs(path)):
+        output = default_output(manifest)
+        if not output.exists():
+            prepare(iso, output, manifest)
+        for key, value in generate_all(output, create_vu=True).items():
+            result['eu' + key.capitalize() if index else key] = value
+    return result
 
 
 def program_config(item, folder):
@@ -103,12 +123,12 @@ def bank_elf(raw, bank, item):
     return analysis_elf(raw, item['entry'], roots)
 
 
-def prepare(iso, output):
+def prepare(iso, output, manifest=METADATA):
     iso = Path(iso).absolute()
     reject_link(iso)
     iso = iso.resolve()
     output = private_output(output, iso)
-    spec = metadata()
+    spec = metadata(manifest)
     programs = spec['programs']
     images = {}
     with iso.open('rb') as stream:
@@ -120,7 +140,7 @@ def prepare(iso, output):
                 raise ValueError('Missing original disc file: ' + item['discPath'])
             raw = disc.contents(entry)
             if hashlib.sha256(raw).hexdigest() != item['discSha256']:
-                raise ValueError('Disc file differs from SLUS-20780: ' + item['discPath'])
+                raise ValueError('Disc file differs from the reviewed edition: ' + item['discPath'])
             if 'bank' in item:
                 bank = inspect_module(raw)
                 if (bank.module_id, bank.address, bank.text_size, bank.data_size, bank.bss_size) != tuple(
@@ -134,7 +154,7 @@ def prepare(iso, output):
             if hashlib.sha256(raw).hexdigest() != item['elfSha256']:
                 raise ValueError('Program view differs from the reviewed input: ' + item['name'])
             images[item['name']] = raw
-    maps = {item['name']: read_map(METADATA.parent, item) for item in programs}
+    maps = {item['name']: read_map(manifest.parent, item) for item in programs}
     output.mkdir(parents=True)
     for item in programs:
         name = item['name']
@@ -143,7 +163,7 @@ def prepare(iso, output):
         (folder / 'program.elf').write_bytes(images[name])
         (folder / 'functions.csv').write_bytes(maps[name])
         (folder / 'config.toml').write_text(program_config(item, folder), encoding='utf-8', newline='\n')
-    write_json_new(output / 'plan.json', dict(format=1, game=GAME, metadataSha256=digest(METADATA),
+    write_json_new(output / 'plan.json', dict(format=1, game=GAME, metadataSha256=digest(manifest),
                                                output=str(output), iso=str(iso)))
 
 
@@ -175,7 +195,7 @@ def verify_object_tables(spec, image, tables):
     core = spec['programs'][1]
     data_start = core['address'] + 64 + core['textSize']
     data_end = data_start + core['dataSize']
-    resident = tables[None] | tables[CORE]
+    resident = tables[None] | tables[core['bank']]
     for table in spec['objectTables']:
         first, end = (int(table[key], 0) for key in ('first', 'end'))
         stride, offset = (table[key] for key in ('stride', 'callbackOffset'))
@@ -186,12 +206,12 @@ def verify_object_tables(spec, image, tables):
         overlay_rows = {}
         for bank, rows in table['overlayRows'].items():
             bank = int(bank)
-            if bank == CORE or bank not in BANKS or any(not 0 <= row < count for row in rows):
+            if bank == core['bank'] or bank not in tables or any(not 0 <= row < count for row in rows):
                 raise ValueError('Invalid R-Type Final object descriptor overlay')
             for row in rows:
                 overlay_rows.setdefault(row, []).append(bank)
         for index, address in enumerate(range(first + offset, end, stride)):
-            for bank in overlay_rows.get(index, (CORE,)):
+            for bank in overlay_rows.get(index, (core['bank'],)):
                 for callback in range(address, address + 12, 4):
                     target = word(callback)
                     if target not in resident and target not in tables[bank]:
@@ -199,8 +219,8 @@ def verify_object_tables(spec, image, tables):
                                          f'has no native entry in bank {bank}')
 
 
-def vu_sources(output, create=False):
-    images = [output / item['name'] / 'program.elf' for item in metadata()['programs']]
+def vu_sources(output, programs, create=False):
+    images = [output / item['name'] / 'program.elf' for item in programs]
     source = dict(format=2, images={image.parent.name: digest(image) for image in images},
                   compilerSha256=digest(VU_TOOL))
     key = hashlib.sha256(json.dumps(source, sort_keys=True).encode()).hexdigest()[:24]
@@ -249,10 +269,11 @@ def vu_sources(output, create=False):
 def generate_all(output, refresh=False, source_identities=None, create_vu=False):
     output = Path(output).resolve()
     plan = json.loads((output / 'plan.json').read_text(encoding='utf-8'))
+    manifest = next((p for p in EDITIONS.values() if digest(p) == plan.get('metadataSha256')), None)
     if (plan.get('format') != 1 or plan.get('game') != GAME or
-            plan.get('metadataSha256') != digest(METADATA) or plan.get('output') != str(output)):
+            manifest is None or plan.get('output') != str(output)):
         raise ValueError('R-Type Final analysis inputs changed; prepare a fresh build directory')
-    spec = metadata()
+    spec = metadata(manifest)
     programs = spec['programs']
     generated = {}
     banks = []
@@ -295,35 +316,40 @@ def generate_all(output, refresh=False, source_identities=None, create_vu=False)
             banks.append(dict(id=number, address=item['address'], textSize=item['textSize'], dataSize=item['dataSize'],
                               bssSize=item['bssSize'], generated=str(directory), receiptSha256=receipt_hash))
 
-    verify_object_tables(spec, generated[CORE].parent / 'program.elf', tables)
-    all_banks = set().union(*(tables[number] for number in BANKS))
+    core = programs[1]['bank']
+    verify_object_tables(spec, generated[core].parent / 'program.elf', tables)
+    all_banks = set().union(*(table for n, table in tables.items() if n is not None))
     edges = {}
     for item in programs:
         number = item.get('bank')
         allowed = all_banks if number is None else (
-            tables[None] | (all_banks if number == CORE else tables[CORE]))
+            tables[None] | (all_banks if number == core else tables[core]))
         directory = generated[number]
         edges[item['name']] = validate_static_edges(directory, directory.parent / 'program.elf', allowed)
     bank_manifest = output / 'banks.json'
     write_changed(bank_manifest, json.dumps(dict(format=1, banks=banks), indent=2) + '\n')
     write_changed(output / 'static-edges.json', json.dumps(edges, indent=2) + '\n')
-    vu, _ = vu_sources(output, create=create_vu)
+    vu, _ = vu_sources(output, programs, create=create_vu)
     return dict(boot=str(generated[None]), banks=str(bank_manifest), vu=str(vu))
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--build-discs', type=Path)
     parser.add_argument('--iso', type=Path)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--find-iso', type=Path)
     parser.add_argument('--default-output', action='store_true')
     args = parser.parse_args()
-    if args.find_iso:
-        print(find_iso(args.find_iso))
+    if args.build_discs:
+        print(json.dumps(build_discs(args.build_discs)))
+    elif args.find_iso:
+        print(find_discs(args.find_iso)[0][0])
     elif args.default_output:
         print(default_output())
     else:
-        output = args.output or default_output()
+        manifest = find_discs(args.iso)[0][1] if args.iso else METADATA
+        output = args.output or default_output(manifest)
         if args.iso and not output.exists():
-            prepare(args.iso, output)
+            prepare(args.iso, output, manifest)
         print(json.dumps(generate_all(output, create_vu=True)))

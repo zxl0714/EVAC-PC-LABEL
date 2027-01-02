@@ -8,12 +8,27 @@ maintained playbook for input mappings, pulse duration, stale screenshots and
 other repeated testing traps. Update a resolved recipe there instead of adding
 another historical narrative or one-off input script.
 
+Before packaging, fetch origin/main and check that the local main branch contains it.
+Build both public archives from the same clean main commit. Verify sourceCommit in
+both packages and tag that exact commit when publishing. Keep Futari AI experiments
+in the separate AI worktree.
+
 ## Current objective
 
-[v0.11.3](https://github.com/zxl0714/EVAC-PC-LABEL/releases/tag/v0.11.3) is available for Windows and Linux.
-Both packages in `releases/v0113-ff877cc/` were built from the tagged commit `ff877cc`.
-The public update feed returned v0.11.3, both download links returned HTTP 200, and both asset sizes and SHA-256 digests matched the local packages.
-See [player reports](docs/IMPLEMENTATION_PLAN.md#v0113-玩家反馈) and [test results](docs/TEST_MATRIX.md#v0113-玩家反馈).
+[v0.12.2](https://github.com/zxl0714/EVAC-PC-LABEL/releases/tag/v0.12.2) is the latest Windows and experimental Linux release.
+Both archives in `releases/v0122-ccc0a52/` were built from main at `ccc0a52` and include PRs #72–#75.
+The public update feed, release notes, asset sizes, SHA-256 digests and both public download links were verified.
+See the [release notes](docs/RELEASE_NOTES_v0.12.2.md) and [test results](docs/TEST_MATRIX.md#v0122-启动器语言与输入设置).
+
+[v0.12.1](https://github.com/zxl0714/EVAC-PC-LABEL/releases/tag/v0.12.1) is available for Windows and Linux (experimental).
+Both packages in `releases/v0121-03d16b8/` were built from the tagged commit `03d16b8`.
+The public update feed returned v0.12.1. Both downloads were reachable and their published sizes and SHA-256 digests matched the local packages.
+See the [release notes](docs/RELEASE_NOTES_v0.12.1.md) and [test results](docs/TEST_MATRIX.md#v0121-玩家反馈与游戏数据兼容).
+
+[v0.12.0](https://github.com/zxl0714/EVAC-PC-LABEL/releases/tag/v0.12.0) is available for Windows and Linux (experimental).
+Both packages in `releases/v0120-3a12cd2/` were built from the tagged commit `3a12cd2`.
+The public update feed returned v0.12.0. Both downloads were reachable and their sizes and SHA-256 digests matched the local packages.
+See the [release notes](docs/RELEASE_NOTES_v0.12.0.md) and [test results](docs/TEST_MATRIX.md#v0120-启动器改版).
 
 ### v0.10.8 native Linux test baseline
 

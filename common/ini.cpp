@@ -69,7 +69,14 @@ fs::path Ini::DataDirectory(const Game& game) const {
   const auto section = "game." + std::string(game.id);
   auto value = Get(section, "data_dir");
   if (value && value->text.empty()) throw std::runtime_error("config.ini line " + std::to_string(value->line) + ": [" + section + "] data_dir is empty");
-  return FromUtf8(value ? value->text : game.data_dir);
+  // Released INIs already contain game-data/<id>. These are inherited defaults.
+  const auto path=FromUtf8(value ? value->text : game.data_dir);
+  const auto original=FromUtf8(game.data_dir);
+  if(path.lexically_normal()==original && original.parent_path()=="game-data") {
+    if(auto base=Get("collection","game_data_root");base && !base->text.empty())
+      return FromUtf8(base->text)/original.filename();
+  }
+  return path;
 }
 fs::path Ini::ContentDirectory(const Game& game, const fs::path& data) const {
   if (game.content.empty()) return {};

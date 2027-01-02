@@ -6,7 +6,7 @@
 #include <utility>
 
 namespace cave::launcher {
-enum class MenuKey { None, Up, Down, Left, Right, Confirm, Back };
+enum class MenuKey { None, Up, Down, Left, Right, Confirm, Back, Details };
 inline MenuKey BigPictureKey(const std::array<Binding,16>& bindings,unsigned key) {
     constexpr std::pair<size_t,MenuKey> actions[]={
         {0,MenuKey::Up},{1,MenuKey::Down},{2,MenuKey::Left},{3,MenuKey::Right},
@@ -20,6 +20,7 @@ inline MenuKey BigPictureKey(const std::array<Binding,16>& bindings,unsigned key
     case key::Numpad0+2:return MenuKey::Down;
     case key::Numpad0+4:return MenuKey::Left;
     case key::Numpad0+6:return MenuKey::Right;
+    case key::F1:return MenuKey::Details;
     case key::Space:return MenuKey::Confirm;
     case key::Escape:return MenuKey::Back;
     default:return MenuKey::None;
@@ -206,7 +207,7 @@ private:
             pad.next_repeat = now + milliseconds(330);
             return key;
         }
-        if (key != MenuKey::Confirm && key != MenuKey::Back && now >= pad.next_repeat) {
+        if (key != MenuKey::Confirm && key != MenuKey::Back && key != MenuKey::Details && now >= pad.next_repeat) {
             pad.next_repeat = now + milliseconds(110);
             return key;
         }
@@ -241,6 +242,7 @@ private:
         };
         if (active("a", "b0") || active("start")) return MenuKey::Confirm;
         if (active("b", "b1") || active("back")) return MenuKey::Back;
+        if (active("x", "b2")) return MenuKey::Details;
         if (active("dpup", "h0.1") || axis("lefty", '-', "-a1")) return MenuKey::Up;
         if (active("dpdown", "h0.4") || axis("lefty", '+', "+a1")) return MenuKey::Down;
         if (active("dpleft", "h0.8") || axis("leftx", '-', "-a0")) return MenuKey::Left;

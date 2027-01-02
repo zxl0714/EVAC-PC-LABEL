@@ -70,6 +70,14 @@ def check(executable, launcher, root):
                 assert meta['message'] == 'fixture note' and meta['platform'] == 'linux'
                 assert meta['nickname'] == 'Test Player' and meta['version'] != 'development'
 
+        (collection / 'feedback.txt').write_text('fixture note')
+        receipt = invoke('message', 'futari')
+        body = (root / 'received' / (receipt + '.zip')).read_bytes()
+        assert reports.inspect(body)['message'] == 'fixture note'
+        with zipfile.ZipFile(io.BytesIO(body)) as archive:
+            assert set(archive.namelist()) == {'logs/feedback.txt', 'report.json'}
+            assert archive.read('logs/feedback.txt') == b'fixture note'
+
         oversized = run / 'oversized.log'
         with oversized.open('wb') as out:
             out.write(b'launch context\n')

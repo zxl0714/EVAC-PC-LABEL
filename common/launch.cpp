@@ -24,13 +24,15 @@ std::wstring SessionName(const fs::path& requested) {
   return L"Local\\CavePCCollection.Game.v1."+CollectionIdentity(requested);
 }
 std::wstring GameEnvironment(const LaunchSpec& spec) {
-  if(spec.controller_mapping_hint.empty() && !spec.request_windows_dpi_awareness)return {};
+  if(spec.controller_mapping_hint.empty() && !spec.request_windows_dpi_awareness && spec.community_context.empty())return {};
   struct Environment {
     wchar_t* data=GetEnvironmentStringsW();
     ~Environment(){if(data)FreeEnvironmentStringsW(data);}
   } environment;
   if(!environment.data)WinError("Read launch environment");
   constexpr std::wstring_view mapping_name=L"SDL_GAMECONTROLLERCONFIG=", layer_name=L"__COMPAT_LAYER=";
+  constexpr std::wstring_view community_name=L"EVAC_COMMUNITY_V1=";
+  std::wstring context(community_name);
   std::wstring mapping(mapping_name), layer(layer_name);
   const auto starts_with_name=[](std::wstring_view entry,std::wstring_view name) {
     return entry.size()>=name.size() && CompareStringOrdinal(entry.data(),int(name.size()),name.data(),int(name.size()),TRUE)==CSTR_EQUAL;
@@ -38,6 +40,10 @@ std::wstring GameEnvironment(const LaunchSpec& spec) {
   std::vector<std::wstring_view> entries;
   for(auto* next=environment.data;*next;) {
     const std::wstring_view entry(next);
+    if(!spec.community_context.empty() && starts_with_name(entry,community_name)) {
+      next+=entry.size()+1;
+      continue;
+    }
     if(!spec.controller_mapping_hint.empty() && starts_with_name(entry,mapping_name)) {
       if(entry.size()>mapping_name.size()) {mapping.append(entry.substr(mapping_name.size()));mapping+=L'\n';}
     } else if(spec.request_windows_dpi_awareness && starts_with_name(entry,layer_name)) {
@@ -56,6 +62,10 @@ std::wstring GameEnvironment(const LaunchSpec& spec) {
       layer+=L"HIGHDPIAWARE";
     }
     entries.push_back(layer);
+  }
+  if(!spec.community_context.empty()) {
+    context+=FromUtf8(spec.community_context).native();
+    entries.push_back(context);
   }
   std::sort(entries.begin(),entries.end(),[](auto a,auto b) {
     return CompareStringOrdinal(a.data(),int(a.size()),b.data(),int(b.size()),TRUE)==CSTR_LESS_THAN;

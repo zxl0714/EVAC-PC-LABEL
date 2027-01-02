@@ -57,7 +57,7 @@ int main() try {
     Check(!backup.empty() && Ini::ReadText(backup/"save.bin")=="previous");
     Check(Ini::ReadText(directory/"save.bin")=="data" && fs::file_size(source)==good.size());
     for(const auto& [id,name]:{std::pair{"espgaluda","BISLPS-25352ARRREP01"},
-                               {"ibara","BISLPM-66301"},{"daioujou-ps2","BISLPS-25233"}}) {
+                               {"rtype-final","BESLES-51952"}, {"ibara","BISLPM-66301"},{"daioujou-ps2","BISLPS-25233"}}) {
         write(Save(name));
         const auto selected=Paths(root,id,fs::path("game-data")/id);
         Check(launcher::ImportPs2Save(selected,id,source).empty());

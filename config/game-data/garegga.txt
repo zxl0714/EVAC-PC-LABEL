@@ -1,7 +1,8 @@
 バトルガレッガ Rev.2016 / Battle Garegga Rev.2016
-PS4 / CUSA10207 / 01.00 (KR)
+PS4 / Korea CUSA10207 (01.00) · Japan CUSA05429 (01.07) · USA CUSA06734 (01.00, 01.03)
 
-Extract the base PKG with tools/Extract-PS4.exe, then copy the contents of uroot here:
+Copy one complete export here. For Japan, apply the 01.07 update.
+For the US release, use the 01.00 base alone or apply the 01.03 update. If your export includes a decrypted/ folder, copy its contents over the matching files in that export before combining the base and update.
 
 game-data/garegga/
   eboot.bin
@@ -13,7 +14,8 @@ game-data/garegga/
   sce_sys/
 
 
-双击 tools/Extract-PS4.exe，选择韩版 01.00 本体 PKG 和新输出目录，点击 Extract。
+双击 tools/Extract-PS4.exe，选择本体 PKG 和新输出目录，点击 Extract。日版需同时选择 01.07 更新。
+美版可以单独使用 01.00 本体，或将 01.03 更新覆盖到本体。若导出目录包含 decrypted/，先分别将该目录的内容覆盖到对应的本体或更新目录，再合并。
 完成后点 Open game files，将全部内容复制到 game-data/garegga/，再在启动器点击刷新。
 
 Default controls: V = Credit; Enter = Start; C/S = Shot; Z/A = Weapon; X = Formation; Backspace = Pause menu.

@@ -2,6 +2,7 @@
 
 #include "ps2_runtime.h"
 #include "native_host.h"
+#include "frame_trace.h"
 #include "runtime/ee_scheduler.h"
 #include <algorithm>
 #include <stdexcept>
@@ -37,6 +38,7 @@ template<class Game> struct FrameInputTiming {
     static void Sample(uint8_t* memory, R5900Context* ctx, PS2Runtime* runtime) {
         auto& clock = runtime->eeScheduler();
         sampleTick = clock.currentVSyncTick();
+        if(auto* field=frame_trace::Get(sampleTick))++field->playerUpdates;
         const auto budget=std::clamp<int64_t>(clock.microsecondsBeforeVBlank()-(reserveUs-Game::marginUs+1000),0,500);
         runtime->nativeHost().BeforeInput(sampleTick+Game::responseFields,static_cast<unsigned>(budget));
         remainingAtRead = static_cast<int>(clock.microsecondsBeforeVBlank());

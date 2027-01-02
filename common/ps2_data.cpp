@@ -15,13 +15,7 @@ std::string DiscDigest(const fs::path& image,ps2::DiscImage& stream,uint64_t off
 }
 }
 void InspectPs2Disc(const Game& game,const fs::path& directory,CheckLevel level,Inspection& result,VerificationCache* cache) {
-  const DataFile *boot=nullptr,*disc=nullptr;
-  for(const auto& file:game.files) {
-    if(file.program && !boot)boot=&file;
-    else if(!file.program && file.path=="disc.iso" && !disc)disc=&file;
-    else throw std::runtime_error("Invalid PS2 disc manifest");
-  }
-  if(!boot || !disc)throw std::runtime_error("PS2 manifest needs a boot entry and disc identity");
+  const DataFile* disc=nullptr;
   result.layout="iso";
   if(!fs::exists(directory)) {result.data_state=DataState::Missing;return;}
   std::vector<fs::path> candidates;
@@ -50,16 +44,30 @@ void InspectPs2Disc(const Game& game,const fs::path& directory,CheckLevel level,
       const auto size=fs::file_size(image);
       const auto modified=fs::last_write_time(image);
       ps2::DiscImage stream(image);
-      const auto entry=ps2::FindIsoFile(stream,stream.Size(),boot->path);
-      if(!entry || entry->size!=boot->bytes) {
-        rejected.push_back("different boot program: "+Utf8(image.filename()));continue;
+      bool matched=false,foundBoot=false;
+      auto check=[&](std::span<const DataFile> files,std::string_view variant,std::string_view version) {
+        const auto boot=std::ranges::find(files,true,&DataFile::program);
+        const auto identity=std::ranges::find(files,"disc.iso",&DataFile::path);
+        if(files.size()!=2 || boot==files.end() || identity==files.end() || boot==identity)
+          throw std::runtime_error("Invalid PS2 disc manifest");
+        const auto entry=ps2::FindIsoFile(stream,stream.Size(),boot->path);
+        if(!entry || entry->size!=boot->bytes)return;
+        foundBoot=true;
+        ++result.hashes_checked;
+        if(DiscDigest(image,stream,uint64_t(entry->lba)*2048,entry->size,cache)!=boot->sha256 ||
+           fs::file_size(image)!=size || fs::last_write_time(image)!=modified)return;
+        disc=&*identity;
+        result.variant=variant;
+        if(!version.empty())result.version=version;
+        matches.push_back(image);
+        matched=true;
+      };
+      if(game.variants.empty())check(game.files,{},{});
+      for(const auto& variant:game.variants) {
+        check(variant.files,variant.id,variant.version);
+        if(matched)break;
       }
-      ++result.hashes_checked;
-      if(DiscDigest(image,stream,uint64_t(entry->lba)*2048,entry->size,cache)!=boot->sha256 ||
-         fs::file_size(image)!=size || fs::last_write_time(image)!=modified) {
-        rejected.push_back("unrecognized boot program: "+Utf8(image.filename()));continue;
-      }
-      matches.push_back(image);
+      if(!matched)rejected.push_back((foundBoot?"unrecognized boot program: ":"different boot program: ")+Utf8(image.filename()));
     } catch(const std::exception& error) {
       rejected.push_back(Utf8(image.filename())+": "+error.what());
     }

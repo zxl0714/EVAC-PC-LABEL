@@ -4,6 +4,7 @@
 #include "input_timing.h"
 #include "programs.h"
 #include "screen.h"
+#include "backends/ps2/english_menu.h"
 #include <functional>
 #include <iostream>
 #include <optional>
@@ -20,7 +21,8 @@ inline DiscProgramResult RunDiscProgram(const PS2Runtime::IoPaths& paths, cave::
                                         const DeathLabelActions* actions = nullptr,
                                         DeathLabelSession::ObserveFrame observe = {},
                                         DeathLabelGadgetFeed* feed = nullptr,
-                                        std::atomic_uint64_t* firstVisibleField = nullptr) {
+                                        std::atomic_uint64_t* firstVisibleField = nullptr,
+                                        bool englishMenu = false) {
     PS2Runtime::setIoPaths(paths);
     const auto name = paths.elfPath.filename().string();
     PS2Runtime runtime(ProgramTable(name),host,ResolveDiscExecutable);
@@ -28,6 +30,9 @@ inline DiscProgramResult RunDiscProgram(const PS2Runtime::IoPaths& paths, cave::
     if (configure) configure(runtime);
     if (!runtime.initialize() || !runtime.loadELF(paths.elfPath.string()))
         throw std::runtime_error("Cannot load DaiOuJou PS2 program: " + name);
+    if (englishMenu && name=="boot.elf" &&
+        !cave::ps2::menu::Install("daioujou-ps2",runtime.memory().getRDRAM()))
+        std::cerr<<"[ps2] English prompts unavailable for this program\n";
     if (hosted) {
         host.SetScanoutMapper(screen::Hosted);
     } else if (name == "boot.elf" || name == "death.elf") {

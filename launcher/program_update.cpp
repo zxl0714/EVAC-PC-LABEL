@@ -86,7 +86,7 @@ bool Managed(std::string_view name,std::string_view role) {
   if(role!="runtime" && role!="redist" && role!="documentation" && role!="license" && role!="config")return false;
   const auto top=Lower(std::string(name.substr(0,name.find('/'))));
   if(top=="game-data")return role=="documentation" && GameGuideRoot(name).has_value();
-  if(top=="user-data" || top=="prepared" || top=="cache" || top=="logs" || top=="source" ||
+  if(top=="user-data" || top=="backups" || top=="prepared" || top=="cache" || top=="logs" || top=="source" ||
      top=="config.ini" || top=="release.json" || top=="sha256sums.txt")return false;
   if(top=="evac pc label.exe")return name==kLauncher && role=="runtime";
   return true;
@@ -326,6 +326,10 @@ void CheckGameFiles(const fs::path& root,const fs::path& target,std::string_view
     Require(canonical_guide,"Program update overlaps configured game data");
   }
 }
+}
+
+void DownloadProvider(const ProgramAsset& asset,const fs::path& path) {
+  FetchArchive(asset,path);
 }
 
 bool ResumedRange(std::wstring_view header,uint64_t start,uint64_t total) {

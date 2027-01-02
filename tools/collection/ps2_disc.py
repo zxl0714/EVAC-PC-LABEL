@@ -13,6 +13,7 @@ TARGETS = {
     'SLPS-25352': 'espgaluda',
     'SLPM-66301': 'ibara',
     'SLUS-20780': 'rtype-final',
+    'SLES-51952': 'rtype-final',
 }
 
 

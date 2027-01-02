@@ -4,6 +4,7 @@
 #include "common/launch.h"
 #include "dodonpachi_data.h"
 #include "external_program.h"
+#include "provider_registry.h"
 #include <array>
 
 namespace cave::launcher {
@@ -16,32 +17,38 @@ struct ArcadeRecomp {
   const wchar_t* edition;
 };
 
-inline constexpr std::array kArcadeRecomps{
-  ArcadeRecomp{
-    {.id="donpachi", .name="DonPachi", .backend="arcade", .data_dir="game-data/donpachi",
-     .executable="external/DonPachi-Recomp/donpachi.exe", .integrated=false, .coming_soon=false,
-     .files={}, .runtime_files={}, .community_supported=false, .name_japanese="首領蜂"},
-    L"https://github.com/CapsLock4284/DonPachi-Recomp", L"DonPachi Recomp",
-    "donpachi.zip","donpachi.ini","donpachi.eeprom",
-    L"安装首領蜂",L"请放置 donpachi.zip（美版）",L"街机美版 · 1995"},
-  ArcadeRecomp{
-    {.id="dodonpachi", .name="DoDonPachi", .backend="arcade", .data_dir="game-data/dodonpachi",
-     .executable="external/DoDonPachi-Recomp/ddonpach.exe", .integrated=false, .coming_soon=false,
-     .files={}, .runtime_files={}, .community_supported=false, .name_japanese="怒首領蜂"},
-    L"https://github.com/CapsLock4284/DoDonPachi-Recomp", L"DoDonPachi Recomp",
-    "ddonpach.zip","ddonpach.ini","ddonpach.eeprom",
-    L"安装怒首領蜂",L"请选择国际版或日版 ROM（ZIP）",L"街机国际版／日版 · 1997"},
-  ArcadeRecomp{
-    {.id="esprade-arcade", .name="ESP Ra.De.", .backend="arcade", .data_dir="game-data/esprade-arcade",
-     .executable="external/ESPRaDe-Recomp/esprade.exe", .integrated=false, .coming_soon=false,
-     .files={}, .runtime_files={}, .community_supported=false, .name_japanese="エスプレイド"},
-    L"https://github.com/CapsLock4284/ESPRaDe-Recomp", L"ESP Ra.De. Recomp",
-    "esprade.zip","esprade.ini","esprade.eeprom",
-    L"安装街机版 ESP Ra.De.",L"请选择国际版或日版 ROM（ZIP）",L"街机国际版／日版 · 1998"}
-};
+inline const auto& ArcadeRecomps() {
+  static const auto& don=BundledProvider("donpachi",Adapter::Arcade);
+  static const auto& ddon=BundledProvider("dodonpachi",Adapter::Arcade);
+  static const auto& esp=BundledProvider("esprade-arcade",Adapter::Arcade);
+  static const std::array games{
+    ArcadeRecomp{
+      {.id="donpachi", .name="DonPachi", .backend="arcade", .data_dir="game-data/donpachi",
+       .executable=don.executable, .integrated=false, .coming_soon=false,
+       .files={}, .runtime_files={}, .community_supported=false, .name_japanese="首領蜂"},
+      don.project, L"DonPachi Recomp",
+      don.rom,don.settings,don.eeprom,
+      L"安装首領蜂",L"请放置 donpachi.zip（美版）",L"街机美版 · 1995"},
+    ArcadeRecomp{
+      {.id="dodonpachi", .name="DoDonPachi", .backend="arcade", .data_dir="game-data/dodonpachi",
+       .executable=ddon.executable, .integrated=false, .coming_soon=false,
+       .files={}, .runtime_files={}, .community_supported=false, .name_japanese="怒首領蜂"},
+      ddon.project, L"DoDonPachi Recomp",
+      ddon.rom,ddon.settings,ddon.eeprom,
+      L"安装怒首領蜂",L"请选择国际版或日版 ROM（ZIP）",L"街机国际版／日版 · 1997"},
+    ArcadeRecomp{
+      {.id="esprade-arcade", .name="ESP Ra.De.", .backend="arcade", .data_dir="game-data/esprade-arcade",
+       .executable=esp.executable, .integrated=false, .coming_soon=false,
+       .files={}, .runtime_files={}, .community_supported=false, .name_japanese="エスプレイド"},
+      esp.project, L"ESP Ra.De. Recomp",
+      esp.rom,esp.settings,esp.eeprom,
+      L"安装街机版 ESP Ra.De.",L"请选择国际版或日版 ROM（ZIP）",L"街机国际版／日版 · 1998"}
+  };
+  return games;
+}
 
 inline const ArcadeRecomp* FindArcadeRecomp(std::string_view id) {
-  for(const auto& arcade:kArcadeRecomps)if(arcade.game.id==id)return &arcade;
+  for(const auto& arcade:ArcadeRecomps())if(arcade.game.id==id)return &arcade;
   return nullptr;
 }
 
@@ -50,14 +57,17 @@ inline std::span<const Game> LauncherCatalogue() {
   static const auto games=[] {
     const auto native=Catalogue();
     std::vector<Game> all(native.begin(),native.end());
-    for(const auto& arcade:kArcadeRecomps)all.push_back(arcade.game);
+    for(const auto& arcade:ArcadeRecomps())all.push_back(arcade.game);
+    for(const auto& e:nativeRegistry.editions)
+      all.push_back({.id=e.id,.name=e.name,.backend="external",.data_dir=e.dataDir,.executable={},
+                     .integrated=false,.coming_soon=false,.files={},.runtime_files={},.community_supported=false});
     return all;
   }();
   return games;
 }
 
 inline const Game& FindLauncherGame(std::string_view id) {
-  if(const auto* arcade=FindArcadeRecomp(id))return arcade->game;
+  for(const auto& game:LauncherCatalogue())if(game.id==id)return game;
   return FindGame(id);
 }
 

@@ -12,6 +12,52 @@
 #endif
 
 namespace cave::launcher {
+bool SharedSdojSave(const Ini& ini) {
+  const auto* value=ini.Get("game.sdoj","shared_save_copy");
+  return value && value->text=="true";
+}
+
+std::string_view LaunchProfile(const fs::path& root,const Ini& ini,const Game& game,
+                               std::string_view profile,const fs::path& data,bool sessionHeld) {
+  if(game.id!="sdoj" || profile!="default" || !SharedSdojSave(ini))return profile;
+  constexpr std::string_view shared="evac-eandis-v1";
+  const auto source=Paths(root,game.id,data.empty()?ini.DataDirectory(game):data);
+  const auto target=Paths(root,game.id,source.data,shared);
+  ValidateOutputs(source);
+  ValidateOutputs(target);
+  const auto base=source.root/"user-data"/"sdoj";
+  if(IsLinkedPath(base.parent_path()) || IsLinkedPath(base) || IsLinkedPath(base/"default") ||
+     IsLinkedPath(base/FromUtf8(shared)))throw std::runtime_error("Cannot share a linked profile");
+  // Never merge two profiles. Publish a complete, separate copy once, under the game lock.
+  if(!fs::is_directory(target.profile)) {
+    std::optional<GameSession> session;
+    if(!sessionHeld)session.emplace(root);
+    const auto staging=base/"evac-eandis-v1-partial";
+    ValidateOutputs(Paths(root,game.id,source.data,"evac-eandis-v1-partial"));
+    fs::create_directories(base);
+    if(!fs::create_directory(staging))throw std::runtime_error("Incomplete SDOJ save copy exists");
+    try {
+      if(fs::exists(source.profile)) {
+        for(const auto& entry:fs::recursive_directory_iterator(source.profile)) {
+          const auto& path=entry.path();
+          if(IsLinkedPath(path))throw std::runtime_error("Cannot copy linked save files");
+          const auto relative=path.lexically_relative(source.profile);
+          if(relative==".profile.lock")continue;
+          if(entry.is_directory())fs::create_directory(staging/relative);
+          else if(entry.is_regular_file())fs::copy_file(path,staging/relative);
+          else throw std::runtime_error("Unsupported SDOJ save file");
+        }
+      }
+      fs::rename(staging,target.profile);
+    } catch(...) {
+      std::error_code ignored;
+      fs::remove_all(staging,ignored);
+      throw;
+    }
+  }
+  return shared;
+}
+
 std::string DetectSdojInputBackend() {
 #ifdef _WIN32
   // Probe once per launch. Keep SDL available even if XInput is missing.
@@ -56,6 +102,22 @@ std::string DetectSdojInputBackend() {
 #else
   return "sdl";
 #endif
+}
+
+bool SdojRecompHasRenderScale(const fs::path& directory) {
+  for(const auto* key:{"REX_RESOLUTION_SCALE","REX_DRAW_RESOLUTION_SCALE_X","REX_DRAW_RESOLUTION_SCALE_Y"})
+    if(const auto* value=std::getenv(key);value && *value)return true;
+  std::ifstream file(directory/"saidaioujou_recomp_tu1.toml",std::ios::binary);
+  if(!file)return false;
+  try {
+    const auto config=toml::parse(file);
+    return config.contains("resolution_scale") || config["resolution"]["scale"] ||
+           config.contains("draw_resolution_scale_x") || config.contains("draw_resolution_scale_y") ||
+           config["draw_resolution"]["scale_x"] || config["draw_resolution"]["scale_y"] ||
+           config["draw"]["resolution_scale_x"] || config["draw"]["resolution_scale_y"];
+  } catch(const toml::parse_error&) {
+    return true;
+  }
 }
 
 bool SdojRecompHasInputBackend(const fs::path& directory) {

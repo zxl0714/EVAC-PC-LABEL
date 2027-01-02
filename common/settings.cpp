@@ -106,6 +106,18 @@ std::string KeyName(std::uint16_t code) {
     return {};
 }
 
+Binding XboxGuideBinding(const Ini& ini,std::string_view game) {
+    Binding binding;
+    ParseBinding(binding,"F10",0,"xbox_guide","shortcuts");
+    auto apply=[&](const std::string& section) {
+        if(const auto* entry=ini.Get(section,"xbox_guide"))
+            ParseBinding(binding,entry->text,entry->line,"xbox_guide",section);
+    };
+    apply("shortcuts");
+    if(!game.empty())apply("game."+std::string(game)+".shortcuts");
+    return binding;
+}
+
 static Settings ResolveSettingsImpl(const Ini& ini, std::string_view game_id) {
     Settings result;
     constexpr std::array<std::string_view,16> defaults{
@@ -146,6 +158,9 @@ static Settings ResolveSettingsImpl(const Ini& ini, std::string_view game_id) {
                 ParseBinding((second?result.keyboard_p2_right_stick:result.keyboard_right_stick)[direction-kRightStickButtons.begin()],value,line,key,section);
             }
         } else if (category=="display" && key=="fullscreen") result.fullscreen=boolean();
+        else if (category=="xbox360_intro" && key=="enabled") result.xbox360_fast_intro=boolean();
+        else if (category=="xbox360" && key=="fast_save_reads") result.fast_save_reads=boolean();
+        else if (category=="ps4" && key=="fast_startup") result.ps4_fast_startup=boolean();
         else if (category=="display" && key=="vsync") result.vsync=boolean();
         else if (category=="display" && key=="amd_anti_lag") result.amd_anti_lag=boolean();
         else if (category=="display" && key=="reflex") {
@@ -161,6 +176,14 @@ static Settings ResolveSettingsImpl(const Ini& ini, std::string_view game_id) {
             if(parsed.ec!=std::errc{} || parsed.ptr!=value.data()+value.size() || dimension<minimum || dimension>maximum)
                 Error(line,section,key,key=="window_width"?"expected 320..7680 physical pixels":"expected 180..4320 physical pixels");
             (key=="window_width"?result.window_width:result.window_height)=dimension;
+        }
+        else if (category=="gamepad" && key=="solo_auto") result.solo_auto=boolean();
+        else if (category=="gamepad" && key=="stick_shift") {
+            constexpr std::array modes{"off","l3","r3","l1","r1"};
+            const auto mode=Lower(value);
+            const auto it=std::find(modes.begin(),modes.end(),mode);
+            if(it==modes.end()) Error(line,section,key,"expected off, l3, r3, l1 or r1");
+            result.stick_shift=unsigned(it-modes.begin());
         }
         else if (category=="gamepad" && key=="enabled") result.gamepad_enabled=boolean();
         else if (category=="gamepad" && key=="swap_players") result.swap_players=boolean();
@@ -183,12 +206,18 @@ static Settings ResolveSettingsImpl(const Ini& ini, std::string_view game_id) {
                 Error(line,section,key,"use 1..64 UTF-8 bytes without control characters");
         } else Error(line,section,key,"unknown key");
     };
-    constexpr std::array<std::string_view,7> categories{"display","audio","gamepad","keyboard","keyboard_p2","community","logging"};
+    constexpr std::array<std::string_view,10> categories{"xbox360_intro","ps4","xbox360","display","audio","gamepad","keyboard","keyboard_p2","community","logging"};
     // Validate public values first; an override does not hide malformed public
     // configuration. Other games' values are not interpreted by this launch.
     for (bool override : {false,true}) for (auto category : categories) {
         if (override && game_id.empty()) continue;
         const auto section=override ? "game."+std::string(game_id)+"."+std::string(category) : std::string(category);
+        // New bindings live outside the strictly validated legacy gamepad section.
+        if(category=="gamepad") {
+            const auto shortcuts=override?"game."+std::string(game_id)+".shortcuts":"shortcuts";
+            if(const auto* entry=ini.Get(shortcuts,"stick_shift"))
+                apply(shortcuts,category,"stick_shift",*entry);
+        }
         for (const auto& [address,entry] : ini.Values())
             if (address.first==section) apply(section,category,address.second,entry);
     }
@@ -199,12 +228,26 @@ static Settings ResolveSettingsImpl(const Ini& ini, std::string_view game_id) {
             result.sdoj_frame_delay > 3)
             Error(entry->line, "game.sdoj", "frame_delay", "expected 0, 1, 2 or 3");
     }
+    if (SupportsEnglishMenu(game_id)) {
+        const auto section="game."+std::string(game_id);
+        if (const auto* entry = ini.Get(section, "english_translation")) {
+            const auto value = Lower(entry->text);
+            if (value!="true" && value!="false")
+                Error(entry->line,section,"english_translation","expected true or false");
+            result.english_translation = value=="true";
+        }
+    }
     if (game_id == "espgaluda2") if (const auto* entry = ini.Get("game.espgaluda2", "frame_delay")) {
         const auto& value = entry->text;
         const auto parsed = std::from_chars(value.data(), value.data()+value.size(), result.g2_frame_delay);
         if (parsed.ec != std::errc{} || parsed.ptr != value.data()+value.size() ||
             result.g2_frame_delay > 2)
             Error(entry->line, "game.espgaluda2", "frame_delay", "expected 0, 1 or 2");
+    }
+    if (game_id == "guwange") if (const auto* entry = ini.Get("game.guwange", "language")) {
+        if (entry->text != "ja" && entry->text != "en")
+            Error(entry->line, "game.guwange", "language", "expected en or ja");
+        result.guwange_japanese = entry->text == "ja";
     }
     if (game_id == "guwange") if (const auto* entry = ini.Get("game.guwange", "frame_delay")) {
         if (entry->text != "2" && entry->text != "0" && entry->text != "original")

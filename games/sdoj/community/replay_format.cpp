@@ -1,4 +1,4 @@
-#include "community/replay_format.h"
+#include "replay_format.h"
 #include <array>
 #include <bit>
 #include <stdexcept>

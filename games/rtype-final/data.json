@@ -17,5 +17,26 @@
       "sha256": "3744ef0624bd342455e5de3116b23aa8a413d21c786b3c7da493cab20547cded",
       "program": false
     }
+  ],
+  "alternatives": [
+    {
+      "titleId": "SLES-51952",
+      "version": "1.01",
+      "layout": "iso",
+      "files": [
+        {
+          "path": "SLES_519.52",
+          "bytes": 1573016,
+          "sha256": "6acdf071065d17e6b45737d83b4da9c5550b42b2d4adc562f4ce3c9886be71e2",
+          "program": true
+        },
+        {
+          "path": "disc.iso",
+          "bytes": 4645814272,
+          "sha256": "2794128824a9a68e57c26fd66425dfd920614fd659c34181074f808446ab0c77",
+          "program": false
+        }
+      ]
+    }
   ]
 }

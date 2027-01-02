@@ -5,7 +5,7 @@
     {
       "id": "futari",
       "name": "Mushihimesama Futari",
-      "nameJapanese": "虫姫さまふたり Ver.1.5",
+      "nameJapanese": "虫姫さまふたり",
       "backend": "xbox360",
       "integrated": true,
       "comingSoon": false,
@@ -112,7 +112,7 @@
     },
     {
       "id": "esprade",
-      "name": "ESP Ra.De.",
+      "name": "ESP Ra.De. Psi",
       "nameJapanese": "エスプレイドΨ",
       "backend": "ps4",
       "integrated": true,

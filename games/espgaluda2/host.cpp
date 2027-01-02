@@ -4,6 +4,8 @@
 #include "community/g2_service.h"
 #include "latency/frame_delay.h"
 #include "performance/fence_wait.h"
+#include "english_menu.h"
+#include <rex/runtime.h>
 #include <rex/cvar.h>
 #include <stdexcept>
 
@@ -21,6 +23,10 @@ private:
             throw std::runtime_error("Cannot configure ESPGaluda II shader compilation");
         espgaluda2::latency::Configure(run().settings.g2_frame_delay);
         espgaluda2::performance::StartFenceWait();
+    }
+    void OnGameSetup() override {
+        if (run().settings.english_translation)
+            espgaluda2::menu::Install(*runtime()->memory());
     }
     void OnGameStop() override {
         espgaluda2::performance::StopFenceWait();

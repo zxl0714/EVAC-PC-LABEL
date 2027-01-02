@@ -26,7 +26,7 @@ cerroverb 在游戏的 Direct3D 函数入口接管调用。Renut 经 plume 生�
 
 ## 实验分支与基线
 
-本分支从 v0.11.3（2f092ea）建立。以下等待和动态库修正来自 dd26903，未引入该分支的启动器和社区功能。实验版仍使用 Xenos。Renut 原生渲染和基于实际刷新相位重排游戏时钟均未移植。
+本分支已同步主线 74a733b，GPU 空闲等待、虚拟消隐定时器和 RenderDoc 修正均已在主线。实验版仍使用 Xenos。Renut 原生渲染和基于实际刷新相位重排游戏时钟均未移植。
 
 - [GPU 工作线程](../third_party/rexglue/include/rex/graphics/command_wait.h)在基线中已经默认使用事件阻塞。本分支在 Linux 上改用非警报式等待，避免为检查 APC 每毫秒唤醒。命令、回调和退出均会触发唤醒。它减少空闲消耗，无法省掉执行 PM4 的开销。
 - [虚拟消隐定时器](../third_party/rexglue/src/graphics/graphics_system.cpp)在 Linux 上默认按剩余时间休眠，醒后重新检查游戏时钟。[RenderDoc](../third_party/rexglue/src/ui/renderdoc_api.cpp)只连接已经加载的模块。这些需要重建游戏运行库才会生效。

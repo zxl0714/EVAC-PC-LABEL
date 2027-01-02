@@ -1,6 +1,6 @@
 Battle Garegga Rev.2016 / バトルガレッガ Rev.2016
-PS4 · Korea CUSA10207 (01.00) · Japan CUSA05429 (01.07)
+PS4 · Korea CUSA10207 (01.00) · Japan CUSA05429 (01.07) · USA CUSA06734 (01.00, 01.03)
 
-Copy one complete extracted edition here. Keep eboot.bin, sce_sys/, game resources and movie folders together. For the Japanese edition, install its 01.07 update over the Japanese base game. On Linux, you can also select the base PKG and its optional update using the “Import PS4 PKG…” option in Game data.
+Copy one complete extracted edition here. Keep eboot.bin, sce_sys/, game resources and movie folders together. For the Japanese edition, install its 01.07 update over the Japanese base game. For the US release, use the 01.00 base alone or apply the 01.03 update. If your export includes a decrypted/ folder, copy its contents over the matching files in that export before combining the base and update. On Linux, you can also select the base PKG and its optional update using the “Import PS4 PKG…” option in Game data.
 
-任选一个地区，将完整解包的游戏放到本目录。保留 eboot.bin、sce_sys/、游戏资源和影片目录。使用日版时，将 01.07 更新覆盖到日版本体。在 Linux 上也可在「游戏数据… → 导入 PS4 PKG…」中选择本体及可选的更新包。
+任选一个地区，将完整解包的游戏放到本目录。保留 eboot.bin、sce_sys/、游戏资源和影片目录。使用日版时，将 01.07 更新覆盖到日版本体。美版可以单独使用 01.00 本体，或将 01.03 更新覆盖到本体。若导出目录包含 decrypted/，先分别将该目录的内容覆盖到对应的本体或更新目录，再合并。在 Linux 上也可在「游戏数据… → 导入 PS4 PKG…」中选择本体及可选的更新包。

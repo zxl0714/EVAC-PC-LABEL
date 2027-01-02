@@ -276,7 +276,7 @@ ResourceBytes ArchiveKey(std::span<const std::uint8_t> executable,
         "Resource executable differs from its selected program contract");
     const auto* ketsui=title==ResourceTitle::Ketsui?FindKetsuiVersion(RootContract(*variant)):nullptr;
     Require(title!=ResourceTitle::Ketsui || ketsui,"Unsupported Ketsui resource version");
-    const auto load=garegga?0xf3:feveron?0xf2:daioujou?(variant->layout=="base"?0xde:0xdd):
+    const auto load=garegga?(variant->id=="base-us"?0xf2:0xf3):feveron?0xf2:daioujou?(variant->layout=="base"?0xde:0xdd):
         esprade?(variant->layout=="base"?0xd2:0xd3):ketsui->archive_seed_load;
     return ReadArchiveSeed(executable,load,daioujou);
 }
@@ -698,9 +698,7 @@ PreparedReadFixes PrepareCommunityReadFixes(const fs::path& data,ResourceTitle r
     const auto& game=FindGame(garegga?"garegga":feveron?"feveron":esprade?"esprade":"daioujou");
     const auto* variant=IdentifyDataVariant(game,root);
     const auto key=ArchiveKey(original,resource_title,variant);
-    const bool garegga_japanese=garegga && variant->version=="01.07";
-    const auto title=garegga?(garegga_japanese?"CUSA05429":"CUSA10207"):
-        feveron?"CUSA06735":esprade?"CUSA15155":"CUSA32997";
+    const std::string title(variant->title_id);
     const bool base=variant->layout=="base";
     const std::string version(variant->version);
     const auto index_path=DataChild(root,"ps4data_info.psb.m");
@@ -719,7 +717,7 @@ PreparedReadFixes PrepareCommunityReadFixes(const fs::path& data,ResourceTitle r
     const auto fix=[&](std::string_view resource,std::string_view expected,ResourceFix transform,std::string_view scope) {
         const auto resource_key=std::string(resource);
         const bool patched=!base && patch_index.at("file_info").contains(resource_key);
-        Require(!patched || garegga_japanese,"Unexpected patched community replay script");
+        Require(!patched || garegga,"Unexpected patched community replay script");
         const auto& extent=(patched?patch_index:index).at("file_info").at(resource_key);
         const auto archive=patched?"ps4data_patch_body.bin":"ps4data_body.bin";
         const auto body=DataChild(root,archive);
@@ -731,7 +729,7 @@ PreparedReadFixes PrepareCommunityReadFixes(const fs::path& data,ResourceTitle r
         const auto name=resource.substr(resource.rfind('/')+1);
         const auto packed=ReadRange(body,file_size,offset,size),script=UnwrapResource(packed,key,name);
         const auto original_hash=Hash(script);
-        Require(original_hash==expected,"Community replay script differs from the verified input");
+        if (original_hash!=expected) throw std::runtime_error("Unexpected script for "+title+" "+version+": "+resource_key+" ("+original_hash+")");
         const auto fixed=FixResourceScript(script,transform),replacement=WrapResource(fixed,key,name,static_cast<std::size_t>(size));
         kt::content::ReadPatch patch{archive,file_size,offset,kt::content::ReadPatchHash(ByteSpan(packed)),{}};
         const auto bytes=ByteSpan(replacement);patch.replacement.assign(bytes.begin(),bytes.end());
@@ -740,14 +738,15 @@ PreparedReadFixes PrepareCommunityReadFixes(const fs::path& data,ResourceTitle r
             {"original_script_sha256",original_hash},{"fixed_script_sha256",Hash(fixed)}});
     };
     if (garegga) {
-        if (garegga_english) {
+        if (garegga_english && variant->id=="base-kr") {
             fix("system/script/game_content.nut.m","474db7db50615d103c891b6961847858d2f3a1125212508a4f00d9c3728d4ff6",
                 ResourceFix::GareggaEnglishDefault,"english-menu-language");
             fix("system/script/utils.nut.m","77a7b8cb5c28768ff5e43f8ee20a9f25d1bd6fd8cd0756e70d6d46acda076d2d",
                 ResourceFix::GareggaEnglishLookup,"english-menu-language");
         }
-        fix("2000/script/title_replay_view.nut.m",garegga_japanese?
+        fix("2000/script/title_replay_view.nut.m",!base?
             "63f443586a2b8d28d0606431efcbd03ba44fbf6d6e06e935ba3b71784152d5fd":
+            variant->id=="base-us"?"4ee33e46570a0d3da144cf8cb474c54994434bc68bcb9ea3ea257bbde0882d3b":
             "b795cd406bd1dc1003225b96e3941e6a73492c8ba2d09c0cbf90a6e6851a1df9",
             ResourceFix::GareggaLocalReplay,"local-community-replay-cache");
     } else if (feveron) {

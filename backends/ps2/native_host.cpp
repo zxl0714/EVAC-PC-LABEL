@@ -78,20 +78,20 @@ public:
 #ifdef _WIN32
         if(input_trace::Enabled() && evac_latency::Initialize())evac_latency::InitializeTestPad();
 #endif
-        bool swap_players=false;
+        bool swap_players=false,solo=false;unsigned shift=0;
         if(options.gameId.empty())
             bindings[0]=options.keyboardConfig.empty()?kt::input::DefaultKeyboardBindings():kt::input::LoadKeyboardConfig(options.keyboardConfig);
         else {
             const auto settings=LoadSettings(options.keyboardConfig,options.gameId);
-            swap_players=settings.swap_players;
+            swap_players=settings.swap_players;solo=settings.solo_auto;shift=settings.stick_shift;
             constexpr std::array<uint32_t,16> masks{0x10,0x40,0x80,0x20,0x4000,0x2000,0x8000,0x1000,8,0x100000,0x400,0x800,0x100,0x200,2,4};
-            for(size_t port=0;port<bindings.size();++port) {
+            for(size_t port=0;port<(solo?1:bindings.size());++port) {
                 const auto& buttons=settings.Keyboard(port==1);
                 for(size_t i=0;i<masks.size();++i)
                     for(const auto key:buttons[i].keys)bindings[port].at(key)|=masks[i];
             }
         }
-        gamepad.Configure(options.gamepadEnabled,options.deadzone,swap_players);
+        gamepad.Configure(options.gamepadEnabled,options.deadzone,swap_players,solo,shift);
         if (!options.gameId.empty()) gamepad.SelectPrimaryOnFirstPress();
         gamepad.Initialize();
     }

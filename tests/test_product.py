@@ -23,11 +23,11 @@ class ProductTests(unittest.TestCase):
         self.assertIn('garegga', release.release_games(product.VERSION))
 
     def test_current_release_docs_and_component_notices(self):
-        for name, upload_label in (('README.md', 'Upload logs'), ('README.zh-CN.md', '上传日志')):
+        for name, feedback_label in (('README.md', 'Feedback / Bug'), ('README.zh-CN.md', '反馈 / 提交 Bug')):
             text = (ROOT / name).read_text(encoding='utf-8')
             self.assertIn(product.REPOSITORY_URL + '/releases/latest', text)
             self.assertIn('SHA-256', text)
-            self.assertIn(upload_label, text)
+            self.assertIn(feedback_label, text)
             self.assertNotIn('v0.4-win-x64.zip', text)
         player = (ROOT / 'config/README.player-v09.txt').read_text(encoding='utf-8')
         self.assertTrue(player.startswith(product.NAME + ' v' + product.VERSION + '\n'))

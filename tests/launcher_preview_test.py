@@ -19,7 +19,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='evac-preview-') as directory:
         root = Path(directory)
         for name, language, mode in (('zh', 'zh', []), ('en', 'en', []),
-                                     ('ja', 'ja', []), ('big', 'en', ['--big-picture']),
+                                     ('ja', 'ja', []), ('ko', 'ko', []), ('big', 'en', ['--big-picture']),
                                      ('portrait', 'en', ['--big-picture'])):
             output = root / f'{name}.png'
             if name == 'portrait':
@@ -41,7 +41,7 @@ def main():
             assert output.read_bytes() == png
             if args.output_dir:
                 shutil.copyfile(output, args.output_dir / output.name)
-    print('Desktop previews in three languages, Big Picture and existing-file checks passed')
+    print('Desktop previews in four languages, Big Picture and existing-file checks passed')
 
 
 if __name__ == '__main__':

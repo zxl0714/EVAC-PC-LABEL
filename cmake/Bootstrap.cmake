@@ -38,8 +38,8 @@ endif()
 run("${python}" -m pip download ${requirements} ${wheel_sources} -d "${wheels}")
 run("${python}" -m pip install ${requirements} --no-index --find-links "${wheels}")
 run("${python}" "${toolkit}/prepare_tools.py" ${cache_args})
-# The ROM-free launcher includes the pinned JSON headers and SDL source.
-foreach(module inja sdl3)
+# The ROM-free launcher uses the pinned JSON and TOML headers and SDL source.
+foreach(module inja sdl3 tomlplusplus)
   set(path "third_party/rexglue/thirdparty/${module}")
   set(git_options)
   if(EVAC_CACHE_FROM)

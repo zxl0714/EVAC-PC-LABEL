@@ -1,4 +1,5 @@
 #include "native_time.h"
+#include "startup_load.h"
 #include "native_diagnostics.h"
 #include "native_host_timing.h"
 
@@ -144,8 +145,9 @@ std::uint64_t ReadMicroseconds() {
     const auto delta = now - clock.start;
     return (delta / clock.frequency) * 1000000 + (delta % clock.frequency) * 1000000 / clock.frequency;
 }
+kt::StartupTimer startupTimer;
 std::uint64_t KT_SYSV ProcessMicroseconds() {
-    const auto microseconds = ReadMicroseconds();
+    const auto microseconds = NativeProcessMicroseconds();
     static std::atomic_flag traced = ATOMIC_FLAG_INIT;
     if (!traced.test_and_set()) {
         TraceNativeApi("sceKernelGetProcessTime", microseconds, __builtin_return_address(0));
@@ -178,7 +180,13 @@ int KT_SYSV MicrosecondSleep(unsigned duration) {
 } // namespace
 
 void InitializeNativeTime() { (void)ProcessClock(); }
-std::uint64_t NativeProcessMicroseconds() { return ReadMicroseconds(); }
+void SetStartupClockBoost(bool enabled) {
+    if (enabled) startupTimer.Start(ReadMicroseconds());
+    else startupTimer.Stop(ReadMicroseconds());
+}
+std::uint64_t NativeProcessMicroseconds() {
+    return startupTimer.Adjust(ReadMicroseconds(), kt::startup_load.Multiplier());
+}
 std::uint64_t NativeHostTsc() {
     // ABI timestamp only, not the scheduling clock and not QPC ticks. A guest
     // TSC frequency contract is still separate from this raw host counter.

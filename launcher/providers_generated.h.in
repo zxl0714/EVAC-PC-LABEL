@@ -1,0 +1,2 @@
+#pragma once
+inline constexpr char kBundledProviders[] = R"EVAC(@EVAC_PROVIDERS@)EVAC";

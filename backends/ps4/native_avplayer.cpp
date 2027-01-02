@@ -1,4 +1,5 @@
 #include "native_avplayer.h"
+#include "startup_load.h"
 #include "native_diagnostics.h"
 #include "native_content.h"
 #include "native_memory.h"
@@ -375,6 +376,7 @@ struct SourceOperation {
 enum class PlaybackAction { Start, Pause, Resume, Stop };
 int ChangePlayback(Handle handle, PlaybackAction action, const void* caller);
 [[gnu::noinline]] int LoadSource(Handle handle, const char* supplied, const void* caller) {
+    kt::startup_load.Stop();
     try {
         std::string path;
         const auto address = reinterpret_cast<std::uintptr_t>(supplied);

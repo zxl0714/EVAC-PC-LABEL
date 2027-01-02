@@ -1,5 +1,7 @@
 """Exercise the Linux launcher against the directory layouts shipped by external projects."""
 from pathlib import Path
+import configparser
+import json
 import os
 import select
 import subprocess
@@ -34,6 +36,77 @@ class ExternalLaunchTest(unittest.TestCase):
             return result.stdout.splitlines()
         self.assertNotEqual(result.returncode, 0, result.stdout)
         return result.stderr
+
+    def test_native_providers_preserve_saves_and_config(self):
+        for game, repo, binary, directory in [
+                ("futari", "futari-linux", "futari", "game_root"),
+                ("espgaluda2", "espgaluda2-recomp", "espgaluda2_recomp", "game_data")]:
+            with self.subTest(game=game):
+                folder = self.root / "external" / repo / "release"
+                install_stub(folder / binary)
+                data = self.root / "custom game data" / game
+                data.mkdir(parents=True)
+                (data / "default.xex").touch()
+                save = self.root / "user-data" / game / "default/save.bin"
+                save.parent.mkdir(parents=True)
+                save.write_bytes(b"original")
+                config = self.root / "user-data/config.ini"
+                before = f"[game.{game}]\ndata_dir={data}\nlinux_provider=cerroverb.{game}\n"
+                config.write_text(before)
+                (folder / directory).mkdir()
+                self.assertEqual(self.launch(game), [str(folder), f"--game_data_root={data}"])
+                self.assertEqual(list((folder / directory).iterdir()), [])
+                upgraded = config.read_bytes()
+                ini = configparser.ConfigParser(interpolation=None)
+                ini.read_string(upgraded.decode("utf-8"))
+                self.assertEqual(ini[f"game.{game}"]["data_dir"], str(data))
+                self.assertEqual(ini[f"game.{game}"]["linux_provider"], f"cerroverb.{game}")
+                self.assertFalse(ini.getboolean("xbox360_intro", "enabled"))
+                copies = list((self.root / "backups/config").glob("*/config.ini"))
+                self.assertIn(before, [path.read_text() for path in copies])
+                self.assertEqual(self.launch(game)[0], str(folder))
+                self.assertEqual(config.read_bytes(), upgraded)
+                self.assertCountEqual((self.root / "backups/config").glob("*/config.ini"), copies)
+                self.assertEqual(save.read_bytes(), b"original")
+                self.assertIn("--profile", self.launch(game, "--profile", "other", success=False))
+                config.write_text(before + f"cerroverb_display=true\n[game.{game}.display]\n"
+                                  "fullscreen=false\nwindow_width=1280\nwindow_height=720\nvsync=true\n")
+                self.assertEqual(self.launch(game)[2:], ["--fullscreen=false", "--window_width=1280",
+                                                        "--window_height=720", "--renut_vsync=true"])
+                self.assertEqual(save.read_bytes(), b"original")
+
+    def test_existing_native_data_is_never_replaced(self):
+        folder = self.root / "external/espgaluda2-recomp"
+        install_stub(folder / "espgaluda2_recomp")
+        existing = folder / "game_data/default.xex"
+        existing.parent.mkdir()
+        existing.write_bytes(b"keep")
+        config = self.root / "user-data/config.ini"
+        config.parent.mkdir()
+        config.write_text("[game.espgaluda2]\nlinux_provider=cerroverb.espgaluda2\n")
+        self.assertEqual(self.launch("espgaluda2")[0], str(folder))
+        override = self.root / "override"
+        override.mkdir()
+        (override / "default.xex").touch()
+        self.assertEqual(self.launch("espgaluda2", "--data-dir", override)[1], f"--game_data_root={override}")
+        self.assertEqual(existing.read_bytes(), b"keep")
+
+    def test_local_edition(self):
+        folder = self.root / "external/example"
+        install_stub(folder / "demo")
+        (folder / "roms").mkdir()
+        (folder / "roms/demo.zip").touch()
+        registry = self.root / "user-data/providers.json"
+        registry.parent.mkdir()
+        registry.write_text(json.dumps({
+            "format": 1,
+            "editions": [{"id": "demo-arcade", "title": "demo", "name": "Demo",
+                          "platform": "arcade", "marker": "demo.zip"}],
+            "providers": [{"id": "example.demo", "title": "demo", "edition": "demo-arcade",
+                           "adapter": "native", "repository": "example/demo", "directory": "example",
+                           "builds": {"linux-x64": "demo"}, "data": "roms"}],
+        }))
+        self.assertEqual(self.launch("demo-arcade")[0], str(folder))
 
     def test_arcade_release_layout(self):
         folder = self.root / "external/DonPachi-Recomp"

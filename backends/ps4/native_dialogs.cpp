@@ -1,4 +1,5 @@
 #include "native_dialogs.h"
+#include "startup_load.h"
 #include "native_diagnostics.h"
 #include "native_screenshot.h"
 #include "native_ngs2.h"
@@ -698,6 +699,7 @@ int Initialize(Session& session) {
 int Status(Session& session) { std::lock_guard lock(gate); return static_cast<int>(session.status); }
 
 int Open(Session& session, Display display) {
+    kt::startup_load.Stop();
     std::unique_lock lock(gate);
     if (session.changing) { return kBusy; }
     if (session.status != 1 && session.status != 3) { return kState; }

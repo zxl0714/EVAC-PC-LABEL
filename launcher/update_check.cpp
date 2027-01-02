@@ -196,13 +196,13 @@ fs::path UpdateStorage(const fs::path& root) {
   return directory;
 }
 #ifdef _WIN32
-Result Fetch() {
-  try {
+std::string GithubLatest(const std::string& repository) {
+    const auto path=L"/repos/"+std::wstring(repository.begin(),repository.end())+L"/releases/latest";
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(8);
     Internet session(WinHttpOpen(L"EVAC-PC-LABEL-update/1",WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,WINHTTP_NO_PROXY_NAME,WINHTTP_NO_PROXY_BYPASS,0));
     Check(WinHttpSetTimeouts(session.value,2000,2000,3000,3000));
     Internet connection(WinHttpConnect(session.value,L"api.github.com",INTERNET_DEFAULT_HTTPS_PORT,0));
-    Internet request(WinHttpOpenRequest(connection.value,L"GET",L"/repos/zxl0714/EVAC-PC-LABEL/releases/latest",nullptr,
+    Internet request(WinHttpOpenRequest(connection.value,L"GET",path.c_str(),nullptr,
       WINHTTP_NO_REFERER,WINHTTP_DEFAULT_ACCEPT_TYPES,WINHTTP_FLAG_SECURE));
     DWORD disabled=WINHTTP_DISABLE_COOKIES|WINHTTP_DISABLE_AUTHENTICATION|WINHTTP_DISABLE_REDIRECTS;
     Check(WinHttpSetOption(request.value,WINHTTP_OPTION_DISABLE_FEATURE,&disabled,sizeof(disabled)));
@@ -220,7 +220,11 @@ Result Fetch() {
       if(body.size()+read>kResponseLimit)throw std::runtime_error("GitHub response too large");
       body.append(buffer.data(),read);
     }
-    return {true,ParseRelease(body),{}};
+    return body;
+}
+Result Fetch() {
+  try {
+    return {true,ParseRelease(GithubLatest("zxl0714/EVAC-PC-LABEL")),{}};
   }catch(const std::exception& error){return {false,{},error.what()};}
 }
 #endif

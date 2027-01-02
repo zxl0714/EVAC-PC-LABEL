@@ -4,10 +4,10 @@
 #include "common/settings.h"
 #include <QApplication>
 #include <QFutureWatcher>
-#include <QMessageBox>
+#include "dialogs.h"
 #include <QDesktopServices>
 #include <QProcess>
-#include <QProgressDialog>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QUrl>
 #include <QtConcurrent>
@@ -68,22 +68,32 @@ void LinuxUpdater::Show() {
     const auto release=*state_.latest;
     const bool ready=installable_ && ready_ && ready_->tag==release.tag && ready_->program==release.program;
     const auto trKey=[&](std::wstring_view key){return QString::fromWCharArray(Translate(language_,key));};
-    QMessageBox prompt(QMessageBox::Information,trKey(ready?L"可更新到 ":L"发现新版本 ")+QString::fromStdString(release.tag),
-        trKey(ready?L"重启启动器以安装更新。":L"发布页提供更新说明和下载。"),QMessageBox::NoButton,window_);
-    prompt.setTextFormat(Qt::PlainText);
-    prompt.setDetailedText(QString::fromStdString(release.notes));
-    auto* action=prompt.addButton(ready?trKey(L"重启并更新"):trKey(L"打开发布页"),QMessageBox::AcceptRole);
-    auto* later=prompt.addButton(trKey(L"取消"),QMessageBox::RejectRole);
-    prompt.setDefaultButton(later);
+    const auto style=window_->property("dialogStyle").toString();
+    auto warning=[&](const QString& message){
+        Notice problem(window_,style,window_->windowTitle(),message);
+        problem.add(trKey(L"关闭"));
+        problem.exec();
+    };
+    Notice prompt(window_,style,trKey(ready?L"可更新到 ":L"发现新版本 ")+QString::fromStdString(release.tag),
+        trKey(ready?L"重启启动器以安装更新。":L"发布页提供更新说明和下载。")+"\n\n"+QString::fromStdString(release.notes));
+    auto* action=prompt.add(ready?trKey(L"重启并更新"):trKey(L"打开发布页"),true);
+    prompt.add(trKey(L"取消"));
     prompt.exec();
     if(!ready) {state_.notified.insert(release.tag);SaveState();}
     if(prompt.clickedButton()!=action) return;
     if(!ready) {QDesktopServices::openUrl(QUrl(QString::fromStdString(release.url)));return;}
-    QProgressDialog working(trKey(L"重启并更新"),{},0,0,window_);
-    working.setCancelButton(nullptr);
-    working.setWindowModality(Qt::ApplicationModal);
-    working.setWindowTitle(QString::fromStdString(release.tag));
-    working.setMinimumDuration(0);
+    struct Installing final:QDialog {
+        using QDialog::QDialog;
+        void reject() override {} // Do not interrupt the file replacement.
+    } working(window_,Qt::Dialog|Qt::FramelessWindowHint);
+    working.setObjectName("preferences");
+    working.setStyleSheet(style);
+    working.setMinimumWidth(380);
+    auto* layout=new QVBoxLayout(&working);
+    layout->addWidget(new QLabel(trKey(L"重启并更新")));
+    auto* progress=new QProgressBar;
+    progress->setRange(0,0);
+    layout->addWidget(progress);
     QFutureWatcher<QString> worker;
     connect(&worker,&QFutureWatcher<QString>::finished,&working,&QDialog::accept);
     worker.setFuture(QtConcurrent::run([root=root_,release] {
@@ -93,12 +103,12 @@ void LinuxUpdater::Show() {
     working.exec();
     const auto error=worker.result();
     if(!error.isEmpty()) {
-        QMessageBox::warning(window_,window_->windowTitle(),error.toHtmlEscaped());
+        warning(error);
         return;
     }
     const auto program=QString::fromStdString((root_/"EVAC PC LABEL").string());
     if(!QProcess::startDetached(program,{},QString::fromStdString(root_.string()))) {
-        QMessageBox::warning(window_,window_->windowTitle(),QObject::tr("Update installed. Reopen %1.").arg(program));
+        warning(QObject::tr("Update installed. Reopen %1.").arg(program));
     }
     window_->close();
 }

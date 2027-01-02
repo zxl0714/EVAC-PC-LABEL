@@ -62,8 +62,25 @@ namespace
         return std::chrono::seconds(wholeSeconds) + std::chrono::nanoseconds(remainingNanoseconds);
     }
 
-    constexpr uint64_t kVBlankPeriodCycles = microsecondsToEeCycles(16667u);
+    // SMODE1.CMOD selects the output standard, including the 50/60 Hz
+    // choice on PAL discs. Apply a change at the next field boundary.
+    constexpr uint64_t fieldCycles(uint64_t smode1)
+    {
+        return microsecondsToEeCycles(((smode1 >> 13) & 3u) == 3u ? 20000u : 16667u);
+    }
     constexpr uint64_t kVBlankDurationCycles = microsecondsToEeCycles(500u);
+    // A field count is no longer a timestamp after a mode switch. Use
+    // the scheduled edge, which also survives a state restore. When the
+    // GS queue is blocked, do not defer input to a speculative next field.
+    uint64_t nextFieldCycle(const auto& events, std::mutex& mutex, uint64_t now, uint64_t period)
+    {
+        std::lock_guard lock(mutex);
+        for (const auto& item : events)
+            if (item.event.type == EeEventType::VBlankStart) return item.deadlineCycle;
+        for (const auto& item : events)
+            if (item.event.type == EeEventType::VBlankEnd) return item.deadlineCycle - kVBlankDurationCycles + period;
+        return now;
+    }
     constexpr uint64_t kAlarmTickCycles = microsecondsToEeCycles(kAlarmTickMicroseconds);
 
     template <typename Map>
@@ -168,7 +185,7 @@ void EeScheduler::reset(uint8_t *rdram, const R5900Context &mainContext)
     main.status = EeThreadStatus::Ready;
     m_threads.emplace(main.id, std::move(main));
     m_readyQueues[0].push_back(kMainThreadId);
-    scheduleEvent(m_eeCycle + kVBlankPeriodCycles,
+    scheduleEvent(m_eeCycle + fieldCycles(m_runtime.memory().gs().smode1),
                   EeEvent{EeEventType::VBlankStart, 0, 0});
     publishSnapshot();
 }
@@ -1418,7 +1435,7 @@ void EeScheduler::RebaseAfterPause(std::chrono::steady_clock::duration pause)
 
 std::chrono::steady_clock::time_point EeScheduler::nextVBlankDeadline() const
 {
-    return m_hostClockOrigin + eeCyclesToHostDuration((m_vsyncTick + 1) * kVBlankPeriodCycles);
+    return m_hostClockOrigin + eeCyclesToHostDuration(nextFieldCycle(m_deadlines, m_eventMutex, m_eeCycle, fieldCycles(m_runtime.memory().gs().smode1)));
 }
 
 int64_t EeScheduler::microsecondsBeforeVBlank() const
@@ -1454,7 +1471,7 @@ void EeScheduler::deferBeforeVBlank(uint32_t reserveUs)
         return;
     }
     constexpr uint32_t inputWake = 2; // distinct from MPEG's external wait
-    const auto deadline = (m_vsyncTick + 1) * kVBlankPeriodCycles - microsecondsToEeCycles(reserveUs);
+    const auto deadline = nextFieldCycle(m_deadlines, m_eventMutex, m_eeCycle, fieldCycles(m_runtime.memory().gs().smode1)) - microsecondsToEeCycles(reserveUs);
     scheduleEvent(deadline, EeEvent{EeEventType::ExternalWake, inputWake, deadline});
     waitExternal(EeWaitReason::External, inputWake, deadline, EeDeferredPadRead{});
 }
@@ -1959,7 +1976,7 @@ void EeScheduler::processDueDeadlines()
             // burst of past fields. Keep alarms and pad wakeups on the same clock.
             const auto guestNow = m_hostClockOrigin + eeCyclesToHostDuration(m_eeCycle);
             const auto lag = std::chrono::steady_clock::now() - guestNow;
-            if (lag >= eeCyclesToHostDuration(2 * kVBlankPeriodCycles)) {
+            if (lag >= eeCyclesToHostDuration(2 * fieldCycles(m_runtime.memory().gs().smode1))) {
                 std::lock_guard lock(m_eventMutex);
                 m_hostClockOrigin += lag;
                 for (auto& event : m_deadlines)
@@ -1969,7 +1986,7 @@ void EeScheduler::processDueDeadlines()
                 m_previousDispfb2 = m_runtime.memory().gs().dispfb2;
                 m_pendingScanoutTick = tick;
             }
-            cave::ps2::frame_trace::Vblank(tick, scheduled.hostDeadline);
+            cave::ps2::frame_trace::Vblank(tick, scheduled.hostDeadline, m_runtime.memory());
             scheduleEvent(scheduled.deadlineCycle + kVBlankDurationCycles,
                           EeEvent{EeEventType::VBlankEnd, 0, tick});
         }
@@ -1978,7 +1995,7 @@ void EeScheduler::processDueDeadlines()
         if (finishField) {
             m_pendingScanoutTick = 0;
             const auto startCycle = start ? scheduled.deadlineCycle : scheduled.deadlineCycle - kVBlankDurationCycles;
-            scheduleEvent(startCycle + kVBlankPeriodCycles, EeEvent{EeEventType::VBlankStart, 0, 0});
+            scheduleEvent(startCycle + fieldCycles(m_runtime.memory().gs().smode1), EeEvent{EeEventType::VBlankStart, 0, 0});
         }
         processEvent(scheduled.event);
         return true;

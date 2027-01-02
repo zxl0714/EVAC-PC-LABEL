@@ -1,4 +1,5 @@
 #pragma once
+#include <rex/system/save_read_delay.h>
 /**
  ******************************************************************************
  * Xenia : Xbox 360 Emulator Research Project                                 *
@@ -63,10 +64,14 @@ class XEnumerator : public XObject {
   virtual uint32_t WriteItems(uint32_t buffer_ptr, uint8_t* buffer_data,
                               uint32_t* written_count) = 0;
 
+  void SetContentType(XContentType type) { work_ = ContentListWork(type); }
+  DeferredWork deferred_work() const { return work_; }
+
   size_t item_size() const { return item_size_; }
   size_t items_per_enumerate() const { return items_per_enumerate_; }
 
  private:
+  DeferredWork work_ = DeferredWork::Other;
   size_t items_per_enumerate_;
   size_t item_size_;
 };

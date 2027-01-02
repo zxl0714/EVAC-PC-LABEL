@@ -1,0 +1,32 @@
+# Verified disc base only. r11 holds the display countdown immediately
+# after its load. Leave the decrement, storage checks and branches intact.
+[[midasm_hook]]
+address = 0x82160CAC
+name = "SdojSystemReadDelay"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x82160450
+name = "SdojReplayCheckDelay"
+registers = ["context", "memory"]
+
+# After the original check returns, repeat only its argument setup and call.
+[[midasm_hook]]
+address = 0x821550FC
+name = "SdojContinueReplayCheck"
+registers = ["context", "memory"]
+jump_address_on_true = 0x821550F4
+
+# During the worker's usual 10 ms wait, service an extra storage request
+# on its original thread. Return to the wait without ticking other tasks.
+[[midasm_hook]]
+address = 0x82154758
+name = "SdojReplayWorkerPoll"
+registers = ["r4", "r31"]
+jump_address_on_true = 0x82154740
+
+[[midasm_hook]]
+address = 0x82154748
+name = "SdojReplayWorkerDone"
+registers = ["r31"]
+jump_address_on_true = 0x82154750

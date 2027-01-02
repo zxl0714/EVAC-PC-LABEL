@@ -64,6 +64,18 @@ void Get(std::string url,QIODevice& device,uint64_t limit,bool asset) {
     throw std::runtime_error("Too many release redirects");
 }
 }
+std::string GithubLatest(const std::string& repository) {
+    QBuffer response;
+    response.open(QIODevice::WriteOnly);
+    Get("https://api.github.com/repos/"+repository+"/releases/latest",response,128*1024,false);
+    return response.data().toStdString();
+}
+void DownloadProvider(const ProgramAsset& asset,const fs::path& path) {
+    QSaveFile received(QString::fromStdString(path.string()));
+    if(!received.open(QIODevice::WriteOnly))throw std::runtime_error("Cannot create provider download");
+    Get(asset.url,received,asset.bytes,true);
+    if(!received.commit())throw std::runtime_error("Incomplete provider download");
+}
 Result Fetch() {
     try {
         QBuffer response;

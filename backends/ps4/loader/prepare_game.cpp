@@ -47,7 +47,7 @@ PreparedGame PreparePs4Game(const fs::path& requested_root,const fs::path& reque
     const auto root=fs::canonical(requested_root),data=fs::canonical(requested_data);
     ValidateOutputs(Paths(root,game,data));VerificationCache verification(root);
     const auto inspected=CheckData(root,data,game,verification);
-    const bool garegga_english=garegga && inspected.version=="01.00" && options.garegga_english_translation;
+    const bool garegga_english=garegga && inspected.variant=="base-kr" && options.garegga_english_translation;
     const auto policy=PlanPs4Data(game,inspected.version,inspected.layout);
 #ifdef _WIN32
     std::array<wchar_t,32768> executable{};

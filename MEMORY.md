@@ -55,6 +55,8 @@
 
 ## 开始前，先确认这四件事
 
+Windows 后台游戏测试使用独立的非输入桌面，先确认工作进程的桌面名，再启动游戏。只清理本次专用 Job 的子进程，不切换桌面、不广播关闭消息。最大往生离线测试可用 `REX_SDOJ_TEST_PAD_FILE`，核对 `SDOJ_TEST_PAD phase=ack`。用游戏配置 `volume=0.0` 静音；指定不可用的 SDL dummy 音频驱动会导致片头停在 CAVE 标志，即使帧率正常也不会推进。
+
 Xbox 360 存档录像的 v0.9.5 测试副本、菜单步骤和结束证据集中在
 `.local/v095/saved-r1/`、`saved-run.py`、`sdoj-saved-auto.py` 与
 `saved-roundtrip.json`。最大往生跨进程比较先看异步加载结束的

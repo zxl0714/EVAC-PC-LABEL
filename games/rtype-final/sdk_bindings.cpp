@@ -6,10 +6,11 @@
 #include <stdexcept>
 
 namespace {
+template<bool Europe>
 void WaitGraphicsField(uint8_t*, R5900Context*, PS2Runtime* runtime) {
     // The disc's sceGsSyncV reads the interlace flag from its SDK GS parameters.
     // The movie requests the opposite field before it starts uploading frames.
-    constexpr uint32_t gsParameters = 0x00218970u;
+    constexpr uint32_t gsParameters = Europe ? 0x0021bef0u : 0x00218970u;
     const bool interlaced = runtime->memory().read16(gsParameters) == 1u;
     auto& scheduler = runtime->eeScheduler();
     if (interlaced) {
@@ -20,11 +21,12 @@ void WaitGraphicsField(uint8_t*, R5900Context*, PS2Runtime* runtime) {
 }
 
 #ifdef EVAC_PS2_RTYPE_FINAL_MOVIES
+template<bool Europe>
 void DemuxMovie(uint8_t* memory, R5900Context* context, PS2Runtime* runtime) {
     const auto available = getRegU32(context, 6);
     // The disc callback at 0x157720 declines a whole packet when its ring
     // cannot accept it. Leave input with the caller until the game drains it.
-    constexpr uint32_t movieWorkspacePointer = 0x002c7180u;
+    constexpr uint32_t movieWorkspacePointer = Europe ? 0x002b0a40u : 0x002c7180u;
     constexpr uint32_t audioRingOffset = 0x00138170u;
     const uint32_t workspace = runtime->memory().read32(movieWorkspacePointer);
     if (available && workspace) {
@@ -40,7 +42,7 @@ void DemuxMovie(uint8_t* memory, R5900Context* context, PS2Runtime* runtime) {
         // leaves the audio pump and waits only for video. Keep the last byte
         // of sector padding and the four-byte end code until the pump has
         // transferred every complete stereo block to the IOP.
-        constexpr uint32_t playbackLoopReturn = 0x00157190u;
+        constexpr uint32_t playbackLoopReturn = Europe ? 0x001570a0u : 0x00157190u;
         constexpr uint32_t endBytes = 5u;
         constexpr uint32_t stereoBlock = 1024u;
         if (getRegU32(context, 31) == playbackLoopReturn && runtime->memory().read32(ring) == 2u) {
@@ -62,10 +64,11 @@ void DemuxMovie(uint8_t* memory, R5900Context* context, PS2Runtime* runtime) {
     }
 }
 
+template<bool Europe>
 void RotateReadyQueue(uint8_t* memory, R5900Context* context, PS2Runtime* runtime) {
-    constexpr uint32_t retryFullMovieQueue = 0x00159338u;
-    constexpr uint32_t waitForDecoderFlush = 0x00157290u;
-    constexpr uint32_t waitForLastPicture = 0x001572b4u;
+    constexpr uint32_t retryFullMovieQueue = Europe ? 0x00159288u : 0x00159338u;
+    constexpr uint32_t waitForDecoderFlush = Europe ? 0x001571a0u : 0x00157290u;
+    constexpr uint32_t waitForLastPicture = Europe ? 0x001571c4u : 0x001572b4u;
     const auto caller = getRegU32(context, 31);
     if (caller == retryFullMovieQueue || caller == waitForDecoderFlush || caller == waitForLastPicture) {
         // The display interrupt releases a picture buffer on each field.
@@ -76,11 +79,12 @@ void RotateReadyQueue(uint8_t* memory, R5900Context* context, PS2Runtime* runtim
     ps2_syscalls::RotateThreadReadyQueue(memory, context, runtime);
 }
 
+template<bool Europe>
 void RotateMovieWorker(uint8_t* memory, R5900Context* context, PS2Runtime* runtime) {
-    constexpr uint32_t movieSettings = 0x002c7150u;
+    constexpr uint32_t movieSettings = Europe ? 0x002b0a28u : 0x002c7150u;
     const auto config = runtime->memory().read32(movieSettings);
     SET_GPR_U32(context, 4, runtime->memory().read16(config));
-    RotateReadyQueue(memory, context, runtime);
+    RotateReadyQueue<Europe>(memory, context, runtime);
 }
 
 void RegisterMovieStream(uint8_t* memory, R5900Context* context, PS2Runtime* runtime) {
@@ -95,6 +99,7 @@ void RegisterMovieStream(uint8_t* memory, R5900Context* context, PS2Runtime* run
 }
 #endif
 
+template<bool Europe>
 void BindSdkServices(PS2Runtime& runtime) {
     constexpr struct {uint32_t address;const char* name;} services[] = {
         {0x00124128u, "sceCdDiskReady"},
@@ -122,19 +127,22 @@ void BindSdkServices(PS2Runtime& runtime) {
         }
     }
 #ifdef EVAC_PS2_RTYPE_FINAL_MOVIES
-    if (!runtime.replaceFunction(0x00115c08u, &cave::ps2::SdkEntry<&DemuxMovie>) ||
+    if (!runtime.replaceFunction(0x00115c08u, &cave::ps2::SdkEntry<&DemuxMovie<Europe>>) ||
         !runtime.replaceFunction(0x00115f20u, &cave::ps2::SdkEntry<&RegisterMovieStream>) ||
-        !runtime.replaceFunction(0x00156ec0u, &cave::ps2::SdkEntry<&RotateMovieWorker>) ||
-        !runtime.replaceFunction(0x00118710u, &cave::ps2::SdkEntry<&RotateReadyQueue>)) {
+        !runtime.replaceFunction(Europe ? 0x00156dd0u : 0x00156ec0u, &cave::ps2::SdkEntry<&RotateMovieWorker<Europe>>) ||
+        !runtime.replaceFunction(0x00118710u, &cave::ps2::SdkEntry<&RotateReadyQueue<Europe>>)) {
         throw std::runtime_error("Cannot bind R-Type Final movie stream services");
     }
 #endif
-    if (!runtime.replaceFunction(0x0010e348u, &cave::ps2::SdkEntry<&WaitGraphicsField>) ||
+    if (!runtime.replaceFunction(0x0010e348u, &cave::ps2::SdkEntry<&WaitGraphicsField<Europe>>) ||
         !runtime.replaceFunction(0x00123688u, &cave::ps2::SdkEntry<&cave::ps2::SearchSingleLayer>) ||
         !runtime.replaceFunction(0x0011fde0u, &cave::ps2::SdkEntry<&ps2_syscalls::sceSifLoadModuleFromIopRam>)) {
         throw std::runtime_error("Cannot bind R-Type Final SDK services");
     }
 }
+void BindAmerica(PS2Runtime& runtime) { BindSdkServices<false>(runtime); }
+void BindEurope(PS2Runtime& runtime) { BindSdkServices<true>(runtime); }
 }
 
-PS2_REGISTER_GAME_OVERRIDE("R-Type Final SLUS-20780 SDK services", "", 0x00100008u, 0x35daf325u, BindSdkServices)
+PS2_REGISTER_GAME_OVERRIDE("R-Type Final SLUS-20780 SDK services", "", 0x00100008u, 0x35daf325u, BindAmerica)
+PS2_REGISTER_GAME_OVERRIDE("R-Type Final SLES-51952 SDK services", "", 0x00100008u, 0xc4bbc56au, BindEurope)

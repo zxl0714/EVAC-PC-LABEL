@@ -91,7 +91,7 @@ struct Inspection {
 };
 bool PackageIncludesGame(const fs::path& root, std::string_view game);
 struct RuntimeIssue { std::string path, kind; uint32_t error{}; };
-std::vector<RuntimeIssue> InspectRuntime(const Game& game, const fs::path& root);
+std::vector<RuntimeIssue> InspectRuntime(const Game& game, const fs::path& root, bool check_readable=true);
 std::string RuntimeDiagnostic(const Game& game, const fs::path& root);
 // Verifies game inputs independently of platform-specific runtime installation.
 Inspection InspectData(const Game& game,const fs::path& collection_root,const fs::path& data_dir,

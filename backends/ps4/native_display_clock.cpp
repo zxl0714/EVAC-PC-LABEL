@@ -1,4 +1,5 @@
 #include "native_display_clock.h"
+#include "startup_load.h"
 #include "native_equeue.h"
 #include "native_time.h"
 #include "native_diagnostics.h"
@@ -70,8 +71,11 @@ struct NativeDisplayClock::Impl {
     struct Subscription { std::uint64_t queue, ident; };
     const std::uint64_t owner;
     const std::uint64_t frequency = Frequency();
-    const Period period;
-    const std::uint64_t start;
+    const bool can_boost;
+    const Period normal, fast;
+    Period period;
+    std::uint64_t start, epoch{};
+    bool boosted{};
     mutable std::mutex mutex;
     std::mutex lifecycle;
     std::condition_variable changed;
@@ -88,7 +92,12 @@ struct NativeDisplayClock::Impl {
     std::vector<Subscription> subscriptions;
 
     Impl(std::uint64_t id, std::uint32_t numerator, std::uint32_t denominator)
-        : owner(id), period(Frequency(), numerator, denominator), start(Qpc()) {}
+        : owner(id), can_boost(numerator == 60 && denominator == 1), normal(frequency, numerator, denominator),
+          fast(frequency, can_boost ? numerator * kt::startup_load.Multiplier() : numerator, denominator),
+          period(normal), start(Qpc()) {}
+    std::uint64_t Target(std::uint64_t counter) const {
+        return start + period.Deadline(counter > epoch ? counter - epoch : 0);
+    }
     ~Impl() {
         try { Stop(); }
         catch (...) { UnsupportedApi("native_display_clock_shutdown", 0, nullptr); }
@@ -107,7 +116,13 @@ struct NativeDisplayClock::Impl {
         if (!stop || !timer) { throw std::runtime_error("Could not create display clock wait handles"); }
 #endif
         thread = std::thread([this] {
-            try { Run(); }
+            try {
+                Run();
+                if (boosted) {
+                    kt::startup_load.Stop();
+                    SetStartupClockBoost(false);
+                }
+            }
             catch (const std::exception& error) {
                 std::fprintf(stderr, "Display clock error: %s\n", error.what());
 #ifdef _WIN32
@@ -133,8 +148,20 @@ struct NativeDisplayClock::Impl {
     void Run() {
         std::uint64_t previous{};
         for (;;) {
+            const bool accelerate = can_boost && kt::startup_load.Active();
+            if (accelerate != boosted) {
+                // Preserve outstanding flip counters across a cadence change.
+                std::lock_guard lock(mutex);
+                boosted = accelerate;
+                SetStartupClockBoost(boosted);
+                epoch = previous;
+                start = Qpc();
+                period = boosted ? fast : normal;
+                NativeLogf("{\"event\":\"native_startup_boost\",\"enabled\":%s,\"counter\":%" PRIu64 "}\n",
+                           boosted ? "true" : "false", previous);
+            }
             const auto elapsed = Qpc() - start;
-            const auto deadline = period.Deadline(previous + 1);
+            const auto deadline = period.Deadline(previous + 1 - epoch);
             if (elapsed < deadline) {
 #ifdef _WIN32
                 const auto relative = period.Relative100ns(deadline - elapsed);
@@ -153,7 +180,7 @@ struct NativeDisplayClock::Impl {
                 if (changed.wait_until(lock, target, [this] { return closed; })) return;
 #endif
             }
-            const auto count = period.Count(Qpc() - start);
+            const auto count = epoch + period.Count(Qpc() - start);
             if (count <= previous) { continue; }
             std::lock_guard lock(mutex);
             if (closed) { return; }
@@ -195,7 +222,7 @@ NativeDisplayClock::FlipOpportunity NativeDisplayClock::ReserveFlipOpportunity()
     const FlipOpportunity opportunity{(impl_->status.count / impl_->divider + 1) * impl_->divider, impl_->rate_revision};
     if (kt::diagnostics::TimingTraceEnabled()) {
         NativeLogf("{\"event\":\"native_pacing_reserve\",\"clock_us\":%" PRIu64 ",\"qpc\":%" PRIu64 ",\"qpc_frequency\":%" PRIu64 ",\"target_qpc\":%" PRIu64 ",\"counter\":%" PRIu64 ",\"target_counter\":%" PRIu64 ",\"revision\":%" PRIu64 ",\"divider\":%u,\"thread\":%u}\n",
-            kt::diagnostics::MonotonicMicroseconds(),Qpc(),impl_->frequency,impl_->start+impl_->period.Deadline(opportunity.counter),impl_->status.count,opportunity.counter,opportunity.revision,impl_->divider,kt::diagnostics::HostThreadId());
+            kt::diagnostics::MonotonicMicroseconds(),Qpc(),impl_->frequency,impl_->Target(opportunity.counter),impl_->status.count,opportunity.counter,opportunity.revision,impl_->divider,kt::diagnostics::HostThreadId());
     }
     return opportunity;
 }
@@ -224,7 +251,7 @@ bool NativeDisplayClock::WaitFlipOpportunity(FlipOpportunity opportunity) {
             if (began) {
                 const auto ended = kt::diagnostics::MonotonicMicroseconds();
                 const auto count = impl_->status.count, notify = impl_->notified_clock_us, published = impl_->published_qpc;
-                const auto target = impl_->start+impl_->period.Deadline(opportunity.counter);
+                const auto target = impl_->Target(opportunity.counter);
                 lock.unlock();
                 NativeLogf("{\"event\":\"native_pacing_wait\",\"began_clock_us\":%" PRIu64 ",\"locked_clock_us\":%" PRIu64 ",\"clock_us\":%" PRIu64 ",\"notified_clock_us\":%" PRIu64 ",\"published_qpc\":%" PRIu64 ",\"target_qpc\":%" PRIu64 ",\"target_counter\":%" PRIu64 ",\"completed_counter\":%" PRIu64 ",\"thread\":%u}\n",began,locked,ended,notify,published,target,opportunity.counter,count,kt::diagnostics::HostThreadId());
             }
@@ -293,6 +320,32 @@ bool DisplayClockSelfTest() {
     clock.Stop();
     check("stop_cancels_waits_and_is_idempotent", !clock.WaitVblank() && !clock.WaitFlipOpportunity() && !clock.SetFlipRate(0));
     clock.Stop();
+    kt::StartupTimer elapsed;
+    elapsed.Start(100);
+    elapsed.Start(200);
+    const auto scaled = elapsed.Adjust(300);
+    elapsed.Stop(300);
+    elapsed.Stop(400);
+    check("startup_time_is_continuous_and_one_shot", elapsed.Adjust(50) == 50 &&
+        scaled == 100 + kt::StartupTimer::normalBoost * 200 && elapsed.Adjust(300) == scaled &&
+        elapsed.Adjust(1300) == scaled + 1000);
+    NativeDisplayClock startup(0x10002, 60, 1);
+    const auto pending = startup.ReserveFlipOpportunity();
+    kt::startup_load.Configure("ketsui");
+    kt::startup_load.Opened("/app0/ps4data_info.psb.m");
+    const bool entered = startup.WaitFlipOpportunity(pending) && startup.WaitVblank();
+    const auto during = startup.Snapshot().count;
+    const auto queued = startup.ReserveFlipOpportunity();
+    kt::startup_load.Stop();
+    const bool resumed = startup.WaitFlipOpportunity(queued) && startup.WaitVblank();
+    {
+        std::lock_guard lock(startup.impl_->mutex);
+        check("startup_preserves_pending_flips_and_restores_period", entered && resumed &&
+            during >= pending.counter && startup.impl_->status.count >= queued.counter &&
+            !startup.impl_->boosted && startup.impl_->epoch >= during &&
+            startup.impl_->period.Deadline(60) == startup.impl_->frequency);
+    }
+    startup.Stop();
     NativeDisplayClock slow(0x10001, 1, 1);
     bool cancelled = false;
     std::thread waiter([&] { cancelled = !slow.WaitVblank(); });
