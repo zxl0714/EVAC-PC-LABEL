@@ -1,10 +1,19 @@
 include("${CMAKE_CURRENT_LIST_DIR}/WindowsBuild.cmake")
 set(build "${ROOT}/out/common")
 run("${PYTHON}" "${build_tools}/ps4_extract_tools.py" prepare)
+# Build the optional runtime into the launcher, never into external/SDOJ-Recomp.
+capture(sdoj_source "${PYTHON}" "${ROOT}/launcher/sdoj_compat/prepare.py" "${ROOT}/.deps")
+cmake_path(GET sdoj_source PARENT_PATH sdoj_parent)
+cmake_path(GET sdoj_parent PARENT_PATH sdoj_checkout)
+cmake_path(GET sdoj_checkout FILENAME sdoj_key)
+set(sdoj_build "${ROOT}/out/${sdoj_key}")
+configure_component("${sdoj_source}" "${sdoj_build}" clang clang++ -DCMAKE_BUILD_TYPE=Release
+  "-DREXGLUE_OUTPUT_DIR=${sdoj_build}/bin")
+run("${cmake}" --build "${sdoj_build}" --target rexruntime --parallel "${JOBS}")
 new_receipt(launcher)
 run("${PYTHON}" "${build_tools}/launcher_receipt.py" begin --state "${state}")
 configure_component("${ROOT}" "${build}" clang clang++ ${host_flags}
-  "-DPython3_EXECUTABLE=${PYTHON}" -DEVAC_COLLECTION_BUILD=OFF -DCAVE_BUILD_LAUNCHER=ON -DCAVE_GAMES=)
+  "-DPython3_EXECUTABLE=${PYTHON}" -DEVAC_COLLECTION_BUILD=OFF "-DEVAC_SDOJ_RUNTIME=${sdoj_build}/bin/rexruntime.dll" -DCAVE_BUILD_LAUNCHER=ON -DCAVE_GAMES=)
 run("${cmake}" --build "${build}" --parallel "${JOBS}")
 if(STAGE_LAUNCHER)
   foreach(ext exe pdb)

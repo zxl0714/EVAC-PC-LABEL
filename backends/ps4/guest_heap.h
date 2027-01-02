@@ -4,6 +4,7 @@
 #include <windows.h>
 #endif
 
+#include <array>
 #include <cstddef>
 #include <mutex>
 #include <unordered_map>
@@ -31,6 +32,10 @@ private:
     std::mutex mutex_;
     struct Allocation { void* base; std::size_t size, alignment; };
     std::unordered_map<void*, Allocation> allocations_;
+    // Only recycle host bookkeeping nodes. Guest blocks still go through
+    // AllocateBlock/FreeBlock and never remain live in this cache.
+    std::array<decltype(allocations_)::node_type, 64> spare_nodes_{};
+    std::size_t spare_count_{};
 };
 
 bool GuestHeapSelfTest();

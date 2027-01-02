@@ -10,6 +10,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 
 #ifdef _WIN32
 GuestHeap::GuestHeap() : heap_(HeapCreate(0, 0, 0)) {
@@ -63,7 +64,17 @@ void* GuestHeap::AllocateAligned(std::size_t size, std::size_t alignment) noexce
         const auto address = reinterpret_cast<std::uintptr_t>(base);
         auto* pointer = reinterpret_cast<void*>((address + alignment - 1) & ~(alignment - 1));
         try {
-            if (!allocations_.emplace(pointer, Allocation{base, size, alignment}).second) {
+            const Allocation entry{base, size, alignment};
+            bool inserted;
+            if (spare_count_) {
+                auto node = std::move(spare_nodes_[--spare_count_]);
+                node.key() = pointer;
+                node.mapped() = entry;
+                inserted = allocations_.insert(std::move(node)).inserted;
+            } else {
+                inserted = allocations_.emplace(pointer, entry).second;
+            }
+            if (!inserted) {
                 FreeBlock(base); return nullptr;
             }
         } catch (...) {
@@ -86,7 +97,11 @@ bool GuestHeap::Release(void* pointer) noexcept {
         if (allocation == allocations_.end() || !FreeBlock(allocation->second.base)) {
             return false;
         }
-        allocations_.erase(allocation);
+        if (spare_count_ < spare_nodes_.size()) {
+            spare_nodes_[spare_count_++] = allocations_.extract(allocation);
+        } else {
+            allocations_.erase(allocation);
+        }
         return true;
     } catch (...) {
         return false;
@@ -123,6 +138,19 @@ bool GuestHeapSelfTest() {
     auto* zero_a = heap.AllocateAligned(0, 128); auto* zero_b = heap.AllocateAligned(0, 128);
     check(zero_a && zero_b && zero_a != zero_b && heap.Release(zero_a) && heap.Release(zero_b), "zero_size_distinct_allocations");
     std::atomic<bool> threads_ok{true};
+    // Exercise both node reuse and overflow with a different alignment each pass.
+    std::array<void*, 96> batch{};
+    bool batch_ok = true;
+    for (std::size_t alignment : {16u, 256u, 4096u}) {
+        for (auto& block : batch) {
+            block = heap.AllocateAligned(37, alignment);
+            if (!block || reinterpret_cast<std::uintptr_t>(block) % alignment) { batch_ok = false; }
+        }
+        for (auto* block : batch) {
+            if (!heap.Release(block) || heap.Release(block)) { batch_ok = false; }
+        }
+    }
+    check(batch_ok, "reused_and_overflow_allocation_records");
     std::array<std::thread, 4> threads;
     for (auto& thread : threads) {
         thread = std::thread([&] {

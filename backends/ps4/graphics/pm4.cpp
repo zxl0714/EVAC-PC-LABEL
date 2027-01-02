@@ -27,6 +27,7 @@ Decoded Decode(std::span<const std::uint32_t> words, std::uint32_t offset) {
 }
 std::uint32_t RegisterOffset(const Packet& packet) { return packet.body.front() & 0xffffu; }
 namespace {
+template<bool record>
 Error Registers(const Packet& packet, RegisterBank& bank, std::uint32_t& writes) {
     if (packet.body.size() < 2) { return Error::BadSize; }
     const auto control = packet.body.front();
@@ -36,11 +37,13 @@ Error Registers(const Packet& packet, RegisterBank& bank, std::uint32_t& writes)
     if (control != first && !(packet.opcode==0x79 && packet.body.size()==2 &&
         ((control==0x10000242u) || (control==0x40000258u)))) return Error::RegisterRange;
     if (first >= bank.values.size() || packet.body.size() - 1 > bank.values.size() - first) { return Error::RegisterRange; }
+    if constexpr (!record) { return Error::None; }
     for (std::size_t i = 1; i < packet.body.size(); ++i) {
         const auto index = first + i - 1; bank.values[index] = packet.body[i]; bank.known[index] = true;
     }
     writes += static_cast<std::uint32_t>(packet.body.size() - 1); return Error::None;
 }
+template<bool record = true>
 Error Apply(const Packet& packet, Analysis& result) {
     if (packet.padding) { ++result.padding_packets; return Error::None; }
     if (packet.predicated) { return Error::UnsupportedFlags; }
@@ -98,9 +101,9 @@ Error Apply(const Packet& packet, Analysis& result) {
         result.last_acquire = MemoryAcquire{packet.body[0], std::uint64_t{packet.body[3]} << 8,
             std::uint64_t{packet.body[1]} << 8, packet.body[5]};
         ++result.acquires; return Error::None;
-    case 0x69: return Registers(packet, result.context, result.register_writes);
-    case 0x76: return Registers(packet, result.shader, result.register_writes);
-    case 0x79: return Registers(packet, result.uconfig, result.register_writes);
+    case 0x69: return Registers<record>(packet, result.context, result.register_writes);
+    case 0x76: return Registers<record>(packet, result.shader, result.register_writes);
+    case 0x79: return Registers<record>(packet, result.uconfig, result.register_writes);
     default: return Error::UnsupportedOpcode;
     }
 }
@@ -111,15 +114,24 @@ Error Advance(const Packet& packet, Analysis& state) {
     else { state.error = error; state.error_offset = packet.offset; }
     return error;
 }
-Analysis Analyze(std::span<const std::uint32_t> words) {
-    Analysis result;
+template<bool record>
+static Error Walk(std::span<const std::uint32_t> words, Analysis& result) {
     for (std::uint32_t offset = 0; offset < words.size();) {
         const auto decoded = Decode(words, offset);
         auto error = decoded.error;
-        if (error == Error::None) { error = Apply(decoded.packet, result); }
-        if (error != Error::None) { result.error = error; result.error_offset = offset; return result; }
+        if (error == Error::None) { error = Apply<record>(decoded.packet, result); }
+        if (error != Error::None) { result.error = error; result.error_offset = offset; return error; }
         ++result.packets; offset = decoded.next;
     }
+    return Error::None;
+}
+Error Validate(std::span<const std::uint32_t> words) {
+    Analysis scratch;
+    return Walk<false>(words, scratch);
+}
+Analysis Analyze(std::span<const std::uint32_t> words) {
+    Analysis result;
+    Walk<true>(words, result);
     return result;
 }
 std::uint32_t WriteHardware350(std::span<std::uint32_t> output, bool neo) {
@@ -439,6 +451,18 @@ bool SelfTest() {
     }
     check(stepped.Complete() && stepped.packets == 3 && depth_at_draw == 0x777 && stepped.context.Get(0x200) == 0x770,
           "ordered_execution_observes_draw_state_before_later_register_changes");
+    const auto same_validation = [](std::span<const std::uint32_t> words) {
+        for (std::size_t n = 0; n <= words.size(); ++n) {
+            const auto prefix = words.first(n);
+            if (Validate(prefix) != Analyze(prefix).error) { return false; }
+        }
+        return true;
+    };
+    check(same_validation(std::span(output).first(kHardware350Words)) && same_validation(ordered) &&
+          same_validation(unknown) && same_validation(predicated) && same_validation(reserved_header) &&
+          same_validation(bad_start) && same_validation(bad_end) && same_validation(wrong_index) &&
+          same_validation(bad_clear) && same_validation(wrong_wait) && same_validation(no_value),
+          "preflight_matches_journal_including_truncated_prefixes");
     std::printf("{\"event\":\"pm4_self_test\",\"passed\":%s}\n", passed ? "true" : "false"); return passed;
 }
 }

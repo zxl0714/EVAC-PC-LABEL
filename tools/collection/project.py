@@ -179,7 +179,8 @@ def audit_source(root=ROOT):
             total+=path.stat().st_size
             continue
         if (not path.is_file() or path.stat().st_size > 5 * 1024 * 1024 or
-                (path.suffix.lower() not in TEXT and name not in wsl_driver_sources and path.name not in
+                (path.suffix.lower() not in TEXT and name not in wsl_driver_sources and
+                 name != "launcher/sdoj_compat/v1.51.4.patch" and path.name not in
                  {'.gitignore', '.gitattributes', '.gitmodules', '.editorconfig',
                   '.clang-format', '.clang-tidy', 'LICENSE', 'COPYING', 'NOTICE', 'AUTHORS', 'makefile'})):
             raise ValueError(f'Unexpected source file: {name}')

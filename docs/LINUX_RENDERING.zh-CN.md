@@ -39,6 +39,7 @@ cerroverb 在游戏的 Direct3D 函数入口接管调用。Renut 经 plume 生�
 ```sh
 "./EVAC PC LABEL" --game espgaluda2
 EVAC_WAYLAND=1 "./EVAC PC LABEL" --game espgaluda2
+EVAC_VBLANK_ABSOLUTE=1 "./EVAC PC LABEL" --game espgaluda2
 EVAC_PRESENT_WAIT=1 "./EVAC PC LABEL" --game espgaluda2
 EVAC_LATE_INPUT=1 "./EVAC PC LABEL" --game futari
 ```
@@ -46,10 +47,13 @@ EVAC_LATE_INPUT=1 "./EVAC PC LABEL" --game futari
 | 开关 | 作用和限制 | 日志 |
 | --- | --- | --- |
 | `EVAC_WAYLAND` | 尝试 Wayland。已显式设置的 SDL 视频驱动可能优先。 | `SDL video driver` |
-| `EVAC_PRESENT_WAIT` | 限制呈现队列积压。提交下一帧前，按上一次成功提交的游戏画面 ID 最多等待 2 ms。连续三次超时或一次错误后停用，重建交换链时重置。驱动须同时支持 present_id 和 present_wait。Reflex 或 AMD Anti-Lag 已接管时跳过。 | `EVAC_PRESENT_WAIT active` |
-| `EVAC_LATE_INPUT` | 仅 G2 和虫姬二。以最近 16 个连续游戏帧中首次一号玩家轮询到 Swap 返回的最大间隔，加 3 ms 作为保留时间。余量为正时每个虚拟消隐周期最多请求延后一次，最多 2 ms。缺帧或缺少对应 Swap 时重新积累样本。线程调度可能令实际等待更长。 | `EVAC_LATE_INPUT active` |
+| `EVAC_VBLANK_ABSOLUTE` | 使用单调时钟的绝对截止时间。信号中断后继续等待原截止时间，醒来后仍校验游戏时钟。仅在精确定时开启时生效，调用失败后恢复相对休眠。 | `EVAC_VBLANK_ABSOLUTE active` |
+| `EVAC_PRESENT_WAIT` | 提交下一帧前，使用零超时查询上一个成功提交的游戏画面。每 300 次查询统计仍未显示的数量，驱动报错后停用至交换链重建。需要 present_id 和 present_wait 扩展，Reflex 或 AMD Anti-Lag 接管时跳过。 | `EVAC_PRESENT_WAIT active`、`pending` |
+| `EVAC_LATE_INPUT` | 只估算延后采样的风险，保持原有读键时机。仅限虫姬二和使用原始 Frame Delay 2 的 G2。启用 Reflex 或 AMD Anti-Lag 时跳过。 | `EVAC_LATE_INPUT simulation` |
 
-Swap 返回并不代表屏幕已经显示。输入预算依据是 CPU 侧时间估计，不能用它计算手柄到屏幕的总延迟。显示等待也不会修改原作模拟频率。
+输入实验取最近 16 个连续帧从首次 1P 轮询到 Swap 返回的最大耗时，再预留 3 ms。每帧假设最多延后 2 ms，用下一次轮询前的 Swap 核对上一帧是否仍有余量。`candidates` 表示有余量的预测数，`misses` 表示按实际耗时推算会错过截止时间的次数，`unknown` 表示无法配对的次数。缺帧、无效截止时间和明显偏离 60 Hz 的采样间隔会重新开始统计。
+
+Swap 返回不能代表画面已显示。零超时查询也无法提供精确显示时刻。上述诊断不改变虚拟刷新率，不会主动延后输入或等待画面显示。正式验证需在支持扩展的真机上分别测量按键到读键、提交、显示的时间，并覆盖 60、90、120 Hz 和切出恢复。
 
 ### 无游戏数据的窗口探测
 

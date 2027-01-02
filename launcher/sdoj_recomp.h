@@ -18,6 +18,11 @@ bool SdojRecompHasInputBackend(const fs::path& directory);
 std::string DetectSdojInputBackend();
 
 #ifdef _WIN32
+fs::path SdojCompatibleExecutable(const fs::path& root,const fs::path& program);
+constexpr unsigned SdojAutoScale(unsigned width,unsigned height) {
+  return width>=3840 && height>=2160 ? 3u : width>=2560 && height>=1440 ? 2u : 1u;
+}
+
 // Windows can expose the same controller through XInput and Raw Input.
 struct SdojControllers {
   unsigned xinput_pads{},hid_pads{};
@@ -89,13 +94,14 @@ inline LaunchSpec PrepareSdojRecomp(const fs::path& root,const Ini& ini,const fs
   const auto add=[&](std::string argument){launch.arguments.push_back(FromUtf8(argument).native());};
   // Only an explicit launcher override takes precedence over upstream settings.
 #ifdef _WIN32
-  // The native game draws at 720p. Scale before presentation on high-resolution
-  // displays, keeping upstream overrides and capping automatic scaling at 4K.
-  if(settings.fullscreen) {
-    const unsigned scale=desktop.width>=3840 && desktop.height>=2160 ? 3u :
-                         desktop.width>=2560 && desktop.height>=1440 ? 2u : 1u;
-    if(scale>1 && !SdojRecompHasRenderScale(launch.executable.parent_path()))
-      add("--resolution_scale="+std::to_string(scale));
+  // Keep the provider path for setup, configuration, saves and the working
+  // directory. Never request scaled rendering on an unverified runtime (#80).
+  const unsigned scale=settings.fullscreen?SdojAutoScale(desktop.width,desktop.height):1u;
+  const bool manual=SdojRecompHasRenderScale(launch.executable.parent_path());
+  if(scale>1 || manual) {
+    launch.compatibility_executable=SdojCompatibleExecutable(root,launch.executable);
+    if(!launch.compatibility_executable.empty() && scale>1 && !manual)
+      launch.compatibility_arguments.push_back(L"--resolution_scale="+std::to_wstring(scale));
   }
   const auto backend=SdojInputBackend(ini);
   if(!backend.empty())add("--input_backend="+backend);

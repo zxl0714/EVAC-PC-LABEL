@@ -12,6 +12,7 @@
 #include <rex/ui/windowed_app_context_sdl.h>
 
 #include <cstdlib>
+#include <vector>
 
 #include <SDL3/SDL.h>
 
@@ -96,6 +97,23 @@ void SDLWindowedAppContext::ProcessEvent(SDL_Event& event) {
     return;
   }
   switch (event.type) {
+#if REX_PLATFORM_GNU_LINUX
+    case SDL_EVENT_QUIT: {
+      // SDL converts SIGTERM into a quit event. Follow the same close path as
+      // the window manager. A close listener can destroy other windows too.
+      std::vector<SDL_WindowID> ids;
+      for (const auto& entry : windows_) ids.push_back(entry.first);
+      for (const auto id : ids) {
+        if (auto* window = GetWindow(id)) {
+          SDL_Event close{};
+          close.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+          close.window.windowID = id;
+          window->HandleWindowEvent(close);
+        }
+      }
+      break;
+    }
+#endif
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP: {
       if (WindowSDL* window = GetWindow(event.key.windowID)) {

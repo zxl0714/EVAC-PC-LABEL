@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <array>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -392,6 +393,33 @@ private:
     AmdGpu::Liverpool* liverpool;
     BufferCache& buffer_cache;
     PageManager& tracker;
+    // Only memoize exact page-table hits. Contents, layouts, usage tracking
+    // and subresource alias resolution still use the regular update path.
+    struct ImageLookup {
+        VAddr address;
+        u32 bytes;
+        Extent3D size;
+        vk::Format format;
+        AmdGpu::ImageType type;
+        bool exact;
+        ImageId id;
+
+        bool Matches(const ImageInfo& info, bool exact_fmt) const {
+            return id && address == info.guest_address && bytes == info.guest_size &&
+                   size == info.size && format == info.pixel_format && type == info.type &&
+                   exact == exact_fmt;
+        }
+    };
+    std::array<ImageLookup, 64> image_lookups{};
+    ImageLookup& LookupSlot(VAddr address) {
+        // Image addresses are 256-byte aligned. Mix the higher bits for tiled images.
+        return image_lookups[((address >> 8) * 11400714819323198485ull) >> 58];
+    }
+    struct SamplerLookup {
+        u64 hash;
+        SamplerId id;
+    };
+    std::array<SamplerLookup, 8> sampler_lookups{};
     PageTable page_table;
     Common::SlotVector<Image> slot_images;
     Common::SlotVector<ImageView> slot_image_views;

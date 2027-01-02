@@ -678,11 +678,15 @@ void ExternalLauncherControlsChecks() {
     cave::ShiftDirections<short>(1|4,true,0,-32768,32767,lx,ly,rx,ry);
     Require(!lx && !ly && rx==-32768 && ry==32767,"Xbox shifted diagonal");
   }
+  static_assert(cave::launcher::SdojAutoScale(1920,1080)==1 &&
+                cave::launcher::SdojAutoScale(2560,1440)==2 &&
+                cave::launcher::SdojAutoScale(3840,2160)==3);
   for(const auto dpi:{96u,144u,192u}) {
     const auto fullscreen=cave::launcher::PrepareSdojRecomp(fixture.root,
       Ini::Parse("[display]\nfullscreen=true\nwindow_width=1280\nwindow_height=720\n"),{},dpi,"default",{3840,2160});
     Require(fullscreen.request_windows_dpi_awareness &&
-            std::ranges::count(fullscreen.arguments,L"--resolution_scale=3")==1 &&
+            fullscreen.compatibility_executable.empty() && fullscreen.compatibility_arguments.empty() &&
+            std::ranges::count(fullscreen.arguments,L"--resolution_scale=3")==0 &&
             std::ranges::count(fullscreen.arguments,L"--window_width=3840")==1 &&
             std::ranges::count(fullscreen.arguments,L"--window_height=2160")==1,"Native fullscreen size");
   }
@@ -690,11 +694,11 @@ void ExternalLauncherControlsChecks() {
     Ini::Parse("[display]\nfullscreen=false\nwindow_width=1280\nwindow_height=720\n"),{},144,"default",{3840,2160});
   Require(std::ranges::count(windowed.arguments,L"--window_width=853")==1 &&
           std::ranges::count(windowed.arguments,L"--window_height=480")==1 &&
-          std::ranges::count(windowed.arguments,L"--resolution_scale=3")==0,"Windowed DPI size");
+          windowed.compatibility_arguments.empty() && std::ranges::count(windowed.arguments,L"--resolution_scale=3")==0,"Windowed DPI size");
   _putenv_s("REX_RESOLUTION_SCALE","1");
   const auto manual=cave::launcher::PrepareSdojRecomp(fixture.root,
     Ini::Parse("[display]\nfullscreen=true\n"),{},144,"default",{3840,2160});
-  Require(std::ranges::count(manual.arguments,L"--resolution_scale=3")==0,"Preserve explicit render scale");
+  Require(manual.compatibility_arguments.empty() && std::ranges::count(manual.arguments,L"--resolution_scale=3")==0,"Preserve explicit render scale");
   _putenv_s("REX_RESOLUTION_SCALE","");
   const auto original=fixture.root/"user-data/sdoj/default";
   const auto save=fs::path("1234567890ABCDEF/435A07E7/00000001/SYSTEM.DAT/SYSTEM.DAT");

@@ -735,9 +735,15 @@ int Render(Handle handle, const RenderBuffer* buffers, unsigned count, const voi
                 ++active_sources; std::fill(mix.begin(), mix.end(), 0);
                 VoiceRef source{rack, &voice, &sampler};
                 unsigned rendered{};
-                for (; rendered < frames && ReadyPcm(source, caller); ++rendered) {
-                    if (!sampler.pcm.Mix(mix.subspan(rendered * 2, 2), 2, rate)) { lock.unlock(); UnsupportedApi("native_ngs2_pcm_mix_invariant", index, caller); }
-                    ++voice.cursor;
+                // The graph is locked for the grain. Gain, pitch and lookahead
+                // only need refreshing when crossing a queued PCM block.
+                while (rendered < frames && ReadyPcm(source, caller)) {
+                    std::size_t mixed{};
+                    if (!sampler.pcm.Mix(mix.subspan(rendered * 2), 2, rate, mixed) || !mixed) {
+                        lock.unlock(); UnsupportedApi("native_ngs2_pcm_mix_invariant", index, caller);
+                    }
+                    rendered += static_cast<unsigned>(mixed);
+                    voice.cursor += mixed;
                 }
                 if (rendered < frames && voice.state && !sampler.complete) { ++starved_sources; starved_frames += frames - rendered; }
                 if (sampler.active && !sampler.pcm.Playing() && sampler.queued.empty() && sampler.complete) {
@@ -746,16 +752,24 @@ int Render(Handle handle, const RenderBuffer* buffers, unsigned count, const voi
                 }
                 if (!voice.destination || !master->state || master->paused) { continue; }
                 if (voice.destination != master_handle) { lock.unlock(); UnsupportedApi("sceNgs2SystemRender_route_profile", voice.destination, caller); }
-                for (unsigned frame = 0; frame < frames; ++frame) {
-                    for (unsigned channel = 0; channel < output.channels; ++channel) {
+                // Resolve the route once per channel. Most eight-channel
+                // outputs only receive this voice on the front pair.
+                for (unsigned channel = 0; channel < output.channels; ++channel) {
+                    const auto weight = [&](unsigned input) {
+                        const auto at = channel * voice.channels + input;
+                        if (voice.port_matrix >= 0 && voice.matrix_count) {
+                            return at < voice.matrix_count ? voice.matrix[at] : 0.0f;
+                        }
+                        return channel == input ? 1.0f : 0.0f;
+                    };
+                    const auto left = weight(0);
+                    const auto right = voice.channels == 2 ? weight(1) : 0.0f;
+                    if (left == 0 && right == 0) { continue; }
+                    for (unsigned frame = 0; frame < rendered; ++frame) {
                         auto* target = static_cast<std::byte*>(output.buffer) + (std::size_t{frame} * output.channels + channel) * 4;
                         float previous; std::memcpy(&previous, target, 4);
-                        double sample_value{};
-                        for (unsigned input = 0; input < voice.channels; ++input) {
-                            const auto at = channel * voice.channels + input;
-                            const auto weight = voice.port_matrix >= 0 && voice.matrix_count ? (at < voice.matrix_count ? voice.matrix[at] : 0.0f) : (channel == input ? 1.0f : 0.0f);
-                            sample_value += static_cast<double>(mix[frame * 2 + input]) * weight;
-                        }
+                        double sample_value = static_cast<double>(mix[frame * 2]) * left;
+                        sample_value += static_cast<double>(mix[frame * 2 + 1]) * right;
                         const double sum = previous + sample_value * voice.port_gain * master->gains[channel];
                         const double limit = (std::numeric_limits<float>::max)();
                         const auto sample = static_cast<float>(std::clamp(sum, -limit, limit));

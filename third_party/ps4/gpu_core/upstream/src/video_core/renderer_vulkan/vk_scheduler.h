@@ -94,6 +94,9 @@ struct StencilOps {
     }
 };
 struct DynamicState {
+    // Invalidate on command buffer changes and after helper blits.
+    vk::Pipeline graphics_pipeline{};
+
     struct {
         bool viewports : 1;
         bool scissors : 1;
@@ -170,6 +173,7 @@ struct DynamicState {
 
     /// Invalidates all dynamic state to be flushed into the next command buffer.
     void Invalidate() {
+        graphics_pipeline = nullptr;
         std::memset(&dirty_state, 0xFF, sizeof(dirty_state));
     }
 
@@ -403,6 +407,13 @@ public:
     /// Returns the current pipeline dynamic state tracking.
     DynamicState& GetDynamicState() {
         return dynamic_state;
+    }
+
+    void BindGraphicsPipeline(vk::Pipeline pipeline) {
+        if (dynamic_state.graphics_pipeline != pipeline) {
+            CommandBuffer().bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline);
+            dynamic_state.graphics_pipeline = pipeline;
+        }
     }
 
     /// Returns the current command buffer.

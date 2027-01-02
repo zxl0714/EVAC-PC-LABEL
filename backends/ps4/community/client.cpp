@@ -434,7 +434,15 @@ struct Client::Impl {
                 std::optional<Job> job;
                 {
                     std::unique_lock lock(gate);
-                    if (jobs.empty()) { wake.wait_for(lock, std::chrono::milliseconds(250), [&] { return stopping || !jobs.empty(); }); }
+                    if (jobs.empty()) {
+                        // Jobs and shutdown notify wake. Only queued deliveries
+                        // need the short maintenance interval between handshakes.
+                        auto deadline = health_due;
+                        if (!outbox.pending.empty() || round_count.load()) {
+                            deadline = (std::min)(deadline, Clock::now() + std::chrono::milliseconds(250));
+                        }
+                        wake.wait_until(lock, deadline, [&] { return stopping || !jobs.empty(); });
+                    }
                     if (stopping) { return; }
                     if (!jobs.empty()) { job.emplace(std::move(jobs.front())); jobs.pop_front(); }
                 }

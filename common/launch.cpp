@@ -219,14 +219,26 @@ bool ChildProcess::RequestedWindowClose(const fs::path& root,std::string_view ga
 void ChildProcess::Wait() const {if (handle_ && WaitForSingleObject(handle_,INFINITE)==WAIT_FAILED) WinError("Wait for game process");}
 ChildProcess StartGame(const LaunchSpec& spec,const fs::path& working_directory) {
   if (GameIsRunning(spec.paths.root)) throw std::runtime_error("A game is already running from this collection");
-  std::wstring command=QuoteArgument(spec.executable.native());
-  for (const auto& argument:spec.arguments) command+=L" "+QuoteArgument(argument);
-  if (command.size()>=32767) throw std::runtime_error("Game command line is too long");
   STARTUPINFOW startup{};startup.cb=sizeof(startup);PROCESS_INFORMATION process{};
   auto environment=GameEnvironment(spec);
-  const auto& directory=working_directory.empty()?spec.paths.root:working_directory;
-  if (!CreateProcessW(spec.executable.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW|CREATE_UNICODE_ENVIRONMENT,
-                      environment.empty()?nullptr:environment.data(),directory.c_str(),&startup,&process)) WinError("Start selected game");
+  auto create=[&](const fs::path& program,const fs::path& directory,bool adapted) {
+    std::wstring command=QuoteArgument(program.native());
+    for(const auto& argument:spec.arguments)command+=L" "+QuoteArgument(argument);
+    if(adapted)for(const auto& argument:spec.compatibility_arguments)command+=L" "+QuoteArgument(argument);
+    if(command.size()>=32767) {
+      if(adapted)return false;
+      throw std::runtime_error("Game command line is too long");
+    }
+    return CreateProcessW(program.c_str(),command.data(),nullptr,nullptr,FALSE,
+                          CREATE_NO_WINDOW|CREATE_UNICODE_ENVIRONMENT,
+                          environment.empty()?nullptr:environment.data(),directory.c_str(),
+                          &startup,&process)!=FALSE;
+  };
+  // Retry only a failed CreateProcess, never a game which has started.
+  const bool adapted=!spec.compatibility_executable.empty() &&
+                     create(spec.compatibility_executable,spec.executable.parent_path(),true);
+  if(!adapted && !create(spec.executable,working_directory.empty()?spec.paths.root:working_directory,false))
+    WinError("Start selected game");
   CloseHandle(process.hThread);
   return ChildProcess(process.hProcess,process.dwProcessId);
 }

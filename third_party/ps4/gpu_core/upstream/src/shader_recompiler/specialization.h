@@ -98,9 +98,10 @@ struct StageSpecialization {
         info_.fetch_buffers.clear();
         if (info_.sw_stage == SwStage::Vertex && Gcn::ParseFetchShader(info_, fetch_shader_data)) {
             // Specialize shader on VS input number types to follow spec.
-            for (const auto& desc : fetch_shader_data.attributes) {
-                const auto sharp = desc.GetSharp(info_);
-                info_.fetch_buffers.push_back(sharp);
+            fetch_shader_data.ReadVertexBuffers(info_);
+            for (size_t i = 0; i < fetch_shader_data.attributes.size(); ++i) {
+                const auto& desc = fetch_shader_data.attributes[i];
+                const auto& sharp = info_.fetch_buffers[i];
                 auto& spec = vs_attribs.emplace_back();
                 if (!sharp) {
                     continue;
@@ -115,7 +116,6 @@ struct StageSpecialization {
                 spec.num_class = AmdGpu::GetNumberClass(sharp.GetNumberFmt());
                 spec.dst_select = sharp.DstSelect();
             }
-            info_.fetch_buffers_valid = true;
         }
         u32 binding{};
         ForEachSharp(binding, buffers, info->buffers,

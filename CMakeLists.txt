@@ -90,6 +90,8 @@ if(CAVE_BUILD_LAUNCHER)
   # resource when source image bytes change, even if the RC text is identical.
   set_source_files_properties("${CMAKE_BINARY_DIR}/include/artwork.rc" PROPERTIES OBJECT_DEPENDS "${LAUNCHER_ART}")
   add_executable(cave_launcher WIN32 launcher/main.cpp launcher/sdoj_playback.cpp games/sdoj/community/replay_format.cpp launcher/library_view.cpp launcher/game_page.cpp launcher/online_catalogue.cpp launcher/rankings.cpp launcher/settings_page.cpp launcher/input_settings.cpp launcher/sdoj_recomp.cpp "${CMAKE_BINARY_DIR}/include/artwork.rc" "${CMAKE_BINARY_DIR}/include/artwork.h")
+  include(launcher/sdoj_compat/embed.cmake)
+  evac_sdoj_runtime(cave_launcher)
   target_compile_definitions(cave_launcher PRIVATE QT_NO_KEYWORDS)
   include(cmake/LauncherFonts.cmake)
   evac_launcher_fonts(cave_launcher)

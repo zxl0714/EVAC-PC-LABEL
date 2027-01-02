@@ -1,0 +1,19 @@
+[[midasm_hook]]
+address = 0x82199634
+name = "FutariTrainingMenu"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x82195D28
+name = "FutariTrainingRefresh"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x821963AC
+name = "FutariTrainingChange"
+registers = ["context", "memory"]
+
+[[midasm_hook]]
+address = 0x821BCB50
+name = "FutariTrainingHelp"
+registers = ["context", "memory"]

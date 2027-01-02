@@ -15,6 +15,12 @@ struct LaunchSpec {
   std::string controller_mapping_hint;
   bool request_windows_dpi_awareness{};
   std::string community_context{};
+#ifdef _WIN32
+  // Optional provider-specific executable. The original working directory and
+  // base arguments remain valid if Windows cannot create the adapted process.
+  fs::path compatibility_executable{};
+  std::vector<std::wstring> compatibility_arguments{};
+#endif
 };
 // Prepare optional title updates for a player launch, then inspect the result.
 Inspection InspectLaunchData(const Game& game, const fs::path& root, const fs::path& data,

@@ -168,12 +168,14 @@ NativeHostOperationScope::NativeHostOperationScope(const char* name, const char*
         std::uint64_t detail, const void* caller, bool enabled, NativeHostAllocationKind allocation) noexcept
     : name_(name), category_(category), detail_(detail), caller_(caller), enabled_(enabled), allocation_(allocation) {
     if (enabled_) {
-        kt::diagnostics::PreserveHostErrors preserve;
+        // Counts-only allocations touch only the startup flag and thread-local
+        // counters. Preserve host errors around clock and logging calls.
         category_index_ = CategoryIndex(category_);
         counts_only_ = !allocation_timing.AcquireFull() && category_index_ == 0;
         ++frame_counters.depth;
         began_submission_ = frame_counters.previous_submission;
         if (!counts_only_) {
+            kt::diagnostics::PreserveHostErrors preserve;
             outer_ = frame_counters.timed_depth++ == 0;
             began_ = std::chrono::steady_clock::now();
         }
@@ -181,7 +183,6 @@ NativeHostOperationScope::NativeHostOperationScope(const char* name, const char*
 }
 NativeHostOperationScope::~NativeHostOperationScope() noexcept {
     if (!enabled_) { return; }
-    kt::diagnostics::PreserveHostErrors preserve;
     --frame_counters.depth;
     if (began_submission_ != frame_counters.previous_submission && frame_counters.values.cross_boundary != UINT64_MAX) {
         ++frame_counters.values.cross_boundary;
@@ -190,6 +191,7 @@ NativeHostOperationScope::~NativeHostOperationScope() noexcept {
         frame_counters.values.Add(0, Clock::duration::zero(), false, allocation_);
         return;
     }
+    kt::diagnostics::PreserveHostErrors preserve;
     const auto finished = std::chrono::steady_clock::now();
     const auto completed = Microseconds(finished), began = Microseconds(began_);
     --frame_counters.timed_depth;

@@ -4,8 +4,8 @@
 #include <cstring>
 #include <string_view>
 
+#include "menu_language.h"
 namespace futari::menu {
-inline bool enabled=false;
 struct Label {
     std::uint32_t fingerprint, size;
     std::string_view text;

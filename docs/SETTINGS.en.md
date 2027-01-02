@@ -8,6 +8,8 @@ Open the gear at the top right. **Display** offers borderless fullscreen and 16:
 
 For DonPachi Recomp and DoDonPachi Recomp, the display selector offers **Windowed** and **Fullscreen**. Each game sets its own window size. After editing `config.ini`, press **F5** in the launcher to reload the settings and check the game data again.
 
+On Windows, EVAC automatically uses 1× at 1080p, 2× at 1440p and 3× at 4K in fullscreen with the verified eandis 1.51.4 release of SaiDaiOuJou. The pause fix runs from a separate cache and keeps your settings, saves and replays in their original locations. Manual scale overrides take precedence. If the version does not match or the cache is unavailable, EVAC uses the original program and its rendering settings.
+
 The launcher checks the selected game first and updates each card as its background check finishes. Selecting an unchecked game moves it to the next slot. You can launch a ready game while other checks are pending. Switching between checked games does not rescan the library. Press **F5** after changing game files outside the launcher. Built-in runtimes still verify the selected game at launch and reuse cached SHA-256 results for unchanged files.
 
 The launcher remembers its window size when closed and fits it within the available screen area when the display resolution or scaling changes.

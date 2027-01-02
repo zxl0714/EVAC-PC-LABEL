@@ -1039,7 +1039,7 @@
     },
     {
       "path": "src/shader_recompiler/info.h",
-      "sha256": "6deaefb994cd3427a90f3aeecca02fca72383ce65a6d9e5b4dc6ba59bbcd768a",
+      "sha256": "688eb232516341183cdbc25ab61255cfe2353885a95de9f9c04cb1d7cfc07ed8",
       "reason": "Keep current-draw vertex fetch descriptors for specialization and binding; retire the snapshot on input refresh."
     },
     {
@@ -1060,7 +1060,7 @@
     },
     {
       "path": "src/video_core/renderer_vulkan/vk_rasterizer.cpp",
-      "sha256": "964c4ed7b91afcdc96c1131aae2a28e3fa3d1444273305977cd4008d73bca88b",
+      "sha256": "8057eafa51c50968bc732543ba4a3d22c2528a3044e2498e2a1a7c1dab4ec158",
       "description": "Use host-owned register state and memory integration, record real draw/dispatch counters and opt-in batch draw-stage timings, and compile compute shaders normally rather than using title-specific HLE or emulator debug/allocator singletons."
     },
     {
@@ -1081,12 +1081,12 @@
     },
     {
       "path": "src/shader_recompiler/frontend/fetch_shader.h",
-      "sha256": "50cfedb2b98d85fca0af7a68c129ad3a256c74ef2c52093a02576e224367004d",
+      "sha256": "f6a7079c18d8ab6eddc791d8e00273ef7130dc3dd9925f5b5c29537bdef5703a",
       "reason": "Owned bounded fetch-shader reads through the native coherent memory bridge"
     },
     {
       "path": "src/shader_recompiler/frontend/fetch_shader.cpp",
-      "sha256": "05d59c983d4767f94f4e435c71b2884f8223294d96e1957bb6baf2b69e02fc10",
+      "sha256": "aa7c2b7edc915e234ac69000654e4471d60d8b071de45be0675cea2e42096623",
       "reason": "Reread bounded live fetch instructions, then reuse decoding only on exact owned-byte equality in a bounded cache; retain growth, shortening and invalid-instruction checks."
     },
     {
@@ -1101,7 +1101,7 @@
     },
     {
       "path": "src/video_core/renderer_vulkan/vk_scheduler.h",
-      "sha256": "a1dfc653c2db9ae3da100ae3a37234a7c1ec881de3170d045163dd7fc58d8efa",
+      "sha256": "571ae7dd23f841472569cf5a6794a610d8892c057a762d57ed75f5b9ecc1af85",
       "description": "Declare the completed-prefix wait and mutex-protected issued/completed serials with a completion CV that outlives its runner. Keep the submitted-work callback barrier, current-command callbacks and read-only driver query count for mechanism tests."
     },
     {
@@ -1121,7 +1121,7 @@
     },
     {
       "path": "src/shader_recompiler/specialization.h",
-      "sha256": "1be5a52f393d0ed5367fae2c8d2f5f1855caeea1490a033e5059d00d32399d24",
+      "sha256": "0d5ea59f504f5175537bab9a57900ce403610be1a04a4461f605122ab8016b0b",
       "reason": "Read current vertex fetch descriptors once per specialization and share that draw snapshot with vertex binding."
     },
     {
@@ -1133,6 +1133,16 @@
       "path": "src/video_core/host_shaders/tiling.comp",
       "sha256": "932fc301398c6e0520f8e077ea90fe0f4a6e092a8ad7c9326a625b45729f684d",
       "description": "Support NEO alternate 16-pipe P16 tiling using pinned AMD AddrLib equations."
+    },
+    {
+      "path": "src/video_core/texture_cache/texture_cache.cpp",
+      "sha256": "5e99f9842413afac954d23d80b4c46de4dce5502be2ce68a62b7762f20b9a4af",
+      "reason": "Invalidate cached texture lookups when registered image state changes."
+    },
+    {
+      "path": "src/video_core/texture_cache/texture_cache.h",
+      "sha256": "7dd661cc92b98ba5eeee4f7f84284b290d679aa93a561f089d4a514730d5a5a1",
+      "reason": "Invalidate cached texture lookups when registered image state changes."
     }
   ]
 }

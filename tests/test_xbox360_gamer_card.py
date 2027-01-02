@@ -16,8 +16,8 @@ class GamerCardContracts(unittest.TestCase):
 
     def test_cancelled_guide_not_exposed(self):
         self.assertNotIn('keyboard_guide', (ROOT / 'common/settings.h').read_text())
-        self.assertNotIn('guide =', (ROOT / 'config/default.ini').read_text())
-        self.assertNotIn('guide_dialog', (ROOT / 'backends/xbox360/host.cpp').read_text())
+        self.assertNotIn('guide =', (ROOT / 'config/default.ini').read_text(encoding='utf-8'))
+        self.assertNotIn('guide_dialog', (ROOT / 'backends/xbox360/host.cpp').read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__':

@@ -5020,7 +5020,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         events = [json.loads(line) for line in result.stdout.splitlines()]
         checks = [e for e in events if e['event'] == 'libc_memory_self_test_case']
-        self.assertEqual(len(checks), 34)
+        self.assertEqual(len(checks), 38)
         self.assertTrue(all(e['passed'] for e in checks))
 
     def test_atof_sysv_double_return_range_errno_and_exact_namespace(self):
@@ -5937,7 +5937,7 @@ class RuntimeTests(unittest.TestCase):
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         cases = [event for line in result.stdout.splitlines() if (event := json.loads(line))['event'] == 'heap_self_test_case']
-        self.assertEqual(len(cases), 10)
+        self.assertEqual(len(cases), 11)
         self.assertTrue(all(event['passed'] for event in cases))
 
     def test_memalign_global_normalization_free_and_errno(self):

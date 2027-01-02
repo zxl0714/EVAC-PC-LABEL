@@ -152,6 +152,12 @@ enum class SubmitResult { Completed, CloseRequested };
             std::vector<std::uint32_t> words(sizes[index] / 4);
             if (!SnapshotDirect(addresses[index], words)) { UnsupportedApi("native_gnm_submit_unregistered_dcb", addresses[index], caller); }
             if (observe) { PrintWords("dcb", index, addresses[index], words); }
+            // Only diagnostics need a separate register image. On error, run
+            // the full journal for the original offset and diagnostic dump.
+            if (!log_frame && kt::gfx::pm4::Validate(words) == kt::gfx::pm4::Error::None) {
+                streams.push_back(std::move(words));
+                continue;
+            }
             const auto journal = kt::gfx::pm4::Analyze(words);
             log_started = Clock::now();
             if (log_frame || !journal.Complete()) NativeLogf("{\"event\":\"native_gnm_submit_journal\",\"index\":%u,\"bytes\":%u,\"packets\":%u,\"draws\":%u,\"complete\":%s,\"error\":%u,\"error_offset\":%u,\"error_header\":\"0x%x\",\"gpu_executed\":false}\n",
@@ -282,11 +288,21 @@ int KT_SYSV SubmitDone() {
 std::uint32_t KT_SYSV Hardware350(std::uint32_t* output, std::uint32_t capacity) {
     const auto caller = __builtin_return_address(0);
     if (capacity < kt::gfx::pm4::kHardware350Words || !output || reinterpret_cast<std::uintptr_t>(output) % alignof(std::uint32_t)) { return 0; }
-    std::array<std::uint32_t, kt::gfx::pm4::kHardware350Words> commands{};
-    const auto size = kt::gfx::pm4::WriteHardware350(commands,GetNativeProfile().neo);
-    const auto analysis = kt::gfx::pm4::Analyze(commands);
+    // These two immutable command templates contain no guest addresses.
+    // Never cache the caller's output, which the game can edit before submit.
+    struct Init {
+        std::array<std::uint32_t, kt::gfx::pm4::kHardware350Words> words{};
+        std::uint32_t size;
+        kt::gfx::pm4::Analysis analysis;
+        explicit Init(bool neo) : size(kt::gfx::pm4::WriteHardware350(words, neo)),
+                                  analysis(kt::gfx::pm4::Analyze(words)) {}
+    };
+    static const Init base(false), neo(true);
+    const auto& init = GetNativeProfile().neo ? neo : base;
+    const auto& analysis = init.analysis;
+    const auto size = init.size;
     if (!size || !analysis.Complete()) { UnsupportedApi("native_gnm_init_sequence_invalid", analysis.error_offset, caller); }
-    std::memcpy(output, commands.data(), sizeof(commands));
+    std::memcpy(output, init.words.data(), sizeof(init.words));
     draft = {reinterpret_cast<std::uintptr_t>(output), capacity};
     static std::atomic_flag traced = ATOMIC_FLAG_INIT;
     if (!traced.test_and_set()) {

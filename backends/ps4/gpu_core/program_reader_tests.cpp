@@ -74,6 +74,9 @@ unsigned TestProgramReader() {
     auto info = memory.Info(); info.shader_hash = 74; memory.Info(info);
     const auto new_metadata = ReadProgram(base, user);
     check(new_metadata.hash != second.hash, "Current shader metadata was not reread");
+    info.type = 2; memory.Info(info);
+    const auto new_type = ReadProgram(base, user);
+    check(new_type.hash != new_metadata.hash, "Shader type change was hidden by identical instructions");
     memory.Program(96); const auto before_growth = memory.reads; const auto grown = ReadProgram(base, user);
     check(grown.code.size() == 24 && memory.reads == before_growth + 3, "Growing live code did not trigger a bounded full reread");
     memory.Program(16); const auto before_shrink = memory.reads; const auto failures = memory.failures;
@@ -201,6 +204,44 @@ unsigned TestProgramReader() {
     check(first_spec.vs_attribs.size() == 1 && fetch_info.fetch_buffers_valid &&
           fetch_info.fetch_buffers.size() == 1 && fetch_info.fetch_buffers[0].base_address == base + 1024,
           "Vertex specialization must publish its current descriptor snapshot");
+    {
+        Shader::Gcn::FetchShaderData group;
+        group.attributes.push_back({.sgpr_base = 2});
+        group.attributes.push_back({.sgpr_base = 2, .dword_offset = 4, .inst_offset = 8});
+        std::memcpy(fetch_memory.bytes.data() + 528, descriptor.data(), 16);
+        fetch_memory.readable.back().second = 32;
+        const auto reads_before = fetch_memory.reads;
+        group.ReadVertexBuffers(fetch_info);
+        check(fetch_memory.reads == reads_before + 1 &&
+              fetch_info.fetch_buffers[1].base_address == base + 1032,
+              "Adjacent fetch descriptors must share a read and retain per-attribute offsets");
+        fetch_memory.readable.back().second = 16;
+        fetch_memory.readable.push_back({descriptor_address + 16, 16});
+        const u32 new_address = base + 2048;
+        std::memcpy(fetch_memory.bytes.data() + 528, &new_address, 4);
+        group.ReadVertexBuffers(fetch_info);
+        check(fetch_info.fetch_buffers[1].base_address == new_address + 8,
+              "Separate adjacent mappings must fall back to live individual descriptor reads");
+        fetch_memory.readable.pop_back();
+        check(rejects([&] { group.ReadVertexBuffers(fetch_info); }) &&
+                  !fetch_info.fetch_buffers_valid,
+              "A missing second descriptor must not silently reuse old data");
+        group.attributes[1].dword_offset = 8;
+        fetch_memory.readable.push_back({descriptor_address + 32, 16});
+        std::memcpy(fetch_memory.bytes.data() + 544, descriptor.data(), 16);
+        const auto before_gap = fetch_memory.reads;
+        group.ReadVertexBuffers(fetch_info);
+        check(fetch_memory.reads == before_gap + 2 &&
+                  fetch_info.fetch_buffers[1].base_address == base + 1032,
+              "A gap between descriptors must not be read speculatively");
+        fetch_memory.readable.pop_back();
+        fetch_user[10] = 43;
+        fetch_info.RefreshFlatBuf();
+        check(fetch_info.flattened_ud_buf[10] == 43 && !fetch_info.fetch_buffers_valid,
+              "Direct user-data refresh must read changed registers and invalidate vertex buffers");
+        fetch_user[10] = 0;
+        fetch_info.RefreshFlatBuf();
+    }
     const auto before_repeat = fetch_memory.reads;
     const Shader::StageSpecialization repeated_spec(fetch_info, runtime, {}, {});
     check(first_spec == repeated_spec && fetch_memory.reads >= before_repeat + 2,

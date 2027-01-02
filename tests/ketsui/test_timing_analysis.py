@@ -14,6 +14,38 @@ SPEC.loader.exec_module(TIMING)
 
 
 class TimingAnalysisTests(unittest.TestCase):
+    def test_window_present_stages_and_clock_filter(self):
+        sample = dict(event='native_gpu_window_present', began_clock_us=10, retired_clock_us=11,
+                      acquired_clock_us=13, recorded_clock_us=16, submitted_clock_us=20,
+                      queued_clock_us=25, clock_us=26)
+        report = self.report([sample, dict(sample, clock_us=60), dict(sample, recorded_clock_us=9),
+                              dict(sample, queued_clock_us=True)], to_clock_us=30)
+        timing = report['window_present']['timing']
+        self.assertEqual(timing['total_us']['count'], 1)
+        self.assertEqual(timing['total_us']['max_us'], 15)
+        self.assertEqual(timing['queue_us']['max_us'], 5)
+        self.assertEqual(report['counts']['invalid_window_present_samples'], 2)
+        self.assertEqual(report['counts']['outside_clock_window_samples'], 1)
+
+    def test_present_cannot_finish_before_queue(self):
+        sample = dict(event='native_gpu_window_present', began_clock_us=100, retired_clock_us=101,
+                      acquired_clock_us=102, recorded_clock_us=103, submitted_clock_us=104,
+                      queued_clock_us=105, clock_us=50)
+        report = self.report([sample], to_clock_us=60)
+        self.assertEqual(report['counts']['invalid_window_present_samples'], 1)
+        self.assertEqual(report['window_present']['timing']['total_us']['count'], 0)
+        report = self.report([dict(sample, clock_us=105)])
+        self.assertEqual(report['window_present']['timing']['total_us']['count'], 1)
+
+    def test_only_selected_software_gpu_is_reported(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'trace.log'
+            path.write_text('gpu_core[2] GPU candidate: Discrete\n'
+                            'gpu_core[2] vk_instance.cpp:757 GPU_Model: llvmpipe (LLVM)\n', encoding='utf-8')
+            report = TIMING.analyze(path)['window_present']
+        self.assertEqual(report['gpu_models'], ['llvmpipe (LLVM)'])
+        self.assertEqual(report['software_renderers'], report['gpu_models'])
+
     def command_frame(self, **changes):
         stages = dict(duration_us=1000, draw_us=300, acquire_us=500, prefetch_us=50,
                       flush_us=100, other_us=50, acquires=2, prefetches=1)

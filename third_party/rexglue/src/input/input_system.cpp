@@ -22,7 +22,6 @@
 #ifdef __linux__
 #include <rex/input/late_sample.h>
 #include <rex/graphics/frame_timing.h>
-#include <thread>
 #endif
 #include <rex/input/input_driver.h>
 #include <rex/input/input_system.h>
@@ -81,19 +80,18 @@ void PublishGuestVblankDeadlineMicros(uint64_t deadline) {
 namespace {
 std::atomic<bool> late_enabled{};
 std::atomic<uint64_t> swap_end{};
-std::atomic<uint64_t> sampled_frame{UINT64_MAX};
-void DelayFirstPoll() {
-  const auto frame = GuestInputFrame();
-  if (sampled_frame.exchange(frame, std::memory_order_relaxed) == frame) return;
-  thread_local LateSampleBudget budget;
-  const auto now = graphics::FrameTiming::NowMicros();
-  const auto deadline = GuestVblankDeadlineMicros();
-  const auto delay = budget.Begin(frame, now, deadline, swap_end.load(std::memory_order_acquire));
-  if (delay && GuestInputFrame() == frame && GuestVblankDeadlineMicros() == deadline) {
-    std::this_thread::sleep_until(std::chrono::steady_clock::time_point(
-        std::chrono::microseconds(now + delay)));
+FirstPollHistory history;
+void MeasureFirstPoll() {
+  LateSampleSimulation::Stats stats;
+  if (history.Record([](LateSampleSimulation& simulation) {
+        const auto frame = GuestInputFrame();
+        return simulation.Observe(frame, graphics::FrameTiming::NowMicros(),
+                                  GuestVblankDeadlineMicros(),
+                                  swap_end.load(std::memory_order_acquire));
+      }, stats)) {
+    REXLOG_INFO("EVAC_LATE_INPUT simulation polls={} candidates={} misses={} unknown={}",
+                stats.polls, stats.candidates, stats.misses, stats.unknown);
   }
-  budget.Sampled(graphics::FrameTiming::NowMicros());
 }
 }
 void EnableLateSampling(bool enabled) {
@@ -179,8 +177,7 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
     return X_ERROR_BAD_ARGUMENTS;
   }
 #ifdef __linux__
-  // Never sleep with the driver state lock held.
-  if (user_index == 0 && late_enabled.load(std::memory_order_acquire)) DelayFirstPoll();
+  if (user_index == 0 && late_enabled.load(std::memory_order_acquire)) MeasureFirstPoll();
 #endif
   // Serialize polling and publication. Each guest controller has one packet
   // sequence for its visible merged state, not the max of unrelated devices.

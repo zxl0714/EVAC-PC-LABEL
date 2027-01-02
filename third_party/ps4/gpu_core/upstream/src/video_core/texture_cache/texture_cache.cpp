@@ -518,38 +518,45 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
     const auto& info = desc.info;
     ASSERT(info.guest_address != 0);
 
-    SmallVector<ImageId, 8> image_ids;
-    ForEachImageInRegion(info.guest_address, info.guest_size,
-                         [&](ImageId image_id, Image& image) { image_ids.push_back(image_id); });
-
+    // An exact match must start on the first page. Keep the same last-match
+    // ordering within that page and scan the full range only for aliases.
     ImageId image_id{};
-
-    // Check for a perfect match first
-    for (const auto& cache_id : image_ids) {
-        auto& cache_image = slot_images[cache_id];
-        if (cache_image.info.guest_address != info.guest_address) {
-            continue;
+    auto& lookup = LookupSlot(info.guest_address);
+    if (lookup.Matches(info, exact_fmt)) {
+        image_id = lookup.id;
+    } else {
+        ForEachImageWithAddress(info.guest_address, [&](ImageId cache_id, Image& cache_image) {
+            if (cache_image.info.guest_address != info.guest_address) {
+                return;
+            }
+            if (cache_image.info.guest_size != info.guest_size) {
+                return;
+            }
+            if (cache_image.info.size != info.size) {
+                return;
+            }
+            if (!IsVulkanFormatCompatible(cache_image.info.pixel_format, info.pixel_format) ||
+                (cache_image.info.type != info.type && info.size != Extent3D{1, 1, 1})) {
+                return;
+            }
+            if (exact_fmt && info.pixel_format != cache_image.info.pixel_format) {
+                return;
+            }
+            image_id = cache_id;
+        });
+        if (image_id) {
+            lookup = {info.guest_address, info.guest_size, info.size, info.pixel_format,
+                      info.type, exact_fmt, image_id};
         }
-        if (cache_image.info.guest_size != info.guest_size) {
-            continue;
-        }
-        if (cache_image.info.size != info.size) {
-            continue;
-        }
-        if (!IsVulkanFormatCompatible(cache_image.info.pixel_format, info.pixel_format) ||
-            (cache_image.info.type != info.type && info.size != Extent3D{1, 1, 1})) {
-            continue;
-        }
-        if (exact_fmt && info.pixel_format != cache_image.info.pixel_format) {
-            continue;
-        }
-        image_id = cache_id;
     }
 
     // Try to resolve overlaps (if any)
     int view_mip{-1};
     int view_slice{-1};
     if (!image_id) {
+        SmallVector<ImageId, 8> image_ids;
+        ForEachImageInRegion(info.guest_address, info.guest_size,
+                             [&](ImageId id, Image&) { image_ids.push_back(id); });
         for (const auto& cache_id : image_ids) {
             view_mip = -1;
             view_slice = -1;
@@ -840,6 +847,12 @@ vk::Sampler TextureCache::GetSampler(const AmdGpu::Sampler& sharp,
                                      const bool is_depth) {
     // Compare and plain uses of one S# need separate samplers.
     const u64 hash = HashCombine(XXH3_64bits(&sharp, sizeof(sharp)), is_depth);
+    auto& recent = sampler_lookups[hash % sampler_lookups.size()];
+    if (recent.id && recent.hash == hash) {
+        Sampler& sampler = slot_samplers[recent.id];
+        sampler_lru_cache.Touch(sampler, gc_tick);
+        return sampler.Handle();
+    }
     const auto [it, new_sampler] = samplers.try_emplace(hash);
     if (new_sampler) {
         it->second = slot_samplers.Insert(instance, sharp, border_color_base, is_depth);
@@ -848,6 +861,7 @@ vk::Sampler TextureCache::GetSampler(const AmdGpu::Sampler& sharp,
         sampler_lru_cache.Insert(sampler, gc_tick);
     }
 
+    recent = {hash, it->second};
     Sampler& sampler = slot_samplers[it->second];
     sampler_lru_cache.Touch(sampler, gc_tick);
     return sampler.Handle();
@@ -855,6 +869,7 @@ vk::Sampler TextureCache::GetSampler(const AmdGpu::Sampler& sharp,
 
 void TextureCache::RegisterImage(ImageId image_id) {
     Image& image = slot_images[image_id];
+    LookupSlot(image.info.guest_address).id = {};
     ASSERT_MSG(False(image.flags & ImageFlagBits::Registered),
                "Trying to register an already registered image");
     image.flags |= ImageFlagBits::Registered;
@@ -873,6 +888,7 @@ void TextureCache::RegisterImage(ImageId image_id) {
 
 void TextureCache::UnregisterImage(ImageId image_id) {
     Image& image = slot_images[image_id];
+    LookupSlot(image.info.guest_address).id = {};
     ASSERT_MSG(True(image.flags & ImageFlagBits::Registered),
                "Trying to unregister an already unregistered image");
     image.flags &= ~ImageFlagBits::Registered;
@@ -1054,6 +1070,7 @@ void TextureCache::GarbageCollectSamplers() {
         }
         --num_deletions;
         sampler_lru_cache.Free(sampler);
+        sampler_lookups[sampler.hash % sampler_lookups.size()].id = {};
         samplers.erase(sampler.hash);
         const auto sampler_id = slot_samplers.GetSlotId(sampler);
         slot_samplers.Erase(sampler_id);

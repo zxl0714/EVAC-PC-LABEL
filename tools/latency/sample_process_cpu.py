@@ -63,6 +63,7 @@ def main():
     kernel.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
     kernel.OpenProcess.restype = w.HANDLE
     kernel.GetProcessTimes.argtypes = [w.HANDLE, *([c.POINTER(w.FILETIME)] * 4)]
+    kernel.QueryProcessCycleTime.argtypes = [w.HANDLE, c.POINTER(c.c_ulonglong)]
     kernel.QueryPerformanceCounter.argtypes = [c.POINTER(c.c_longlong)]
     kernel.QueryPerformanceFrequency.argtypes = [c.POINTER(c.c_longlong)]
     kernel.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, c.POINTER(w.DWORD)]
@@ -92,6 +93,9 @@ def main():
             raise RuntimeError('Target exited or process timing is unavailable')
         row = dict(qpc=qpc.value, created=integer(stamps[0]),
                    cpu_100ns=integer(stamps[2]) + integer(stamps[3]))
+        cycles = c.c_ulonglong()
+        if kernel.QueryProcessCycleTime(handle, c.byref(cycles)):
+            row['cpu_cycles'] = cycles.value
         memory, io = Memory(), Io()
         memory.cb=c.sizeof(memory)
         if kernel.K32GetProcessMemoryInfo(handle,c.byref(memory),c.sizeof(memory)):
@@ -122,6 +126,12 @@ def main():
             wall_seconds=wall, cpu_ms=cpu, cpu_ms_per_second=cpu/wall,
             equivalent_logical_cores=cpu/wall/1000,
             sampler_sha256=digest(Path(__file__)))
+        # Complement the quantized GetProcessTimes values for short A/B runs.
+        # Counts depend on the processor. Do not convert them to time or watts.
+        if 'cpu_cycles' in rows[0] and 'cpu_cycles' in rows[-1]:
+            delta = rows[-1]['cpu_cycles'] - rows[0]['cpu_cycles']
+            if delta >= 0:
+                result.update(cpu_cycles=delta, cpu_cycles_per_second=delta/wall)
         if args.threads:
             paired={}
             for tid,begin in threads_begin.items():

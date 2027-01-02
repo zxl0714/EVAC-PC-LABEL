@@ -1544,7 +1544,8 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
 VkSwapchainKHR VulkanPresenter::PaintContext::PrepareForSwapchainRetirement() {
 #if REX_PLATFORM_GNU_LINUX
   pending_present_id = 0;
-  present_timeouts = 0;
+  present_checks = present_pending = 0;
+  feedback_disabled = false;
 #endif
   if (swapchain != VK_NULL_HANDLE) {
     submission_tracker.AwaitAllSubmissionsCompletion();
@@ -1665,15 +1666,20 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
   const VkDevice device = vulkan_device_->device();
 
 #if REX_PLATFORM_GNU_LINUX
-  // Bound presentation queue depth without blocking the guest clock or
-  // holding a queue lock. Never wait on an ID from a retired swapchain.
+  // A feedback sample must never block submission of the next frame.
+  // A timeout here means the previous image is still pending, not a driver error.
   if (paint_context_.pending_present_id) {
     const auto id = paint_context_.pending_present_id;
     paint_context_.pending_present_id = 0;
-    const auto result = dfn.vkWaitForPresentKHR(device, paint_context_.swapchain, id, 2000000);
-    if (result == VK_SUCCESS) paint_context_.present_timeouts = 0;
-    else if (result != VK_TIMEOUT || ++paint_context_.present_timeouts >= 3) {
-      paint_context_.present_timeouts = 3;
+    const auto result = dfn.vkWaitForPresentKHR(device, paint_context_.swapchain, id, 0);
+    if (result == VK_SUCCESS || result == VK_TIMEOUT) {
+      if (result == VK_TIMEOUT) ++paint_context_.present_pending;
+      if (++paint_context_.present_checks == 300) {
+        REXLOG_INFO("EVAC_PRESENT_WAIT samples=300 pending={}", paint_context_.present_pending);
+        paint_context_.present_checks = paint_context_.present_pending = 0;
+      }
+    } else {
+      paint_context_.feedback_disabled = true;
       REXLOG_INFO("EVAC_PRESENT_WAIT disabled for swapchain result={}", int(result));
     }
   }
@@ -2374,7 +2380,7 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
   bool use_present_id = paint_context_.swapchain_reflex;
 #if REX_PLATFORM_GNU_LINUX
   const bool track_present = vulkan_device_->extensions().ext_KHR_present_wait &&
-      paint_context_.present_timeouts < 3 && current_paint_submission_index != 0 && guest_output_image;
+      !paint_context_.feedback_disabled && current_paint_submission_index != 0 && guest_output_image;
   use_present_id |= track_present;
 #endif
   if (use_present_id) {

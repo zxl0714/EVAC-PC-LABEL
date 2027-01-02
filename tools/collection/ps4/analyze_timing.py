@@ -150,6 +150,12 @@ class Distribution:
 def records(path):
     with Path(path).open(encoding='utf-8-sig') as source:
         for number, line in enumerate(source, 1):
+            # The selected Vulkan adapter is logged separately from the candidate list.
+            if line.startswith('gpu_core[') and ' GPU_Model: ' in line:
+                model = line.partition(' GPU_Model: ')[2].strip()
+                if model:
+                    yield number, dict(event='gpu_model', model=model)
+                    continue
             try:
                 item = json.loads(line)
                 if not isinstance(item, dict) or not isinstance(item.get('event'), str):
@@ -202,6 +208,9 @@ def analyze(path, threshold_us=25000, top_count=32, correlation_us=100000, *, fr
             heapq.heapreplace(heap, candidate)
     streams, ngs2 = {}, dict(samples=0, timed_samples=0, max_render_us=0, max_graph_wait_us=0,
                             max_registry_wait_us=0, starved_grains_by_system={})
+    gpu_models = []
+    window_clocks = ('began', 'retired', 'acquired', 'recorded', 'submitted', 'queued')
+    window_stages = {name: Distribution() for name in ('retire', 'acquire', 'record', 'submit', 'queue', 'total')}
     first_clock = last_clock = None
     regressions = 0
     for number, item in records(path):
@@ -213,7 +222,7 @@ def analyze(path, threshold_us=25000, top_count=32, correlation_us=100000, *, fr
                                        'native_gpu_compile_begin', 'native_gpu_compile_completed', 'native_ngs2_rack_lock',
                                        'native_timeline_marker', 'native_host_operation',
                                        'native_save_transaction_staged', 'native_save_transaction_completed', 'native_host_frame_timing',
-                                       'native_video_present_timing'}:
+                                       'native_video_present_timing', 'native_gpu_window_present'}:
             clock = item.get('completed_clock_us' if kind == 'native_gnm_frame_completed' else 'clock_us')
             if type(clock) is not int or clock < 0:
                 counts['unclocked_samples_excluded'] += 1
@@ -221,6 +230,22 @@ def analyze(path, threshold_us=25000, top_count=32, correlation_us=100000, *, fr
             if (from_clock_us is not None and clock < from_clock_us) or (to_clock_us is not None and clock > to_clock_us):
                 counts['outside_clock_window_samples'] += 1
                 continue
+        if kind == 'gpu_model':
+            model = item.get('model')
+            if isinstance(model, str) and model not in gpu_models and len(gpu_models) < 16:
+                gpu_models.append(model)
+            continue
+        if kind == 'native_gpu_window_present':
+            stamps = [item.get(name + '_clock_us') for name in window_clocks]
+            finished = item.get('clock_us')
+            if (any(type(t) is not int or t < 0 for t in stamps) or stamps != sorted(stamps)
+                    or type(finished) is not int or finished < stamps[-1]):
+                counts['invalid_window_present_samples'] += 1
+                continue
+            for stage, start, end in zip(window_stages.values(), stamps, stamps[1:]):
+                stage.add(end - start)
+            window_stages['total'].add(stamps[-1] - stamps[0])
+            continue
         if kind == 'native_video_present_timing':
             if not valid_present_timing(item):
                 counts['invalid_present_timing'] += 1
@@ -482,6 +507,12 @@ def analyze(path, threshold_us=25000, top_count=32, correlation_us=100000, *, fr
                 counts=dict(counts), timeline_markers=markers, frame_timing={key: value.report() for key, value in distributions.items()},
                 frame_clock_span_us=last_clock - first_clock if first_clock is not None and last_clock is not None else None,
                 frame_clock_regressions=regressions, audio_streams=streams, ngs2=ngs2, longest_frames=selected,
+                window_present=dict(gpu_models=gpu_models,
+                    software_renderers=[name for name in gpu_models if name.lower().startswith(
+                        ('llvmpipe', 'lavapipe', 'softpipe', 'swiftshader'))],
+                    timing={key + '_us': value.report() for key, value in window_stages.items()},
+                    measurement='Window thread wall time through present queueing. Includes driver waits, '
+                                'overlaps guest rendering and excludes physical scanout.'),
                 gpu_compilation={kind: distribution.report() for kind, distribution in compile_timing.items()},
                 longest_compiles=[dict(line=line, event=event) for _, line, event in sorted(top_compiles, reverse=True)],
                 outer_rack_lock_holds=lock_timing.report(),
